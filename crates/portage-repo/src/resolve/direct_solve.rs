@@ -447,61 +447,6 @@ fn add_indirect_edges(args: AddIndirectEdgesArgs<'_>) {
             }
         }
     }
-    for (instance, needed) in instances_without_entry(input) {
-        let needed_ids = indirect_indices
-            .iter()
-            .enumerate()
-            .filter(|(_, idx)| {
-                let e = &input.entries[**idx];
-                needed.contains(&(e.category.clone(), e.package.clone()))
-            })
-            .map(|(id, _)| DirectSolveNode::Indirect(id));
-        children.entry(instance).or_default().extend(needed_ids);
-    }
-}
-
-/// The merge instances that have no plan entry of their own, each with the
-/// packages its ebuild names: keeping one keeps what it needs.
-fn instances_without_entry(
-    input: &DirectSolveInput<'_>,
-) -> Vec<(DirectSolveNode, HashSet<(String, String)>)> {
-    let with_entry: HashSet<(usize, usize)> = input
-        .entries
-        .iter()
-        .filter_map(|e| entry_conflict_instance(e, input.conflicts))
-        .collect();
-    let mut out = Vec::new();
-    for (ci, c) in input.conflicts.iter().enumerate() {
-        for (ii, inst) in c.instances.iter().enumerate() {
-            if inst.installed || with_entry.contains(&(ci, ii)) {
-                continue;
-            }
-            let pf = format!("{}-{}", c.package, inst.version);
-            let metadata = input
-                .gate
-                .repo_candidates(&c.category, &c.package)
-                .ok()
-                .and_then(|cs| {
-                    cs.iter()
-                        .filter(|cand| {
-                            cand.version == inst.version && cand.source == CandidateSource::Ebuild
-                        })
-                        .max_by_key(|cand| cand.repo_priority)
-                        .and_then(|cand| {
-                            repo_aux_metadata(&cand.repo_location, &c.category, &pf).ok()
-                        })
-                });
-            let Some(metadata) = metadata else { continue };
-            let (enabled, _) = direct_solve_instance_use(input, &c.category, &c.package, inst);
-            let keys = ["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"];
-            let needed = merge_order::dep_edges_from_metadata(&metadata, &enabled, &keys, false)
-                .into_iter()
-                .map(|d| (d.category, d.package))
-                .collect();
-            out.push((DirectSolveNode::Instance(ci, ii), needed));
-        }
-    }
-    out
 }
 
 /// The values [`propagate_forced`] reads from its caller.
@@ -807,7 +752,7 @@ fn indirect_entries(input: &DirectSolveInput<'_>) -> Vec<usize> {
 fn selected_dep_cps(e: &GraphEntry) -> Vec<(String, String)> {
     e.deps
         .iter()
-        .filter(|d| d.alt.is_none() || d.walk_chosen)
+        .filter(|d| d.is_followed())
         .map(|d| (d.category.clone(), d.package.clone()))
         .collect()
 }
@@ -821,9 +766,7 @@ fn parent_entries_of(entries: &[GraphEntry], child_idx: usize) -> Vec<usize> {
         .filter(|(idx, e)| {
             *idx != child_idx
                 && e.deps.iter().any(|d| {
-                    (d.alt.is_none() || d.walk_chosen)
-                        && d.category == child.category
-                        && d.package == child.package
+                    d.is_followed() && d.category == child.category && d.package == child.package
                 })
         })
         .map(|(idx, _)| idx)

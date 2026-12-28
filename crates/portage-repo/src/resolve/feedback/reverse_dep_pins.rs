@@ -16,7 +16,7 @@ pub(crate) fn merge_bound_dep_atoms(entries: &[GraphEntry]) -> Vec<String> {
         .filter(|e| merge_bound_cpv(e).is_some())
         .flat_map(|e| e.deps.iter())
         // A `||` arm the walk did not take is no graph edge.
-        .filter(|d| d.alt.is_none() || d.walk_chosen)
+        .filter(|d| d.is_followed())
         .filter(|d| !replaced.contains(&(d.category.as_str(), d.package.as_str())))
         .map(|d| d.atom.clone())
         .collect()

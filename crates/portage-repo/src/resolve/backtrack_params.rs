@@ -856,25 +856,28 @@ impl BacktrackParams {
         })
     }
 
+    /// Masks one version for the next pass; `false` when it already was.
+    pub(crate) fn mask_version(&mut self, category: &str, package: &str, version: &str) -> bool {
+        let cp = (category.to_string(), package.to_string());
+        let neg = format!("!={category}/{package}-{version}");
+        let bucket = self.runtime_pkg_mask.entry(cp.clone()).or_default();
+        if bucket.iter().any(|mask| mask.neg == neg) {
+            return false;
+        }
+        bucket.push(MaskEntry {
+            neg: neg.clone(),
+            reason: MaskReason::SlotConflict {
+                parents: Vec::new(),
+            },
+        });
+        self.mask_order.push((cp, neg));
+        true
+    }
+
     /// Just the `runtime_pkg_mask` negatives for one `cat/pkg` (no
     /// positives): tells mask-induced unsatisfiability (retry with the
     /// parent masked) from genuine absence and USE-only failure.
     /// Portage: the dep-level `runtime_pkg_mask` probe.
-    pub(crate) fn mask_version(&mut self, category: &str, package: &str, version: &str) {
-        let cp = (category.to_string(), package.to_string());
-        let neg = format!("!={category}/{package}-{version}");
-        self.runtime_pkg_mask
-            .entry(cp.clone())
-            .or_default()
-            .push(MaskEntry {
-                neg: neg.clone(),
-                reason: MaskReason::SlotConflict {
-                    parents: Vec::new(),
-                },
-            });
-        self.mask_order.push((cp, neg));
-    }
-
     pub(crate) fn masked_negatives_for(&self, cp: &(String, String)) -> Vec<String> {
         self.runtime_pkg_mask
             .get(cp)

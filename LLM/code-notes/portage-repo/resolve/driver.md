@@ -98,3 +98,6 @@ The backtracking loop: one pass per node, settle or feed back.
 ## final re-pass report scan
 - The best-run re-pass calls `scan_reverse_dependencies` like every other pass. It had its own copy of the call, without `complete: ctx.complete || portage_complete` and without the build-time-only filter: under `-uD` an installed parent's broken `[-x]` was then not reported at all and the run ended rc 0 (backlog #1416).
 - Enforced pins are also filed as `dropped_pins`: no pass follows that could hold them, so what the plan breaks becomes a residual slot conflict. `residual_conflict_for_pin` skips the ones that still hold.
+
+## fn run_walked_pass
+2026-12-28 (opencode review 004, finding 1). A keeper of the direct slot-conflict solve that the walk recorded but never expanded is masked in and the pass is repeated, in the search loop and in the re-pass of the best run alike, until `keeper_needs_walk` is empty. Before, only the loop did it, and `--backtrack=0` used its own feed; an unsolvable keeper then came back with rc 0 and a plan whose dependencies did not hold.

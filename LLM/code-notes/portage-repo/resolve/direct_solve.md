@@ -59,3 +59,4 @@ Solves slot conflicts directly, without backtracking.
 
 ## fn instances_without_entry
 - The plan holds one row per package and slot, so the other merge instance of a conflict has no entry and `parent_entries_of` cannot see its dependencies. Without its edges the kept instance's own dependency looked like the loser's orphan: `emerge -puD oldslotcons` planned nothing (#1235) or planned `oldslotprov-1.0` without `oldslotabi`. All `||` alternatives count, so at worst a package stays that a second walk would have dropped.
+- Removed 2026-12-28: `run_walked_pass` (`resolve/driver.rs`) walks every kept instance the plan had not expanded, so there is no instance without an entry left to look for.

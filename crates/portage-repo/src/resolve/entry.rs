@@ -207,7 +207,7 @@ pub fn onlydeps_leaves_out(
         i != index
             && (new || is_requested(parent) || merge_bound_version(&parent.outcome).is_some())
             && parent.deps.iter().any(|d| {
-                (d.alt.is_none() || d.walk_chosen)
+                d.is_followed()
                     && d.category == child.category
                     && d.package == child.package
                     && atom_matches_entry(&d.evaluated, child)

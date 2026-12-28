@@ -350,7 +350,7 @@ fn backtrack_search_inner(
     let mut replay_needed: HashMap<(String, String), HashMap<String, bool>> = HashMap::new();
     loop {
         let from_feed = feed_params.is_some();
-        let Some(params) = feed_params.take().or_else(|| bt.get()) else {
+        let Some(mut params) = feed_params.take().or_else(|| bt.get()) else {
             break;
         };
         // Every loop pass is a try; a feed pass is not a retry.
@@ -360,7 +360,7 @@ fn backtrack_search_inner(
         // A retry whose walk fails is a failed iteration, not a result; only
         // the root pass's own failure propagates. A feed pass is just dropped.
         let pass_started = std::time::Instant::now();
-        let ran = run_pass(ctx, &params, first_pass);
+        let ran = run_walked_pass(ctx, &mut params, first_pass);
         if let (Some(x), false) = (explore.as_mut(), from_feed) {
             x.pass_done(&bt, pass_started.elapsed());
         }
@@ -384,16 +384,6 @@ fn backtrack_search_inner(
             }
             Err(e) => return Err(e),
         };
-        // With no search, a kept instance that was never walked still has to
-        // be: one more pass without the version it replaces, not a retry.
-        if ctx.backtrack_max == 0 && !from_feed && !pass.keeper_needs_walk.is_empty() {
-            let mut grown = params.clone();
-            for (category, package, version) in &pass.keeper_needs_walk {
-                grown.mask_version(category, package, version);
-            }
-            feed_params = Some(grown);
-            continue;
-        }
         let was_first = first_pass;
         first_pass = false;
         // The per-pass config view: the accumulator's autounmask-use changes
@@ -637,7 +627,7 @@ fn backtrack_search_inner(
     }
     // Exhausted without settling: report the deepest terminal node, never a
     // masked-by-backtracking graph unless nothing better exists.
-    let best = bt.get_best_run();
+    let mut best = bt.get_best_run();
     // Re-run the best params with backtracking off once any restart happened.
     let req0;
     let ctx0;
@@ -654,7 +644,7 @@ fn backtrack_search_inner(
     } else {
         ctx
     };
-    let pass = run_pass(rctx, &best, false)?;
+    let pass = run_walked_pass(rctx, &mut best, false)?;
     if let Some(x) = explore.as_mut() {
         x.mark("best_run_pass");
     }
@@ -755,6 +745,27 @@ fn backtrack_search_inner(
         x.mark("fail_fast_truncate");
     }
     Ok(result)
+}
+
+/// One pass, repeated while its slot conflicts keep a version that was never
+/// walked and lacks something it needs. Each repeat masks the version that one
+/// replaces, so they end; `params` keeps those masks. This is not a retry of
+/// the search: the plan would otherwise miss a dependency.
+fn run_walked_pass(
+    ctx: &ResolveCtx<'_>,
+    params: &mut BacktrackParams,
+    first_pass: bool,
+) -> Result<PassResult, Error> {
+    loop {
+        let pass = run_pass(ctx, params, first_pass)?;
+        let mut grown = false;
+        for (category, package, version) in &pass.keeper_needs_walk {
+            grown |= params.mask_version(category, package, version);
+        }
+        if !grown {
+            return Ok(pass);
+        }
+    }
 }
 
 /// The USE changes Portage's walk folds on a pass run with `params`: `needed`

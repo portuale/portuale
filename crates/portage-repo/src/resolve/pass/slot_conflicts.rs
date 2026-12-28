@@ -110,10 +110,10 @@ pub(crate) fn solve_pass_slot_conflicts(
             state.slot_conflicts = solved.surviving;
             state.skipped_updates.extend(solved.skipped);
         }
-        // A repointed keeper was never walked, so nothing checked its
-        // dependencies against the plan either.
+        // A repointed keeper was never walked, so what it needs may be missing
+        // from the plan or refused by it.
         for (c, p, removed, keeper) in &solved.removed {
-            if !keeper.is_empty() && keeper_contradicts_plan(state, ctx, config, (c, p, keeper)) {
+            if !keeper.is_empty() && keeper_lacks_something(state, ctx, config, (c, p, keeper)) {
                 state
                     .keeper_needs_walk
                     .push((c.clone(), p.clone(), removed.clone()));
@@ -252,17 +252,18 @@ fn refresh_repointed_keeper_deps(args: RefreshKeeperDepsArgs<'_>) {
     }));
 }
 
-/// Whether a merge keeper has a dependency, outside `||` groups, on a package
-/// the plan merges at a version it rejects.
-fn keeper_contradicts_plan(
+/// Whether a merge keeper has a dependency that neither the plan nor an
+/// installed package the plan leaves alone satisfies.
+fn keeper_lacks_something(
     state: &PassState,
     ctx: &ResolveCtx<'_>,
     config: &Config,
     (category, package, version): (&str, &str, &str),
 ) -> bool {
-    if installed_candidates(ctx.root, category, package)
-        .iter()
-        .any(|(v, _, _)| v == version)
+    if ctx.nodeps
+        || installed_candidates(ctx.root, category, package)
+            .iter()
+            .any(|(v, _, _)| v == version)
     {
         return false;
     }
@@ -280,46 +281,60 @@ fn keeper_contradicts_plan(
     };
     let (_declared, enabled) =
         slot_conflict_flag_sets(ctx.gate(), config, category, package, version);
-    ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"]
-        .iter()
+    // With two roots the build dependencies are not this root's.
+    let keys: &[&str] = if ctx.cross_root().is_some() {
+        &["RDEPEND", "PDEPEND"]
+    } else {
+        &["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"]
+    };
+    keys.iter()
         .filter_map(|key| meta.get(*key))
         .filter_map(|text| {
             let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
             crate::resolve::cycle_report::reduced_dep_tree(&tokens, &enabled)
         })
-        .any(|tree| tree.iter().any(|node| plan_rejects(state, node)))
+        .any(|tree| !tree.iter().all(|node| is_met(node, state, ctx, config)))
 }
 
-fn plan_rejects(state: &PassState, node: &DepTree) -> bool {
+fn is_met(node: &DepTree, state: &PassState, ctx: &ResolveCtx<'_>, config: &Config) -> bool {
     match node {
-        DepTree::Atom(text) => parse_dep_atom(text, "keeper_walk").is_some_and(|atom| {
-            atom.blocker == portage_dep::Blocker::None
-                && state.entries.iter().any(|e| {
-                    let (Some(version), Some(slot)) =
-                        (merge_bound_version(&e.outcome), e.slot.as_deref())
-                    else {
-                        return false;
-                    };
-                    // Only the slot the atom asks for, when it names one.
-                    if e.category != atom.category
-                        || e.package != atom.package
-                        || atom.slot.as_deref().is_some_and(|s| s != slot)
-                    {
-                        return false;
-                    }
-                    let found = format!(
-                        // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
-                        "{}/{}-{version}:{slot}/{}",
-                        e.category,
-                        e.package,
-                        e.sub_slot.as_deref().unwrap_or(slot)
-                    );
-                    let probe = portage_dep::without_use(text);
-                    portage_dep::match_from_list(probe, &[found.as_str()])
-                        .is_some_and(|m| m.is_empty())
-                })
-        }),
-        DepTree::AllOf(children) => children.iter().any(|n| plan_rejects(state, n)),
-        DepTree::AnyOf(_) => false,
+        DepTree::Atom(text) => {
+            let Some(atom) = parse_dep_atom(text, "keeper_walk") else {
+                return true;
+            };
+            atom.blocker != portage_dep::Blocker::None
+                || pprovided_matches(text, &config.package_provided)
+                || atom_matches_graph(text, &state.entries, config, &HashSet::new())
+                || left_installed_matches(text, &atom, state, ctx)
+        }
+        DepTree::AllOf(children) => children.iter().all(|n| is_met(n, state, ctx, config)),
+        DepTree::AnyOf(children) => {
+            children.is_empty() || children.iter().any(|n| is_met(n, state, ctx, config))
+        }
     }
+}
+
+/// Whether an installed instance the plan does not replace matches `text`.
+fn left_installed_matches(
+    text: &str,
+    atom: &portage_dep::Atom,
+    state: &PassState,
+    ctx: &ResolveCtx<'_>,
+) -> bool {
+    let (category, package) = (&atom.category, &atom.package);
+    installed_candidates(ctx.root, category, package)
+        .iter()
+        .filter(|(_, slot, _)| {
+            !state.entries.iter().any(|e| {
+                (&e.category, &e.package) == (category, package)
+                    && merge_bound_version(&e.outcome).is_some()
+                    && e.slot.as_ref() == Some(slot)
+            })
+        })
+        .any(|(version, slot, sub_slot)| {
+            // match-str-ok: an installed instance, not a Candidate
+            let found = format!("{category}/{package}-{version}:{slot}/{sub_slot}");
+            portage_dep::match_from_list(portage_dep::without_use(text), &[found.as_str()])
+                .is_some_and(|m| !m.is_empty())
+        })
 }

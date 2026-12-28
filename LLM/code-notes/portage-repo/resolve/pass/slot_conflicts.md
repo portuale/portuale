@@ -13,3 +13,6 @@ Solves the pass's slot conflicts directly where one instance can go, and drops t
 
 ## fn solve_pass_slot_conflicts (backlog #602 signal)
 - Before the direct solve, a non-empty conflict list with `backtrack_max > 0` sets `ResolveCtx::slot_conflict_seen`. It is set here, not from the driver's `pass.slot_conflicts`, because a conflict this function solves directly never reaches the driver, and Portage enters complete mode for it all the same (`_resolve_conflicts` looks at the package tracker before `_process_slot_conflicts`). `backtracking_resolve` copies the flag into `GraphResult::slot_conflict_backtracking`.
+
+## fn keeper_lacks_something / is_met / left_installed_matches
+Replace `keeper_contradicts_plan` and `plan_rejects` (2026-12-28): the question is whether a dependency of the kept instance is met by the plan or by an installed package the plan leaves alone; a yes means no second walk is needed.
