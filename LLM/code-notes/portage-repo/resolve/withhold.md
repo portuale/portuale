@@ -36,3 +36,6 @@ Updates withheld by constraints, and missed updates to backtrack on.
 
 ## gate threading (#571)
 - `constraint_withheld_updates` and `BacktrackMissedUpdatesArgs` carry the gate into the withheld-candidate scan, `slot_conflict_meta`, the puller cpv, the skipped-USE displays and `backtrack_masked_match`.
+
+## fn constraint_withheld_updates (rebuilds)
+- A package settled as a rebuild of the installed version counts as settled too: `-e --backtrack=0` kept `l-1` because an installed package refuses `l-2` and did not say so (backlog #1230).

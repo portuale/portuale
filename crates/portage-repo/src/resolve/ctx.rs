@@ -441,6 +441,43 @@ impl<'a> ResolveCtx<'a> {
         self.gate().repo_candidates(category, package)
     }
 
+    /// The visible ebuilds of `category/package` and, as the options allow,
+    /// its visible binary packages this run would use.
+    pub(crate) fn usable_candidates(
+        &self,
+        category: &str,
+        package: &str,
+        config: &portage_profile::Config,
+    ) -> Vec<Candidate> {
+        let mut ebuilds: Vec<Candidate> = Vec::new();
+        if !self.usepkgonly
+            && let Ok(listed) = self.repo_candidates(category, package)
+        {
+            ebuilds.extend(listed.iter().cloned());
+        }
+        let mut binaries: Vec<Candidate> = Vec::new();
+        if self.usepkg || self.usepkgonly || self.getbinpkg {
+            binaries = list_binary_candidates(&self.local_binpkg, category, package);
+        }
+        if self.getbinpkg {
+            binaries.extend(list_remote_binary_candidates(
+                &config.binrepos,
+                self.root,
+                &self.local_binpkg,
+                category,
+                package,
+            ));
+        }
+        let gate = BinaryGate::of_ctx(self, &ebuilds);
+        binaries.retain(|b| {
+            gate.rejection(b, (category, package), config, &[])
+                .is_none()
+        });
+        ebuilds.extend(binaries);
+        ebuilds.retain(|c| is_visible(c, category, package, config));
+        ebuilds
+    }
+
     pub(crate) fn new(req: &'a ResolveRequest) -> Result<Self, Error> {
         let _span = portage_util::profile::span("ResolveCtx::new");
         // Complete mode forces a deep walk only for `--changed-deps-report`;

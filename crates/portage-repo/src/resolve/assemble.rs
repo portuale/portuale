@@ -261,6 +261,8 @@ pub(crate) fn assemble_result(
         keyed.sort_by_key(|(k, _)| *k);
         let combined: Vec<SkippedUpdate> = keyed.into_iter().map(|(_, s)| s).collect();
         pass.skipped_updates = collapse_skipped_updates(combined);
+        add_contested_updates(ctx, config, &mut pass);
+        mark_skipped_binaries(ctx, config, &mut pass.skipped_updates);
         skipped_missing_deps = mask_missing;
         skipped_missing_dep_full = mask_full;
         for row in &mut skipped_missing_dep_full {
