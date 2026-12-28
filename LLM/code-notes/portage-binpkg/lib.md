@@ -27,3 +27,6 @@ The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared help
 - #329. Portage renames the image file into place when both sides share a device (movefile.py:326-330), so every xattr survives whatever `FEATURES` says. Across devices it copies, then `_copyxattr`s (movefile.py:351-358) only under `FEATURES=xattr`, skipping `PORTAGE_XATTR_EXCLUDE` patterns. `_needs_move` (vartree.py:6376-6379) also compares xattrs (`_cmpxattr`) under `FEATURES=xattr`.
 - What Portage `movefile()` does with a merged file's extended attributes. portuale always copies (see [`replace_file_atomic`]), so it reproduces both outcomes explicitly.
 - `enabled`: `"xattr" in settings.features`. `exclude`: `settings.get("PORTAGE_XATTR_EXCLUDE", "")`.
+
+## struct ScratchDir
+- Made by `tempfile` (random name, exclusive creation, mode 0700). The name was pid plus nanoseconds and `create_dir_all` adopted an existing directory: on 2026-12-28 two threads of the unit tests got the same `portuale-xpak-image-*` directory and one `tar` failed; with `--jobs` two packages could have shared one image, and in `/tmp` another user's directory would have been accepted.
