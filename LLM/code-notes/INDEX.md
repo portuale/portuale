@@ -736,6 +736,7 @@
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
 - [crates/sestante/src/applets/qtbz2.rs](sestante/applets/qtbz2.md) — portage-utils `qtbz2`: split a `.tbz2` into `tar.bz2` and xpak, or join them (`-j`).
 - [crates/sestante/src/applets/qtegrity.rs](sestante/applets/qtegrity.md) — `qtegrity` check side (#859). The original is about the kernel's IMA, not the VDB: it reads `/sys/kernel/security/ima/ascii_runtime_measurements` (lines `10 <template hash> ima-ng <algo>:<digest> <path>`) and compares each recorded digest of an executable with a store of known-good digests, `/var/db/QTEGRITY_custom` first, then `/var/db/QTEGRITY` (lines `algo:digest file:/path`, the form `-a` writes).
+- [crates/sestante/src/applets/quickpkg.rs](sestante/applets/quickpkg.md) — 
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich`: where a package's files are kept. `-I` (#857, S1) reads the installed
 - [crates/sestante/src/applets/qxpak.rs](sestante/applets/qxpak.md) — portage-utils `qxpak`: list or extract xpak members (also from a gpkg's metadata), or create a bare xpak (`-c`).

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 
-use portage_world::{SetError, SetResolver};
+use portage_world::SetResolver;
 
 use super::args::{self, Parsed};
 use super::qpkg::{BuildOpts, build};
@@ -84,11 +84,11 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         umask,
         pretend: false,
     };
-    let atoms = match expand_sets(common, &p.pos) {
-        Ok(atoms) => atoms,
-        Err(e) => return fail(err, &e.to_string()),
-    };
-    build(common, &atoms, &o, out, err)
+    let (atoms, skipped) = expand_sets(common, &p.pos, err);
+    if atoms.is_empty() {
+        return 1;
+    }
+    build(common, &atoms, &o, out, err).max(u8::from(skipped))
 }
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
@@ -97,20 +97,28 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
 }
 
 /// Replaces each `@set` argument with its member atoms; an empty set stays as
-/// typed, so `build` reports it unmatched.
+/// typed, so `build` reports it unmatched. A set that cannot be expanded is
+/// named and left out, and the flag says so: the other packages are still built.
 // Portage: bin/quickpkg, quickpkg_set; _sets/__init__.py
-fn expand_sets(common: &Common, atoms: &[String]) -> Result<Vec<String>, SetError> {
+fn expand_sets(common: &Common, atoms: &[String], err: &mut dyn Write) -> (Vec<String>, bool) {
     if !atoms.iter().any(|a| a.starts_with('@')) {
-        return Ok(atoms.to_vec());
+        return (atoms.to_vec(), false);
     }
     let root = &common.root;
     let config = useflags::profile_config(root);
+    // Installed packages can be packed without any repository.
     let repos = portage_repo::find_repos(root).unwrap_or_default();
     let sets = SetResolver::new(root, root, &repos, &config);
     let mut out = Vec::new();
+    let mut skipped = false;
     for arg in atoms {
-        let mut members = match arg.strip_prefix('@') {
-            Some(name) => sets.expand_set(name)?.atoms,
+        let mut members = match arg.strip_prefix('@').map(|name| sets.expand_set(name)) {
+            Some(Ok(set)) => set.atoms,
+            Some(Err(e)) => {
+                let _ = writeln!(err, "quickpkg: {e}; skipping {arg}");
+                skipped = true;
+                continue;
+            }
             None => Vec::new(),
         };
         let mut seen = HashSet::new();
@@ -120,7 +128,7 @@ fn expand_sets(common: &Common, atoms: &[String]) -> Result<Vec<String>, SetErro
         }
         out.extend(members);
     }
-    Ok(out)
+    (out, skipped)
 }
 
 /// The `y`/`n` value of one Portage option (`choices=["y","n"]`, default
@@ -206,18 +214,16 @@ mod tests {
             output: Output::Text,
             root: root_path.to_path_buf(),
         };
+        let expand = |set: &str| expand_sets(&common, &[set.to_string()], &mut Vec::new()).0;
+        assert_eq!(expand("@world"), ["dev-libs/a", "dev-libs/b", "dev-libs/c"]);
+        assert_eq!(expand("@installed"), ["dev-libs/d:0"]);
+        let args = ["dev-libs/a".to_string(), "@unknown".to_string()];
+        let mut err = Vec::new();
         assert_eq!(
-            expand_sets(&common, &["@world".to_string()]).unwrap(),
-            ["dev-libs/a", "dev-libs/b", "dev-libs/c"]
+            expand_sets(&common, &args, &mut err),
+            (vec!["dev-libs/a".to_string()], true)
         );
-        assert_eq!(
-            expand_sets(&common, &["@installed".to_string()]).unwrap(),
-            ["dev-libs/d:0"]
-        );
-        assert_eq!(
-            expand_sets(&common, &["dev-libs/a".to_string(), "@unknown".to_string()]),
-            Err(SetError::Missing("unknown".to_string()))
-        );
+        assert!(String::from_utf8_lossy(&err).contains("set 'unknown' not found"));
     }
 
     #[test]

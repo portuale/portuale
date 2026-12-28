@@ -167,6 +167,8 @@ pub struct SetResolver<'a> {
     config: &'a Config,
     config_root: &'a Path,
     defs: HashMap<String, SetEntry>,
+    /// The first place with set definitions that could not be read.
+    unread: Option<String>,
 }
 
 impl<'a> SetResolver<'a> {
@@ -188,12 +190,14 @@ impl<'a> SetResolver<'a> {
         config: &'a Config,
         default_conf: Option<&str>,
     ) -> Self {
+        let (defs, unread) = load_entries(config_root, default_conf);
         Self {
             root,
             repos,
             config,
             config_root,
-            defs: load_entries(config_root, default_conf),
+            defs,
+            unread,
         }
     }
 
@@ -236,7 +240,17 @@ impl<'a> SetResolver<'a> {
         out.errors.extend(members.errors);
         for line in members.lines {
             match line.strip_prefix('@') {
-                Some(nested) => self.expand_into(nested, seen, out)?,
+                Some(nested) => {
+                    self.expand_into(nested, seen, out).map_err(|e| match e {
+                        // `selected` only repeats the names of `world_sets`.
+                        SetError::Missing(gone) if !self.lists_world_sets(name) => {
+                            SetError::Unreadable(format!(
+                                "set '{name}' names a set that does not exist: '{gone}'"
+                            ))
+                        }
+                        e => e,
+                    })?;
+                }
                 None => out.atoms.push(line),
             }
         }
@@ -252,8 +266,8 @@ impl<'a> SetResolver<'a> {
             Some(SetDef::File(p)) => return file_members(name, p),
             // Not a section of its own: a file in a `multiset` directory.
             Some(SetDef::Dir(_)) | None => {
-                let missing = || SetError::Missing(name.to_string());
-                return file_members(name, &self.multiset_file(name).ok_or_else(missing)?);
+                let file = self.multiset_file(name)?;
+                return file_members(name, &file.ok_or_else(|| self.not_found(name))?);
             }
             Some(SetDef::Unsupported(class)) => {
                 return Err(SetError::Unsupported {
@@ -291,15 +305,36 @@ impl<'a> SetResolver<'a> {
         Ok(lines.into())
     }
 
-    /// The file of set `name` in a `multiset` directory.
-    fn multiset_file(&self, name: &str) -> Option<PathBuf> {
+    fn lists_world_sets(&self, name: &str) -> bool {
         self.defs
-            .values()
-            .filter_map(|entry| match &entry.def {
-                SetDef::Dir(dir) => Some(dir.join(name)),
-                _ => None,
-            })
-            .find(|p| p.is_file())
+            .get(name)
+            .is_some_and(|entry| matches!(entry.def, SetDef::Selected { .. }))
+    }
+
+    /// The error for an undefined set: it may be defined where nobody could look.
+    fn not_found(&self, name: &str) -> SetError {
+        match &self.unread {
+            Some(why) => SetError::Unreadable(why.clone()),
+            None => SetError::Missing(name.to_string()),
+        }
+    }
+
+    /// The file of set `name` in a `multiset` directory.
+    fn multiset_file(&self, name: &str) -> Result<Option<PathBuf>, SetError> {
+        for entry in self.defs.values() {
+            let SetDef::Dir(dir) = &entry.def else {
+                continue;
+            };
+            let path = dir.join(name);
+            match std::fs::metadata(&path) {
+                Ok(found) if found.is_file() => return Ok(Some(path)),
+                Err(e) if !is_absent(&e) => {
+                    return Err(SetError::Unreadable(cannot_read(&path, &e)));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
     }
 
     /// The valid atoms of the `world` file, then the `world_sets` names. A bad
@@ -524,11 +559,27 @@ fn variable_depend_hit(v: &VariableSet, cp: &str, text: &str, use_text: &str) ->
     false
 }
 
+fn is_absent(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
+}
+
+fn cannot_read(path: &Path, e: &std::io::Error) -> String {
+    format!("reading {}: {e}", path.display())
+}
+
 /// Every file under `dir`, sorted, skipping dot/tilde names and VCS dirs.
-fn files_under(dir: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(read) = std::fs::read_dir(dir) else {
-            return;
+/// `unread` receives the first directory that exists and cannot be listed.
+fn files_under(dir: &Path, unread: &mut Option<String>) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>, unread: &mut Option<String>) {
+        let read = match std::fs::read_dir(dir) {
+            Ok(read) => read,
+            Err(e) => {
+                if !is_absent(&e) {
+                    unread.get_or_insert_with(|| cannot_read(dir, &e));
+                }
+                return;
+            }
         };
         let mut entries: Vec<_> = read.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
@@ -548,14 +599,14 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
                 ) {
                     continue;
                 }
-                walk(&entry.path(), out);
+                walk(&entry.path(), out, unread);
             } else if file_type.is_file() {
                 out.push(entry.path());
             }
         }
     }
     let mut out = Vec::new();
-    walk(dir, &mut out);
+    walk(dir, &mut out, unread);
     out
 }
 
@@ -609,29 +660,32 @@ fn get_boolean(value: &str) -> Option<bool> {
     }
 }
 
-fn load_entries(config_root: &Path, default_conf: Option<&str>) -> HashMap<String, SetEntry> {
+/// The set definitions, and the first source of them that could not be read.
+fn load_entries(
+    config_root: &Path,
+    default_conf: Option<&str>,
+) -> (HashMap<String, SetEntry>, Option<String>) {
+    let mut unread = None;
     let mut sections = HashMap::new();
     collect_sets_conf(
         default_conf.unwrap_or(BUILTIN_SETS_CONF),
         config_root,
         &mut sections,
     );
-    for path in files_under(&global_sets_dir()) {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            collect_sets_conf(&text, config_root, &mut sections);
-        }
-    }
+    let mut paths = files_under(&global_sets_dir(), &mut unread);
     let user = config_root.join("etc/portage/sets.conf");
-    let user_paths = if user.is_dir() {
-        files_under(&user)
-    } else if user.is_file() {
-        vec![user]
+    if user.is_dir() {
+        paths.extend(files_under(&user, &mut unread));
     } else {
-        Vec::new()
-    };
-    for path in user_paths {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            collect_sets_conf(&text, config_root, &mut sections);
+        paths.push(user);
+    }
+    for path in paths {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => collect_sets_conf(&text, config_root, &mut sections),
+            Err(e) if is_absent(&e) => {}
+            Err(e) => {
+                unread.get_or_insert_with(|| cannot_read(&path, &e));
+            }
         }
     }
     let mut entries = build_entries(&sections);
@@ -642,7 +696,7 @@ fn load_entries(config_root: &Path, default_conf: Option<&str>) -> HashMap<Strin
             def: SetDef::Dir(config_root.join("etc/portage/sets")),
             world_candidate: true,
         });
-    entries
+    (entries, unread)
 }
 
 fn build_entries(sections: &HashMap<String, HashMap<String, String>>) -> HashMap<String, SetEntry> {
@@ -726,7 +780,7 @@ fn names_of(defs: &HashMap<String, SetEntry>) -> Vec<String> {
     for (name, entry) in defs {
         match &entry.def {
             SetDef::Dir(dir) => {
-                for path in files_under(dir) {
+                for path in files_under(dir, &mut None) {
                     if path
                         .file_name()
                         .is_some_and(|n| n.to_string_lossy().ends_with(".metadata"))
@@ -756,7 +810,7 @@ pub fn defined_set_names_with_default(
     config_root: &Path,
     default_conf: Option<&str>,
 ) -> Vec<String> {
-    names_of(&load_entries(config_root, default_conf))
+    names_of(&load_entries(config_root, default_conf).0)
 }
 
 /// The lines of a set file; one that is no valid atom is reported by number.
@@ -1170,7 +1224,8 @@ mod tests {
         ];
         with_files(&files, |_, sets| {
             let error = |name: &str| sets.expand_set(name).map(|_| ()).unwrap_err();
-            assert_eq!(error("outer"), SetError::Missing("gone".into()));
+            assert_eq!(error("gone"), SetError::Missing("gone".into()));
+            assert!(matches!(error("outer"), SetError::Unreadable(why) if why.contains("'gone'")));
             assert!(matches!(error("selected"), SetError::Unreadable(_)));
             assert!(matches!(error("security"), SetError::Unsupported { .. }));
         });

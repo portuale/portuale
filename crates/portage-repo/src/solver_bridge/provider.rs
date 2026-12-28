@@ -93,6 +93,46 @@ pub(crate) struct BridgeRepo {
     pub(crate) progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
 }
 
+impl BridgeRepo {
+    /// The flags the engine evaluates the conditional dependencies of
+    /// `cp-version` with.
+    fn use_for(&self, cp: &str, version: &str) -> HashSet<String> {
+        let cpv = format!("{cp}-{version}");
+        // An installed package that stays keeps the flags it was built with.
+        // One that is rebuilt, or lies past `--deep=N`, takes the configured.
+        // Portage: depgraph.py, _pkg_use_enabled
+        let (source, use_set) = match cp.split_once('/') {
+            Some((category, package))
+                if self.kept.deep_expands(&cpv)
+                    && self.kept.installed.contains(&cpv)
+                    && !self.kept.rebuild.contains(&cpv) =>
+            {
+                let built = installed_pkg_iuse_and_use(&self.lazy.root, category, package, version);
+                ("vdb", built.1)
+            }
+            _ => {
+                let Some(record) = self.lazy.record(cp, version) else {
+                    return HashSet::new();
+                };
+                let mut use_set = self.lazy.use_of(&record);
+                if let Some(flips) = self.kept.autounmask_use.get(&cpv) {
+                    apply_use_flips(&mut use_set, flips);
+                }
+                ("config", use_set)
+            }
+        };
+        if pg_trace_enabled() {
+            let mut flags: Vec<&str> = use_set.iter().map(String::as_str).collect();
+            flags.sort();
+            pg_trace(
+                &mut std::io::stderr(),
+                format_args!("pg-use {cpv} source={source} {}", flags.join(" ")),
+            );
+        }
+        use_set
+    }
+}
+
 impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
     fn all_packages(&self) -> Vec<portage_solver::Cpn> {
         self.lazy.closure_cpns()
@@ -195,7 +235,9 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                         ),
                     ),
                 );
-                apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides)
+                let ordered =
+                    apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides);
+                without_switched_off_arms(&ordered, &self.use_for(&cp, &record.version))
             };
             if let Some(row) = version_row(record, deps) {
                 count_version_deps(self.progress.as_deref(), &row.1);
@@ -259,7 +301,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         // #34 S5 G3: same self-cycle rule as the repo path above.
                         // #34 S5 G5/G6: same `||` reorder/drop pass.
-                        apply_or_overrides_to_classes(
+                        let ordered = apply_or_overrides_to_classes(
                             &join_same_package_atoms(
                                 &self.lazy,
                                 &self.installed,
@@ -281,7 +323,8 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                             ),
                             &record.cpv(),
                             &self.or_overrides,
-                        )
+                        );
+                        without_switched_off_arms(&ordered, &self.use_for(&cp, &version))
                     },
                 ) {
                     count_version_deps(self.progress.as_deref(), &row.1);
@@ -293,62 +336,9 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
     }
 
     fn desired_use(&self, cpv: &portage_solver::Cpv) -> portage_atom_pubgrub::UseConfig {
-        use portage_atom_pubgrub::UseConfig;
-        let cp_text = format!("{}", cpv.cpn);
-        let version_text = format!("{}", cpv.version);
-        let cpv_str = format!("{cp_text}-{version_text}");
-        // #34 S3: under deep, an installed cpv keeps the USE it was built
-        // with (the vdb), whether or not its version is still in the repo:
-        // Portage expands the installed node with `_pkg_use_enabled`, while
-        // the config USE (`package.use` included) would wrongly switch its
-        // conditional deps on or off. Portage: depgraph.py, _pkg_use_enabled.
-        // #34 S4: except a rebuild member, which Portage rebuilds with the
-        // current config USE (its `x?` deps switch on for the rebuild, e.g.
-        // `R pg34-ulib` pulling `N pg34-uextra`). past the `--deep=N`
-        // bound the kept leaf's deps never reach the engine, so the config
-        // USE answers there too.
-        if self.kept.deep_expands(&cpv_str)
-            && self.kept.installed.contains(&cpv_str)
-            && !self.kept.rebuild.contains(&cpv_str)
-            && let Some((category, package)) = cp_text.split_once('/')
-        {
-            let (_iuse, use_set) =
-                installed_pkg_iuse_and_use(&self.lazy.root, category, package, &version_text);
-            let mut use_config = UseConfig::new();
-            for flag in &use_set {
-                use_config.enable(interned(flag));
-            }
-            if pg_trace_enabled() {
-                let mut flags: Vec<&str> = use_set.iter().map(String::as_str).collect();
-                flags.sort();
-                pg_trace(
-                    &mut std::io::stderr(),
-                    format_args!("pg-use {cpv_str} source=vdb {}", flags.join(" ")),
-                );
-            }
-            return use_config;
-        }
-        let Some(record) = self.lazy.record(&cp_text, &version_text) else {
-            return UseConfig::new();
-        };
-        let mut use_config = UseConfig::new();
-        let mut use_set = self.lazy.use_of(&record);
-        if let Some(flips) = self.kept.autounmask_use.get(&cpv_str) {
-            apply_use_flips(&mut use_set, flips);
-        }
-        for flag in &use_set {
-            use_config.enable(interned(flag));
-        }
-        if pg_trace_enabled() {
-            let mut flags: Vec<&str> = use_set.iter().map(String::as_str).collect();
-            flags.sort();
-            pg_trace(
-                &mut std::io::stderr(),
-                format_args!(
-                    "pg-use {cp_text}-{version_text} source=config {}",
-                    flags.join(" ")
-                ),
-            );
+        let mut use_config = portage_atom_pubgrub::UseConfig::new();
+        for flag in self.use_for(&format!("{}", cpv.cpn), &format!("{}", cpv.version)) {
+            use_config.enable(interned(&flag));
         }
         use_config
     }

@@ -46,3 +46,6 @@ make.conf-style parsing: logical lines, shell tokens, `${VAR}` substitution, and
 ## newlines inside quotes
 - `logical_lines_numbered` keeps a newline inside quotes and `portage_util::varexpand` turns it into a space (Portage `varexpand`, "convert newlines to spaces"), so `make.conf` values are as before and env.d values keep the newline. Before 2026-12-27 the lexer wrote the space itself.
 - `shlex_token` does not stop at `=`: `CFLAGS=-march=native` is valid shell and is accepted, though Portage's lexer rejects it. A proposal to stop there was turned down in review.
+
+## fn literal_assignments
+2026-12-28: a backslash and newline are joined only outside single quotes, as in a shell; the old whole-file replacement also joined single-quoted text. `C="x";D=y` on one line is not read as two assignments, on purpose: `env-update` writes one per line.

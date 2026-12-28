@@ -2762,7 +2762,8 @@ pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
         crate::binpkg::index_has_size_and_checksum(record)
             && crate::binpkg::verify_binpkg_against_index(&file, record, filter.as_deref()).is_ok()
     };
-    if !dest_dir.join(&rel).exists() || holds_the_bytes(&rel) {
+    let taken = dest_dir.join(&rel).exists();
+    if taken && holds_the_bytes(&rel) {
         return rel;
     }
     let suffix = if rel.ends_with(".gpkg.tar") {
@@ -2777,7 +2778,7 @@ pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
     used.into_iter()
         .map(numbered)
         .find(|rel| holds_the_bytes(rel))
-        .unwrap_or_else(|| numbered(next))
+        .unwrap_or_else(|| if taken { numbered(next) } else { rel })
 }
 
 /// Arguments of [`record_pkgdir_download`].

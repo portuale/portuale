@@ -26,3 +26,6 @@ PubGrub engine boundary: PubGrubResolver, the BridgeRepo package repository and 
 
 ## fn desired_use
 - Backlog numbers removed from the comment (original text): #34 S3: under deep, an installed cpv keeps the USE it was built with (the vdb), whether or not its version is still in the repo: Portage expands the installed node with `_pkg_use_enabled`, while the config USE (`package.use` included) would wrongly switch its conditional deps on or off. Portage: depgraph.py, _pkg_use_enabled. #34 S4: except a rebuild member, which Portage rebuilds with the current config USE (its `x?` deps switch on for the rebuild, e.g. `R pg34-ulib` pulling `N pg34-uextra`). #432: past the `--deep=N` bound the kept leaf's deps never reach the engine, so the config USE answers there too.
+
+## fn use_for
+Under `--deep` an installed cpv keeps its vdb USE, whether or not its version is still in the repo: the config USE (`package.use` included) would wrongly switch its conditional deps (#34 S3). A rebuild member takes the config USE, so its `x?` deps switch on (#34 S4: `R pg34-ulib` pulling `N pg34-uextra`). Past the `--deep=N` bound the kept leaf's deps never reach the engine. `versions_for` asks it too, to drop `||` arms whose flag is off before the engine sees them.

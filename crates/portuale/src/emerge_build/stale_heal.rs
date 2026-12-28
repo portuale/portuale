@@ -85,7 +85,10 @@ fn rebuild_stale(
     args: &BuildOneSourceEntryArgs<'_>,
     stale: Vec<portage_repo::InstalledPackage>,
 ) -> bool {
-    for p in stale {
+    let max = stale.len();
+    for (done, p) in stale.into_iter().enumerate() {
+        // Counted by themselves: they are no part of the plan.
+        let progress = mrg_director::MergeProgress { cur: done + 1, max };
         let rebuild = GraphEntry::installed_rebuild(
             p.category.clone(),
             p.package.clone(),
@@ -96,6 +99,7 @@ fn rebuild_stale(
             entry: &rebuild,
             buildpkg: None,
             skip_pretend: false,
+            progress,
             ..*args
         };
         let built = build_source_attempt(&attempt).and_then(|path| {
@@ -106,7 +110,7 @@ fn rebuild_stale(
                 root: args.root,
                 portage_tmpdir: args.portage_tmpdir,
                 options: args.options,
-                progress: args.progress,
+                progress,
                 display: args.display,
             })
         });

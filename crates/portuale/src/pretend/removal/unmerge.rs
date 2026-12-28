@@ -401,8 +401,9 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             active_sets: &active_sets,
         });
     }
-    if json {
-        print_removal_json(root, config, &removal_list);
+    if json && let Err(e) = print_removal_json(root, config, &removal_list) {
+        eprintln!("!!! {e}");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

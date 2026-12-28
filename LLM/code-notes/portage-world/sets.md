@@ -42,3 +42,6 @@ Package-set definitions and expansion for `@world`, command-line arguments and `
 - Every `getboolean` false spelling counts; `true` spellings flip back (later lines win, like Portage's merged sections). An unparsable value is ignored, never a suppression. The `sets.conf/` directory form: sorted walk, later wins. Unrelated sections never matter.
 - A lone-slot package is still slot-qualified (bug #338959); a sub-slot is dropped (only the main slot); output sorted.
 - The set-line validation was checked live: `isvalidatom(line, allow_repo=True)` of Portage 3.0.82.2 (2026-10-12) keeps only lines 3 and 8 of the test file (Portage `ItemFileLoader`, `portage/env/loaders.py:203-221`).
+
+## fn expand_into / SetResolver.unread
+2026-12-28 (opencode review 004, findings 2-3). A set that names a missing set is `Unreadable`, not `Missing`: depclean and the reverse-dependency check skip a missing set, and the atoms listed after the bad line would have lost their protection. `@selected` keeps `Missing`, because it only repeats the names of `world_sets`. A `sets.conf` or `etc/portage/sets` that cannot be read is remembered in `unread` and reported when a set is not found.

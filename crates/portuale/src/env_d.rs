@@ -183,6 +183,7 @@ mod tests {
             "  # comment\n",
             "X=1#no\n",
             "Y=${HOME}/y\n",
+            "Z='a \\\nb'\n",
         ));
         assert_eq!(vars["EDITOR"], "vi");
         assert_eq!(vars["PATH"], "/opt/bin");
@@ -196,6 +197,7 @@ mod tests {
         assert_eq!(vars["W"], "ab c");
         assert_eq!(vars["X"], "1");
         assert_eq!(vars["Y"], "${HOME}/y");
+        assert_eq!(vars["Z"], "a \\\nb");
         assert!(!vars.contains_key("comment"));
     }
 

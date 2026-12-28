@@ -448,11 +448,18 @@ fn without_provided(
                 for child in children {
                     match without_provided(vec![child.clone()], provided).pop() {
                         Some(rest) => left.push(rest),
-                        // Its flag may be off, and then it satisfies nothing.
-                        None if matches!(child, DepEntry::UseConditional { .. }) => {
-                            left.push(child);
-                        }
-                        None => return None,
+                        // With its flag on it asks for nothing; off, it is no
+                        // alternative.
+                        None => match child {
+                            DepEntry::UseConditional { flag, negate, .. } => {
+                                left.push(DepEntry::UseConditional {
+                                    flag,
+                                    negate,
+                                    children: Vec::new(),
+                                });
+                            }
+                            _ => return None,
+                        },
                     }
                 }
                 Some(DepEntry::AnyOf(left))
@@ -547,6 +554,49 @@ pub(crate) fn strip_absent_from_entries(
             _ => entry.clone(),
         })
         .collect()
+}
+
+/// Drops the `||` arms whose flag is off: they satisfy nothing (PMS 8.2.3),
+/// while the engine reads them as an arm that needs nothing. A group with no
+/// other arm is kept whole.
+pub(crate) fn without_switched_off_arms(
+    classes: &[Vec<portage_solver::DepEntry>; 5],
+    use_set: &HashSet<String>,
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    std::array::from_fn(|i| classes[i].iter().map(|e| on_arms(e, use_set)).collect())
+}
+
+/// The [`without_switched_off_arms`] rule over one entry tree.
+fn on_arms(
+    entry: &portage_solver::DepEntry,
+    use_set: &HashSet<String>,
+) -> portage_solver::DepEntry {
+    use portage_solver::DepEntry;
+    let each = |children: &[DepEntry]| children.iter().map(|c| on_arms(c, use_set)).collect();
+    match entry {
+        DepEntry::AnyOf(children) => {
+            let is_off = |child: &DepEntry| match child {
+                DepEntry::UseConditional { flag, negate, .. } => {
+                    use_set.contains(flag.as_str()) == *negate
+                }
+                _ => false,
+            };
+            let mut arms = children.clone();
+            arms.retain(|child| !is_off(child));
+            DepEntry::AnyOf(each(if arms.is_empty() { children } else { &arms }))
+        }
+        DepEntry::AllOf(children) => DepEntry::AllOf(each(children)),
+        DepEntry::UseConditional {
+            flag,
+            negate,
+            children,
+        } => DepEntry::UseConditional {
+            flag: *flag,
+            negate: *negate,
+            children: each(children),
+        },
+        other => other.clone(),
+    }
 }
 
 /// Whether an atom of a binary's optional build-time dependency has a visible

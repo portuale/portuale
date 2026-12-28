@@ -43,3 +43,9 @@ Backlog #1207 (2026-12-24). The engine solves each atom alone, so `>=gexiv2-0.14
 ## fn parse_deps, fn without_provided
 - The bridge ignored `package.provided`: `--solver=pubgrub` built a package the user had declared as provided, and its dependents pulled it in. Found while closing #1281. All dependency strings pass through `parse_deps`; requested atoms are taken out in `resolve_pubgrub` and reported in `pprovided_atoms`; `bridge_validate_aborts` skips them, else it would report a miss.
 - A `flag?` group that is an alternative of `||` is kept whole when it is all provided: with the flag off it satisfies nothing.
+
+## fn without_switched_off_arms
+2026-12-28, found while testing opencode's review finding on `without_provided`: `|| ( on? ( b ) a )` with `on` off made pubgrub choose the first arm, which needs nothing, and the run then stopped with "there are no ebuilds to satisfy a". It runs after the `||` overrides, so the group numbers that `or_member_view` shares do not move. A provided atom inside a conditional arm leaves the arm with no children (`without_provided`): with the flag on, the arm needs nothing.
+
+## fn without_provided
+2026-12-28 (opencode review 005): an arm whose atoms are all provided stays as an empty conditional: with its flag on the group is met, with it off the arm is dropped by `without_switched_off_arms`.

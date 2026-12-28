@@ -82,7 +82,7 @@ impl BlockerParents<'_> {
             for dep in parent
                 .deps
                 .iter()
-                .filter(|dep| subject.meets(&dep.evaluated))
+                .filter(|dep| dep.is_followed() && subject.meets(&dep.evaluated))
             {
                 let parent = Subject::of(self, &parent.category, &parent.package, version);
                 lines.push(format!("{} required by ({})", dep.atom, parent.description));
@@ -107,10 +107,10 @@ impl BlockerParents<'_> {
         let (category, package, version) = subject.cpv;
         let replaced = |cpv: &str| {
             portage_repo::split_cpv(cpv).is_some_and(|(category, package, _)| {
-                self.result
-                    .entries
-                    .iter()
-                    .any(|entry| (&*entry.category, &*entry.package) == (&*category, &*package))
+                self.result.entries.iter().any(|entry| {
+                    merge_bound_version(entry).is_some()
+                        && (&*entry.category, &*entry.package) == (&*category, &*package)
+                })
             })
         };
         let dependents = installed_reverse_dependents(self.root, category, package, version)

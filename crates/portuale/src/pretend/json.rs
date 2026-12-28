@@ -510,21 +510,21 @@ pub(crate) fn abort_outcome_to_json(outcome: &portage_repo::ResolveOutcome) -> S
 /// (`needed_libraries`) and whether its unmerge may preserve them
 /// (`preserve_libs`: `FEATURES` and its own `RESTRICT`), then `preserved`,
 /// the libraries the removal keeps on disk.
+///
+/// # Errors
+/// The installed packages cannot be read.
 pub(crate) fn print_removal_json(
     root: &Path,
     config: &portage_profile::Config,
     removal: &[(String, String, String)],
-) {
+) -> Result<(), String> {
     let keys: Vec<(String, String)> = removal
         .iter()
         .map(|(category, package, version)| (category.clone(), format!("{package}-{version}")))
         .collect();
     let feature = config_has_preserve_libs(config);
     let mut preserved: BTreeSet<&str> = BTreeSet::new();
-    let libs = crate::ebuild_merge::libs_still_linked(root, &keys).unwrap_or_else(|e| {
-        eprintln!("!!! {e}");
-        vec![BTreeSet::new(); keys.len()]
-    });
+    let libs = crate::ebuild_merge::libs_still_linked(root, &keys)?;
     let items: Vec<String> = removal
         .iter()
         .zip(&keys)
@@ -551,6 +551,7 @@ pub(crate) fn print_removal_json(
         items.join(","),
         json_string_array(preserved)
     );
+    Ok(())
 }
 
 /// The options that decide which candidates a plan could use: a plan checker

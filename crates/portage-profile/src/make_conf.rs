@@ -128,11 +128,12 @@ fn shlex_token(raw: &str) -> ShlexToken {
                     pos += 1;
                 } else if q == '"' && current == '\\' && pos + 1 < chars.len() {
                     // Inside `"`, only the quote and the escape character
-                    // itself consume the backslash.
+                    // itself consume the backslash; with a newline it
+                    // continues the line and both go.
                     let next = chars[pos + 1];
                     if next == '\\' || next == '"' {
                         out.push(next);
-                    } else {
+                    } else if next != '\n' {
                         out.push('\\');
                         out.push(next);
                     }
@@ -270,10 +271,7 @@ pub fn literal_assignments(text: &str) -> Vec<(usize, Result<Assignment, String>
         .filter_map(|(number, line)| {
             let parsed = match parse_conf_line(&line) {
                 Ok(ConfLine::Skip) => return None,
-                // Without expansion nothing else drops a line continuation.
-                Ok(ConfLine::Assign(key, value)) => {
-                    Ok((key.to_string(), value.replace("\\\n", "")))
-                }
+                Ok(ConfLine::Assign(key, value)) => Ok((key.to_string(), value)),
                 Ok(ConfLine::Source(path)) => Err(format!("Invalid token '{path}' (not '=')")),
                 Err(why) => Err(why),
             };

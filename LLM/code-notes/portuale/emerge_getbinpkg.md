@@ -464,3 +464,6 @@ Printed after the ignored-xpak warning of an implicit binrepo, and before the er
 
 ## refused downloads in fn merge_one_binary_entry
 - 2026-12-27: whether the signature policy refused the archive is asked again with `verify_gpkg_manifest`, not read from the words of the error. A container with a signed `Manifest` but no signature on a member is refused with "signature not found", which the word test missed, so the archive stayed in `$PKGDIR` for a later `-K`.
+
+## fn allocated_download_rel (order)
+2026-12-28 (opencode review 005): a numbered file with the exact bytes answers before the free index name, or the same download was kept twice.

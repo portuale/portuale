@@ -501,8 +501,9 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
             active_sets: &[],
         });
     }
-    if json {
-        print_removal_json(root, config, &removal_list);
+    if json && let Err(e) = print_removal_json(root, config, &removal_list) {
+        eprintln!("!!! {e}");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

@@ -321,8 +321,8 @@ pub(crate) fn plan_resolve(args: PlanResolveArgs<'_, '_>) -> Result<ResolvePlan,
             v
         }
     };
-    // The complete walk pulls in each root's own required sets, defined in
-    // that root's own configuration.
+    // The complete walk pulls in each root's own selected sets. The system
+    // set is the target's for both.
     let running_seed_atoms: Vec<String> = match &root_deps_running_root {
         Some(running) if running != root && !ignore_world => {
             let mut v = selected_of(running, running)?;
