@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::io::{BufRead, IsTerminal};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -258,17 +257,12 @@ fn sign_top(dir: &Path, key: Option<&str>, passphrase: &str) -> Result<(), Strin
 /// is removed afterwards, whether signing works or not.
 fn clearsign_with(text: &[u8], key: Option<&str>, passphrase: &str) -> Result<Vec<u8>, String> {
     let program = std::env::var("GNUPG").unwrap_or_else(|_| "gpg".into());
-    let tmp = std::env::temp_dir().join(format!(
-        ".qmanifest-passphrase-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos())
-    ));
-    fs::write(&tmp, format!("{passphrase}\n"))
-        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)))
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let file = tmp.to_string_lossy().into_owned();
+    let mut secret = tempfile::Builder::new()
+        .prefix(".qmanifest-passphrase-")
+        .tempfile()
+        .map_err(|e| format!("temporary file: {e}"))?;
+    writeln!(secret, "{passphrase}").map_err(|e| format!("{}: {e}", secret.path().display()))?;
+    let file = secret.path().to_string_lossy().into_owned();
     let mut args = vec![
         "--batch",
         "--yes",
@@ -281,9 +275,7 @@ fn clearsign_with(text: &[u8], key: Option<&str>, passphrase: &str) -> Result<Ve
     if let Some(k) = key {
         args.extend(["--local-user", k]);
     }
-    let done = run_gpg(&program, &args, text);
-    let _ = fs::remove_file(&tmp);
-    let (ok, stdout, stderr) = done?;
+    let (ok, stdout, stderr) = run_gpg(&program, &args, text)?;
     if ok {
         Ok(stdout)
     } else {

@@ -1088,12 +1088,19 @@ fn a_kept_virtual_with_a_stale_provider_keeps_todays_cut_and_order() {
 #[test]
 fn a_stale_binding_the_plan_cannot_repair_is_named() {
     fn stale_tree(root: &Path) {
+        add_ebuild(root, "dev-libs/w741prov-1", "0/1", &[]);
         add_ebuild(root, "dev-libs/w741prov-2", "0/2", &[]);
         add_ebuild(
             root,
             "dev-libs/w741user-1",
             "0",
-            &[("RDEPEND", "dev-libs/w741prov")],
+            &[("DEPEND", "=dev-libs/w741prov-1*")],
+        );
+        add_ebuild(
+            root,
+            "dev-libs/w741pull-1",
+            "0",
+            &[("RDEPEND", ">=dev-libs/w741prov-2")],
         );
         add_installed(root, "dev-libs/w741prov-1", "0/1", &[]);
         add_installed(
@@ -1103,7 +1110,7 @@ fn a_stale_binding_the_plan_cannot_repair_is_named() {
             &[("RDEPEND", "=dev-libs/w741prov-1* dev-libs/w741prov:0/1=")],
         );
     }
-    let world = ["dev-libs/w741prov"];
+    let world = ["dev-libs/w741user", "dev-libs/w741pull"];
     let (rc, out, err) = run_on_copy_with_stderr(&["--plan-world"], &world, &[], "", stale_tree);
     assert_eq!(rc, 0, "{out}\n{err}");
     assert!(!out.contains("w741user-1"), "{out}");

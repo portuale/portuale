@@ -86,12 +86,11 @@ pub(crate) fn bin_dir() -> Result<&'static Path, String> {
         if !real_helpers || !checkout.is_dir() {
             return Ok(vendored);
         }
-        let overlay = exec_scratch_base().join(format!("portuale-bin.{}", std::process::id()));
-        match build_bin_overlay(&overlay, &checkout, &vendored) {
-            Ok(()) => {
-                register_cleanup(overlay.clone());
-                Ok(overlay)
-            }
+        let overlay = private_exec_dir("portuale-bin.").and_then(|overlay| {
+            build_bin_overlay(&overlay, &checkout, &vendored).map(|()| overlay)
+        });
+        match overlay {
+            Ok(overlay) => Ok(overlay),
             Err(e) => {
                 eprintln!(
                     "portuale: bin/ overlay setup failed ({e}); \
@@ -208,22 +207,33 @@ pub(crate) fn exec_scratch_base() -> PathBuf {
     pick_scratch_base(&candidates, |d| d.is_dir() && !is_noexec(d))
 }
 
-/// Writes the embedded `bin/` to `<tmp>/portuale-rt.<pid>/bin`; per process, so
-/// concurrent runs never share. The parent is removed at process exit.
+/// A new directory of mode 0700 with an unguessable name, where files may be
+/// executed; removed at process exit. Phases run what is in it as root, so no
+/// other user may have made it.
+fn private_exec_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(exec_scratch_base())?
+        .keep();
+    register_cleanup(dir.clone());
+    Ok(dir)
+}
+
+/// Writes the embedded `bin/` to `<tmp>/portuale-rt.<random>/bin`. The parent is
+/// removed at process exit.
 pub(crate) fn extract_embedded_runtime() -> Result<PathBuf, String> {
-    let root = exec_scratch_base().join(format!("portuale-rt.{}", std::process::id()));
-    let bin = root.join("bin");
-    let _ = std::fs::remove_dir_all(&root);
-    register_cleanup(root.clone());
-    crate::embedded_runtime::extract("bin", &bin).map_err(|e| {
+    let extracted = private_exec_dir("portuale-rt.").and_then(|root| {
+        let bin = root.join("bin");
+        crate::embedded_runtime::extract("bin", &bin).map(|_| bin)
+    });
+    extracted.map_err(|e| {
         format!(
             "could not extract the embedded ebuild phase runtime to {}: {e} \
              (set {BIN_DIR_VAR} to a copy of the repository's bin/ directory, \
              or point TMPDIR at a writable directory)",
-            bin.display()
+            exec_scratch_base().display()
         )
-    })?;
-    Ok(bin)
+    })
 }
 
 /// Dirs created under `$TMPDIR`, removed at process exit via one `atexit`

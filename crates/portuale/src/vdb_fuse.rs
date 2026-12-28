@@ -887,8 +887,8 @@ mod tests {
     #[test]
     fn the_unmount_report_file_sits_beside_the_scratch_directory() {
         assert_eq!(
-            rw_log_path(Path::new("/var/tmp/portuale-vdb-rw-00ab")),
-            PathBuf::from("/var/tmp/portuale-vdb-rw-00ab.log")
+            rw_log_path(Path::new("/var/db/.portuale-vdb-rw-00ab")),
+            PathBuf::from("/var/db/.portuale-vdb-rw-00ab.log")
         );
     }
 

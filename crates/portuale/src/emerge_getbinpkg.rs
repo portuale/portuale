@@ -895,112 +895,65 @@ fn fetch_remote_index_text(uri: &str, if_modified_since: Option<i64>) -> Fetched
             });
     }
 
-    static FETCH_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut tmps: Vec<std::path::PathBuf> = Vec::new();
-    let tmp = |tmps: &mut Vec<std::path::PathBuf>, suffix: &str| {
-        let path = std::env::temp_dir().join(format!(
-            "portuale-binhost-{}-{}-{suffix}",
-            std::process::id(),
-            FETCH_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        tmps.push(path.clone());
-        path
+    let failed = |summary: String| portage_fetch::QuietFetchError {
+        summary,
+        stderr: String::new(),
     };
-    let cleanup = |tmps: &[std::path::PathBuf]| {
-        for t in tmps {
-            let _ = std::fs::remove_file(t);
-        }
-    };
-    // A downloaded-but-corrupt compressed index fails immediately, with NO
-    // plain-`Packages` attempt: Portage's `gzip.BadGzipFile` subclasses
-    // `OSError` (verified against the stdlib), so it escapes the fetch loop
-    // straight to the outer handler.
+    let dir = tempfile::Builder::new()
+        .prefix("portuale-binhost-")
+        .tempdir()
+        .map_err(|e| vec![failed(format!("temporary directory: {e}"))])?;
     let mut extra_args: Vec<String> = vec!["--server-response".to_string()];
     if let Some(ts) = if_modified_since {
         extra_args.push(format!("--header=If-Modified-Since: {}", http_date(ts + 5)));
     }
     let mut failures: Vec<portage_fetch::QuietFetchError> = Vec::new();
-    for (ext, tool) in [("gz", "gzip"), ("zst", "zstd")] {
-        let compressed = tmp(&mut tmps, ext);
-        match crate::fetch::wget_fetch_quiet(
-            &format!("{uri}/Packages.{ext}"),
-            &compressed,
-            &extra_args,
-        ) {
-            Err(e) if is_not_modified(&e.stderr) => {
-                cleanup(&tmps);
-                return Ok(None);
+    for (name, tool) in [
+        ("Packages.gz", Some("gzip")),
+        ("Packages.zst", Some("zstd")),
+        ("Packages", None),
+    ] {
+        let file = dir.path().join(name);
+        let url = format!("{uri}/{name}");
+        let transcript = match crate::fetch::wget_fetch_quiet(&url, &file, &extra_args) {
+            Ok(transcript) => transcript,
+            Err(e) if is_not_modified(&e.stderr) => return Ok(None),
+            Err(e) => {
+                failures.push(e);
+                continue;
             }
-            Err(e) => failures.push(e),
-            Ok(transcript) => {
-                let plain_tmp = tmp(&mut tmps, "plain");
-                let decompressed = match std::fs::File::create(&plain_tmp) {
-                    Err(e) => {
-                        failures.push(portage_fetch::QuietFetchError {
-                            summary: format!("{}: {e}", plain_tmp.display()),
-                            stderr: String::new(),
-                        });
-                        cleanup(&tmps);
-                        return Err(failures);
-                    }
-                    Ok(out) => std::process::Command::new(tool)
-                        .arg("-dc")
-                        .arg(&compressed)
-                        .stdout(std::process::Stdio::from(out))
-                        .status()
-                        .is_ok_and(|s| s.success()),
-                };
-                match std::fs::read_to_string(&plain_tmp) {
-                    Ok(text) if decompressed => {
-                        let last_modified = last_modified_from_transcript(&transcript);
-                        cleanup(&tmps);
-                        return Ok(Some(FetchedRemoteIndex {
-                            text,
-                            last_modified,
-                        }));
-                    }
-                    _ => {
-                        cleanup(&tmps);
-                        failures.push(portage_fetch::QuietFetchError {
-                            summary: format!("{tool} -dc Packages.{ext} failed"),
-                            stderr: String::new(),
-                        });
-                        return Err(failures);
-                    }
-                }
+        };
+        // A downloaded but corrupt index ends the fetch: the next name is not
+        // tried. Portage: `gzip.BadGzipFile` leaves the fetch loop too.
+        let text = match tool {
+            Some(tool) => decompressed_text(tool, &file)
+                .ok_or_else(|| failed(format!("{tool} -dc {name} failed"))),
+            None => std::fs::read_to_string(&file)
+                .map_err(|e| failed(format!("{}: {e}", file.display()))),
+        };
+        return match text {
+            Ok(text) => Ok(Some(FetchedRemoteIndex {
+                text,
+                last_modified: last_modified_from_transcript(&transcript),
+            })),
+            Err(e) => {
+                failures.push(e);
+                Err(failures)
             }
-        }
+        };
     }
-    let plain_tmp = tmp(&mut tmps, "plain");
-    match crate::fetch::wget_fetch_quiet(&format!("{uri}/Packages"), &plain_tmp, &extra_args) {
-        Ok(transcript) => {
-            let last_modified = last_modified_from_transcript(&transcript);
-            let result = std::fs::read_to_string(&plain_tmp)
-                .map(|text| {
-                    Some(FetchedRemoteIndex {
-                        text,
-                        last_modified,
-                    })
-                })
-                .map_err(|e| {
-                    vec![portage_fetch::QuietFetchError {
-                        summary: format!("{}: {e}", plain_tmp.display()),
-                        stderr: String::new(),
-                    }]
-                });
-            cleanup(&tmps);
-            result
-        }
-        Err(e) if is_not_modified(&e.stderr) => {
-            cleanup(&tmps);
-            Ok(None)
-        }
-        Err(e) => {
-            failures.push(e);
-            cleanup(&tmps);
-            Err(failures)
-        }
-    }
+    Err(failures)
+}
+
+/// What `tool -dc file` prints, when it succeeds and prints UTF-8.
+fn decompressed_text(tool: &str, file: &Path) -> Option<String> {
+    let out = std::process::Command::new(tool)
+        .arg("-dc")
+        .arg(file)
+        .output()
+        .ok()?;
+    out.status.success().then_some(())?;
+    String::from_utf8(out.stdout).ok()
 }
 
 /// The wget transcript of a conditional GET the server answered with 304.
