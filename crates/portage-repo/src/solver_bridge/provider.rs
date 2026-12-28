@@ -231,13 +231,32 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                             &cp,
                             &record.slot,
                             &self.installed,
-                            &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
+                            &without_self_alternatives_for(
+                                SelfAltView {
+                                    lazy: &self.lazy,
+                                    cp: &cp,
+                                    version: &record.version,
+                                    slot: &record.slot,
+                                    installed: &self.installed,
+                                },
+                                classes,
+                            ),
                         ),
                     ),
                 );
+                let use_set = self.use_for(&cp, &record.version);
+                let active = without_switched_off_arms(&stripped, &use_set);
+                let ranked = rank_or_alternatives(&self.lazy, &cp, &active, &use_set);
                 let ordered =
-                    apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides);
-                without_switched_off_arms(&ordered, &self.use_for(&cp, &record.version))
+                    apply_or_overrides_to_classes(&ranked, &record.cpv(), &self.or_overrides);
+                let absent = |other: &str| unavailable_cp(&self.lazy, &self.installed, other);
+                if ordered
+                    .iter()
+                    .any(|class| needs_absent_cp(class, &use_set, &absent))
+                {
+                    continue;
+                }
+                ordered
             };
             if let Some(row) = version_row(record, deps) {
                 count_version_deps(self.progress.as_deref(), &row.1);
@@ -312,10 +331,14 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                                         &cp,
                                         &record.slot,
                                         &self.installed,
-                                        &without_self_alternatives(
-                                            &cp,
-                                            &record.slot,
-                                            &self.installed,
+                                        &without_self_alternatives_for(
+                                            SelfAltView {
+                                                lazy: &self.lazy,
+                                                cp: &cp,
+                                                version: &version,
+                                                slot: &record.slot,
+                                                installed: &self.installed,
+                                            },
                                             source,
                                         ),
                                     ),
@@ -444,7 +467,12 @@ pub(crate) fn pubgrub_targets(
 > {
     use portage_atom_pubgrub::{PortagePackage, PortageVersionSet};
     let mut targets = Vec::new();
-    for atom in &req.atoms {
+    let engine_atoms = if req.onlydeps {
+        onlydeps_target_atoms(req, lazy, installed)?
+    } else {
+        req.atoms.clone()
+    };
+    for atom in &engine_atoms {
         let dep = portage_solver::Dep::parse(atom)
             .map_err(|e| format!("invalid atom {atom:?}: {e:?}"))?;
         // Top-level blockers are an unmerge action, not a merge target.

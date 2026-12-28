@@ -126,6 +126,7 @@ pub(crate) use super::flat_dep_atoms;
 pub(crate) use super::flipped_parent_display;
 pub(crate) use super::forced_or_masked_flags;
 pub(crate) use super::greedy_lookahead;
+pub(crate) use super::greedy_lookahead_in;
 pub(crate) use super::greedy_slots_below_best;
 pub(crate) use super::hold_message;
 pub(crate) use super::holder_has_route;

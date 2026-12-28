@@ -396,20 +396,31 @@ pub(crate) fn or_member_view(
         } else {
             HashSet::new()
         };
-    // What the engine converts: the G3 self-cycle strip, then the current
-    // `||` overrides (the shared traversal, so group indices line up with
-    // the facts `versions_for` hands the engine).
+    // What the engine converts: the G3 self-cycle strip, the active arms,
+    // the shared arm ranking and the current `||` overrides, in the same order
+    // `versions_for` applies them so group indices and arm order line up.
     let stripped = join_same_package_atoms(
         lazy,
         installed,
         without_absent_alternatives(
             lazy,
             installed,
-            &without_self_alternatives(cp, &slot, installed, &classes),
+            &without_self_alternatives_for(
+                SelfAltView {
+                    lazy,
+                    cp,
+                    version,
+                    slot: &slot,
+                    installed,
+                },
+                &classes,
+            ),
         ),
     );
+    let active = without_switched_off_arms(&stripped, &use_set);
+    let ranked = rank_or_alternatives(lazy, cp, &active, &use_set);
     Some((
-        apply_or_overrides_to_classes(&stripped, &cpv, overrides),
+        apply_or_overrides_to_classes(&ranked, &cpv, overrides),
         use_set,
     ))
 }

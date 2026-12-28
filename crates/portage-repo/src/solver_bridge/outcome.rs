@@ -72,6 +72,9 @@ pub(crate) fn graph_result_from_order(
         circular: &HashMap::new(),
     });
     let mut entries = entries;
+    if req.onlydeps {
+        add_onlydeps_target_entries(req, repo, &installed, kept, &mut entries);
+    }
     complete_required_by(&mut entries, &req.root);
     let (circular_deps, large_cycle_count, report_cycles, cycle_display) =
         bridge_circular_display(req, &entries);
@@ -142,6 +145,66 @@ pub(crate) fn graph_result_from_order(
         virtual_cycle: Vec::new(),
         cycle_break_hints: Vec::new(),
         autounmask_cycle_break_hints: Vec::new(),
+    }
+}
+
+/// The `--onlydeps` target rows: they are not merged (the engine solved only
+/// their dependencies), but the walk's node keeps their children out of
+/// `onlydeps_leaves_out` and names their parent trail.
+fn add_onlydeps_target_entries(
+    req: &ResolveRequest,
+    repo: &LazyRepo,
+    installed: &InstalledView,
+    kept: Option<&KeptInstalled>,
+    entries: &mut Vec<GraphEntry>,
+) {
+    let packages = all_installed_packages(&req.root);
+    let mut seen = vec![(String::new(), String::new())];
+    for (cp, version) in onlydeps_target_cvps(req, repo, &packages) {
+        if seen.contains(&(cp.clone(), version.clone())) {
+            continue;
+        }
+        seen.push((cp.clone(), version.clone()));
+        if entries.iter().any(|entry| {
+            format!("{}/{}", entry.category, entry.package) == cp
+                && entry_version(entry) == Some(version.as_str())
+        }) {
+            continue;
+        }
+        let mut blockers = Vec::new();
+        let mut seen_blockers = HashSet::new();
+        if let Some(mut entry) = bridge_entry_for(
+            &cp,
+            &version,
+            repo,
+            installed,
+            kept,
+            req,
+            &HashMap::new(),
+            &mut blockers,
+            &mut seen_blockers,
+        ) {
+            // The target's dependency atoms are the walked edges for the
+            // `--onlydeps` parent test.
+            for dep in &mut entry.deps {
+                if dep.alt.is_some() {
+                    dep.walk_chosen = true;
+                }
+            }
+            entries.push(entry);
+        }
+    }
+}
+
+fn entry_version(entry: &GraphEntry) -> Option<&str> {
+    match &entry.outcome {
+        PretendOutcome::New { version }
+        | PretendOutcome::Reinstall { version, .. }
+        | PretendOutcome::AlreadyInstalled { version } => Some(version.as_str()),
+        PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => {
+            Some(to.as_str())
+        }
+        _ => None,
     }
 }
 
@@ -416,6 +479,112 @@ fn flat_evaluated_tokens(raw: &str, use_set: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Where [`collect_bridge_blockers_selected`] files its findings.
+pub(crate) struct BlockerSink<'a> {
+    pub(crate) version: &'a str,
+    pub(crate) pending: &'a mut Vec<super::PendingBlocker>,
+    pub(crate) seen: &'a mut HashSet<(String, String, String)>,
+}
+
+/// Blockers of the chosen `||` arms only, from the same ranked facts the
+/// engine solves under: blockers in an unchosen arm do not apply.
+// Portage: depgraph.py, _select_atoms; _add_pkg_dep_string
+pub(crate) fn collect_bridge_blockers_selected(
+    repo: &LazyRepo,
+    cp: &str,
+    record: &LoadedVersion,
+    use_set: &HashSet<String>,
+    mut sink: BlockerSink<'_>,
+) {
+    let ranked = rank_or_alternatives(repo, cp, &record.deps, use_set);
+    for (key_idx, entries) in ranked.iter().enumerate() {
+        let mut atoms: Vec<&portage_solver::Dep> = Vec::new();
+        selected_blocker_atoms(entries, use_set, &mut atoms);
+        for dep in atoms {
+            push_selected_blocker(record, key_idx, dep, use_set, &mut sink);
+        }
+    }
+}
+
+fn push_selected_blocker(
+    record: &LoadedVersion,
+    key_idx: usize,
+    dep: &portage_solver::Dep,
+    use_set: &HashSet<String>,
+    sink: &mut BlockerSink<'_>,
+) {
+    let evaluated = dep.to_string();
+    let Some(dep_atom) = parse_dep_atom(&evaluated, "solver_bridge_selected_blocker") else {
+        return;
+    };
+    if dep_atom.blocker == portage_dep::Blocker::None {
+        return;
+    }
+    if record.binary.is_some()
+        && (key_idx == 0 || key_idx == 2)
+        && !runtime_key_has_token(record, use_set, &evaluated)
+    {
+        return;
+    }
+    if !sink.seen.insert((
+        record.category.clone(),
+        record.package.clone(),
+        evaluated.clone(),
+    )) {
+        return;
+    }
+    sink.pending.push(super::PendingBlocker {
+        atom_str: evaluated,
+        strong: dep_atom.blocker == portage_dep::Blocker::Strong,
+        buildtime: key_idx == 0 || key_idx == 2,
+        target_category: dep_atom.category,
+        target_package: dep_atom.package,
+        running: false,
+        owner_key: (record.category.clone(), record.package.clone()),
+        owner_version: sink.version.to_string(),
+        owner_merging: true,
+        owner_installed: false,
+    });
+}
+
+/// Blockers on the active path: only the first (highest-ranked) arm of each
+/// `||` group is chosen.
+fn selected_blocker_atoms<'a>(
+    entries: &'a [portage_solver::DepEntry],
+    use_set: &HashSet<String>,
+    out: &mut Vec<&'a portage_solver::Dep>,
+) {
+    use portage_solver::DepEntry;
+    for entry in entries {
+        match entry {
+            DepEntry::Atom(dep) => {
+                if dep.blocker.is_some() {
+                    out.push(dep);
+                }
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => {
+                if use_set.contains(flag.as_str()) != *negate {
+                    selected_blocker_atoms(children, use_set, out);
+                }
+            }
+            DepEntry::AllOf(children) => selected_blocker_atoms(children, use_set, out),
+            DepEntry::AnyOf(children) => {
+                if let Some(first) = children.first() {
+                    selected_blocker_atoms(std::slice::from_ref(first), use_set, out);
+                }
+            }
+            DepEntry::ExactlyOneOf(children) | DepEntry::AtMostOneOf(children) => {
+                selected_blocker_atoms(children, use_set, out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 /// Blocker atoms in one record's raw strings, flattened with USE applied
 /// and recorded per owner (deduped); the key index recovers buildtime
 /// provenance. Portage: `_add_pkg_dep_string` diverts blockers the same way.
@@ -520,7 +689,17 @@ pub(crate) fn bridge_entry_for(
         bridge_entry_deps(&record, &use_set)
     };
     super::mark_cross_edges(&mut deps, bridge_cross_root(req).is_some(), false);
-    collect_bridge_blockers(&record, &use_set, version, pending_blockers, seen_blockers);
+    collect_bridge_blockers_selected(
+        repo,
+        cp,
+        &record,
+        &use_set,
+        BlockerSink {
+            version,
+            pending: pending_blockers,
+            seen: seen_blockers,
+        },
+    );
     let (fetch_restrict, fetch_restrict_satisfied) =
         bridge_fetch_restriction(&record, &use_set, &req.distdir);
     Some(GraphEntry {
