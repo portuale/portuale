@@ -130,3 +130,6 @@ Masked-dependency reports.
 
 ## fn use_change_note
 - A masked candidate that also misses a `[use]` of the asking dependency says so: `It also needs USE +x`, and `, which breaks its REQUIRED_USE: x? ( y )` when it does (backlog #1251). Portage does not print this in the masked block; charter property 5: unmasking alone would only lead to the next failure.
+
+## fn candidate_masking_reasons (`-arch`)
+2026-12-28: an `-arch` keyword is named as such (`-amd64 keyword`), after `~arch`; Portage says `missing keyword`, which hides that the maintainer knows the package does not work there.

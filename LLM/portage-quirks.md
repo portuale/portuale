@@ -166,6 +166,7 @@ when a claim turns out false.
   possible outputs), and copies the rotations exactly. `portuale mrg`: same until
   decided. Compare the key order of `use_changes` as a set (`compare.sh` in the
   evidence directory sorts the keys).
+- **2026-12-28**: portuale no longer copies the repetition: `cycles` holds each cycle once (`distinct_cycles`).
 
 ## Q7. `--depclean ARG` names a cycle as "only required by packages that it requires itself" even when a world-listed member is still needed by @world (suspect)
 
@@ -253,6 +254,7 @@ when a claim turns out false.
 - **Why it looks wrong**: the frame names the interpreter's install prefix and a line of Portage's own module, which is an implementation detail of the Python warnings machinery and differs by machine. Portage's other deprecation of this kind has the same shape: `KeywordsManager.py:88-92` (`package.keywords`) is also `warnings.warn(... UserWarning)`, so the frame is not specific to `virtuals`. The two user-level notices (`--info` gets the profile frame but not the `/etc/portage/virtuals` block) are also inconsistent with each other.
 - **Portuale**: copies the message and the `  warnings.warn(` line, with the location written as `portage/package/ebuild/_config/VirtualsManager.py:54` (no interpreter prefix; the pins stay hermetic). The user block is copied in the validating actions only. Portuale's `package.keywords` notice (`portage-profile/src/resolve/package_masks.rs`, `atom_lines`) carries the same frame shape at `KeywordsManager.py:89` (backlog #547).
 - **First seen**: 3.0.83 (commit `3a3a119d8`, `64e2735c3`).
+- **2026-12-28**: portuale prints its own `!!! <file> is ignored: ...` line, without the Python warning frame; `package.keywords` likewise.
 
 ## Q10. A hard link member breaks the compressed-stream extraction that follows it (suspect)
 
@@ -357,6 +359,7 @@ when a claim turns out false.
 - **Why it looks wrong**: `SIZE` is written by Portage itself as `str(st.st_size)` (decimal, no adornments), so the leniency only ever fires on hand-edited or hostile indexes; an underscore digit-separator in a size field is never intended input.
 - **First seen**: Portage 3.0.83 (source `3rdparty/portage`, Task 4 S0).
 - **Portuale**: `parse_index_size` copies the whitespace/sign/digits behaviour but not the underscore quirk (such a `SIZE` is treated as missing: local verifies nothing, remote is refused). Fails closed either way.
+- **2026-12-28**: portuale no longer copies the leniency: a `SIZE` that is no number is a damaged record and fails the check of a local package too; without a `SIZE` the digests are still checked.
 
 ## Q16. A global-updates SLOT move on a gpkg warns "Package basename mismatched" (suspect)
 
@@ -400,6 +403,7 @@ when a claim turns out false.
 - **Why it looks wrong**: a requirement already met should not count as a change.
 - **First seen**: Portage 3.0.83, plan 02.589 R4 S0 (`r4/captures/pg-force-disabled.txt`).
 - **Portuale**: copied by plan 02.589 R4.
+- **2026-12-28**: not copied any more: a flag that is already off needs no change, so no spurious `+flag` is suggested; the header follows the number of changes printed.
 
 ## Q22. The handler's explanation header counts solutions, its body counts changes (suspect)
 

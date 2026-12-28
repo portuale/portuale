@@ -358,16 +358,17 @@ pub(crate) fn candidate_masking_reasons(
         accept_keywords: &config.accept_keywords,
         package_accept_keywords: &config.package_accept_keywords,
     }) {
-        // Portage stacks KEYWORDS incrementally first, which drops every
-        // `-arch` token, so a `-arch` alone reads as `missing keyword`.
-        let kmask = eff_keywords
+        // `-arch` says the package is known not to work there; no keyword
+        // says nobody tried.
+        let kmask = ['~', '-']
             .iter()
-            .find_map(|k| {
-                k.strip_prefix('~')
-                    .filter(|a| config.accept_keywords.contains(*a))
-                    .map(|a| format!("~{a}"))
+            .find_map(|mark| {
+                eff_keywords.iter().find(|k| {
+                    k.strip_prefix(*mark)
+                        .is_some_and(|a| config.accept_keywords.contains(a))
+                })
             })
-            .unwrap_or_else(|| "missing".to_string());
+            .map_or("missing", String::as_str);
         reasons.push(format!("{kmask} keyword"));
     }
 

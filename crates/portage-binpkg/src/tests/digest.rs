@@ -399,11 +399,7 @@ fn verify_binpkg_against_index_checks_every_digest_portage_verifies() {
 }
 
 #[test]
-fn verify_binpkg_against_index_parses_size_like_portages_int() {
-    // Portage runs SIZE through `int()`: surrounding whitespace is
-    // ignored, `"-1"` parses (and then fails the size check), garbage
-    // drops `size` from the digests so nothing is verified.
-    // Portage: lib/portage/dbapi/bintree.py, _get_digests
+fn verify_binpkg_against_index_refuses_a_size_that_is_no_number() {
     let scratch = ScratchDir::new("verify-int-size").unwrap();
     let file = scratch.path().join("pkg-1.0.gpkg.tar");
     fs::write(&file, b"0123456789abcdef").unwrap();
@@ -419,19 +415,21 @@ fn verify_binpkg_against_index_parses_size_like_portages_int() {
     assert_eq!(mismatch.name, "size");
     assert_eq!(mismatch.got, "16");
     assert_eq!(mismatch.expected, "4618");
-    // Negative SIZE parses and then fails the check.
     let mismatch = verify_binpkg_against_index(&file, &rec(&[("SIZE", "-1")]), None)
         .expect_err("SIZE -1 must fail");
     assert_eq!(mismatch.name, "size");
     assert_eq!(mismatch.expected, "-1");
-    // Garbage SIZE verifies nothing, like Portage dropping `size`.
-    assert!(verify_binpkg_against_index(&file, &rec(&[("SIZE", "x")]), None).is_ok());
+    // A damaged SIZE is a damaged record, not a reason to skip the check.
+    let mismatch = verify_binpkg_against_index(&file, &rec(&[("SIZE", "x")]), None)
+        .expect_err("a SIZE that is no number must fail");
+    assert_eq!(mismatch.expected, "x");
+    // Without a SIZE the digests still count.
+    assert!(verify_binpkg_against_index(&file, &rec(&[("MD5", "00")]), None).is_err());
     assert!(verify_binpkg_against_index(&file, &rec(&[]), None).is_ok());
 }
 
 #[test]
-fn parse_index_size_matches_portages_int() {
-    // Portage: lib/portage/dbapi/bintree.py, _get_digests
+fn parse_index_size_reads_a_file_size_only() {
     let rec = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
         pairs
             .iter()
@@ -441,8 +439,7 @@ fn parse_index_size_matches_portages_int() {
     assert_eq!(parse_index_size(&rec(&[("SIZE", "4618")])), Some(4618));
     assert_eq!(parse_index_size(&rec(&[("SIZE", " 4618 ")])), Some(4618));
     assert_eq!(parse_index_size(&rec(&[("SIZE", "+5")])), Some(5));
-    // Negative parses but matches no file: both paths fail closed.
-    assert!(parse_index_size(&rec(&[("SIZE", "-1")])).is_some());
+    assert_eq!(parse_index_size(&rec(&[("SIZE", "-1")])), None);
     assert_eq!(parse_index_size(&rec(&[("SIZE", "x")])), None);
     assert_eq!(parse_index_size(&rec(&[("SIZE", "")])), None);
     assert_eq!(parse_index_size(&rec(&[])), None);

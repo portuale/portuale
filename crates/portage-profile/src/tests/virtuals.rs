@@ -75,7 +75,7 @@ fn profile_virtuals_warn_once_per_non_empty_profile_in_chain_order() {
     assert_eq!(
         texts[0],
         format!(
-            "portage/package/ebuild/_config/VirtualsManager.py:54: UserWarning: {}/virtuals is deprecated, support for PROVIDE virtuals was removed in portage-2.3.25, use GLEP 37 virtual packages instead\n  warnings.warn(",
+            "!!! {}/virtuals is ignored: old-style virtuals are gone, use packages of the virtual category instead",
             parent.display()
         )
     );
@@ -110,8 +110,8 @@ fn resolve_config_reports_virtuals_files() {
     assert!(config.user_virtuals_deprecated);
     let texts: Vec<&str> = config.config_warnings.iter().map(String::as_str).collect();
     assert_eq!(texts.len(), 2, "{texts:?}");
-    assert!(texts[0].contains("/repo/profiles/default/virtuals is deprecated"));
-    assert!(texts[1].contains("/etc/portage/profile/virtuals is deprecated"));
+    assert!(texts[0].contains("/repo/profiles/default/virtuals is ignored"));
+    assert!(texts[1].contains("/etc/portage/profile/virtuals is ignored"));
     assert_eq!(
         crate::USER_VIRTUALS_NOTICE,
         "\n!!! /etc/portage/virtuals is deprecated and ignored.\n\

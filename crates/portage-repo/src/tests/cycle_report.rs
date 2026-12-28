@@ -114,7 +114,7 @@ fn masked_bootstrap_alternatives_are_listed_when_config_can_unmask_them() {
             "dev-lang/cddgou-bootstrap-1",
             "dev-lang/cddgou-2",
         ),
-        // `-amd64` alone reads as a missing keyword, which config can lift.
+        // `-amd64` is a keyword reason too, which config can lift.
         (
             "dev-lang/cddgok",
             "dev-lang/cddgok-bootstrap-1",
@@ -195,14 +195,11 @@ fn report_for(atom: &str, max: usize) -> CycleReport {
 /// Portage's JSON report shape for a USE-cycle fixture, pinned on the
 /// still-cycling two-flag shape (`cddseva` needs both flags off).
 #[test]
-fn json_report_lists_both_rotations_and_the_flag_solution() {
+fn json_report_lists_a_cycle_once_with_the_flag_solution() {
     let r = report_for("dev-libs/cddseva", CIRCULAR_MAX_USE_FLAGS_DEFAULT);
     let a = "dev-libs/cddseva-1".to_string();
     let b = "dev-libs/cddsevb-1".to_string();
-    assert_eq!(
-        r.cycles,
-        vec![vec![b.clone(), a.clone()], vec![a.clone(), b.clone()]]
-    );
+    assert_eq!(r.cycles, vec![vec![b.clone(), a.clone()]]);
     // The shortest cycle is the first one: edge 0 is the wrap-around a -> b.
     let edge = |p: &str, c: &str, flags: &[&str]| CycleReportEdge {
         parent: p.to_string(),

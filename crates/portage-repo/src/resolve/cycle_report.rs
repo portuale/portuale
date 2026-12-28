@@ -389,8 +389,7 @@ fn maskable_by_config(reasons: &[String]) -> bool {
             r == "package.mask"
                 || r == "LICENSE"
                 || r.ends_with(" license(s)")
-                || r == "missing keyword"
-                || (r.starts_with('~') && r.ends_with(" keyword"))
+                || r.ends_with(" keyword")
         })
 }
 
@@ -523,6 +522,23 @@ pub struct CycleReportArgs<'a> {
     pub cycle_break_hints: &'a [(String, Vec<(String, bool)>)],
 }
 
+/// The search finds a cycle once from each of its members; keeps the first.
+fn distinct_cycles(cycles: &[Vec<String>]) -> Vec<Vec<String>> {
+    let mut seen = HashSet::new();
+    let from_smallest = |cycle: &Vec<String>| {
+        let mut turned = cycle.clone();
+        if let Some((start, _)) = cycle.iter().enumerate().min_by_key(|(_, name)| *name) {
+            turned.rotate_left(start);
+        }
+        turned
+    };
+    cycles
+        .iter()
+        .filter(|cycle| seen.insert(from_smallest(cycle)))
+        .cloned()
+        .collect()
+}
+
 /// The data of the circular-dependency report.
 // Portage: resolver/circular_dependency.py, circular_dependency_handler
 pub fn build_cycle_report(args: CycleReportArgs<'_>) -> CycleReport {
@@ -540,7 +556,7 @@ pub fn build_cycle_report(args: CycleReportArgs<'_>) -> CycleReport {
     let cycles: Vec<Vec<String>> = if cycles.is_empty() && !fallback.is_empty() {
         vec![fallback.to_vec()]
     } else {
-        cycles.to_vec()
+        distinct_cycles(cycles)
     };
     let mut report = CycleReport {
         max_affecting_use,

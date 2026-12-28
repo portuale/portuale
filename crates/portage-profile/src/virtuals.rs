@@ -48,11 +48,8 @@ pub(crate) fn grabdict_nonempty(path: &Path) -> Result<bool, std::io::Error> {
 }
 
 /// The config-load warning for each profile directory whose `virtuals` file
-/// is non-empty, in profile-chain order. The text is the Python
-/// `warnings.warn` rendering Portage prints (`file:line: UserWarning: msg`
-/// and the source line), with the interpreter's install prefix left out:
-/// the location is `portage/package/ebuild/_config/VirtualsManager.py:54`.
-// Portage: _config/VirtualsManager.py, `_read_dirVirtuals` (line 54)
+/// is non-empty, in profile-chain order.
+// Portage: _config/VirtualsManager.py, _read_dirVirtuals
 pub(crate) fn profile_virtuals_warnings(
     profiles: &[PathBuf],
 ) -> Result<Vec<ProfileWarning>, Error> {
@@ -81,7 +78,7 @@ pub(crate) fn profile_virtuals_warnings(
             warnings.push(ProfileWarning {
                 rank: WARN_RANK_VIRTUALS_PROFILE,
                 text: format!(
-                    "portage/package/ebuild/_config/VirtualsManager.py:54: UserWarning: {} is deprecated, support for PROVIDE virtuals was removed in portage-2.3.25, use GLEP 37 virtual packages instead\n  warnings.warn(",
+                    "!!! {} is ignored: old-style virtuals are gone, use packages of the virtual category instead",
                     file.display()
                 ),
             });
