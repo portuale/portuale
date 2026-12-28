@@ -672,7 +672,7 @@ pub(crate) fn bridge_entry_for(
         }
     });
     let record = record?;
-    let mut use_set = repo.use_of(&record);
+    let mut use_set = repo.use_of(&record).as_ref().clone();
     if let Some(flips) = kept.and_then(|k| k.autounmask_use.get(&format!("{cp}-{version}"))) {
         apply_use_flips(&mut use_set, flips);
     }

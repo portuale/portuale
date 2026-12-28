@@ -49,7 +49,7 @@ pub(crate) struct LoadedVersion {
 /// built with (not recomputed), where it lives, and which build it is.
 #[derive(Clone)]
 pub(crate) struct BinaryFacts {
-    pub(crate) use_set: HashSet<String>,
+    pub(crate) use_set: Rc<HashSet<String>>,
     pub(crate) remote: bool,
     pub(crate) build_id: Option<String>,
     pub(crate) build_time: Option<i64>,
@@ -193,7 +193,7 @@ pub(crate) struct LazyRepo {
     /// parent test, never by either engine.
     pub(crate) expanded: HashSet<String>,
     pub(crate) loaded: RefCell<HashMap<String, Rc<Vec<LoadedVersion>>>>,
-    pub(crate) uses: RefCell<HashMap<String, HashSet<String>>>,
+    pub(crate) uses: RefCell<HashMap<String, Rc<HashSet<String>>>>,
     /// Per-run memo for the installed-deps reader below.
     pub(crate) installed_dep_memo: RefCell<crate::MetaMemo>,
     /// The autounmask level the pool is relaxed to (strict unless a retry set it).
@@ -586,7 +586,7 @@ impl LazyRepo {
                 deps,
                 raw_deps,
                 binary: Some(BinaryFacts {
-                    use_set: candidate.binary_use.clone().unwrap_or_default(),
+                    use_set: Rc::new(candidate.binary_use.clone().unwrap_or_default()),
                     remote: candidate.remote,
                     build_id: candidate.build_id.clone(),
                     build_time: candidate.build_time,
@@ -710,14 +710,14 @@ impl LazyRepo {
     }
 
     /// Resolved USE for one loaded version, memoized per cpv.
-    pub(crate) fn use_of(&self, version: &LoadedVersion) -> HashSet<String> {
+    pub(crate) fn use_of(&self, version: &LoadedVersion) -> Rc<HashSet<String>> {
         // A binary keeps the USE it was built with.
         if let Some(binary) = &version.binary {
-            return binary.use_set.clone();
+            return Rc::clone(&binary.use_set);
         }
         let cpv = version.cpv();
         if let Some(cached) = self.uses.borrow().get(&cpv) {
-            return cached.clone();
+            return Rc::clone(cached);
         }
         let candidate_str = format!("{cpv}::{}", version.repo_name);
         let use_set = effective_use_flags(EffectiveUseFlagsArgs {
@@ -733,9 +733,16 @@ impl LazyRepo {
             restrict: &version.restrict,
             properties: &version.properties,
         });
-        // One clone per miss; the memo keeps its own copy.
-        self.uses.borrow_mut().insert(cpv, use_set.as_ref().clone());
-        use_set.as_ref().clone()
+        self.uses.borrow_mut().insert(cpv, Rc::clone(&use_set));
+        use_set
+    }
+
+    /// USE flags of one repo/offered version, answering empty when the
+    /// version is unknown, without cloning its record.
+    pub(crate) fn use_of_cp(&self, cp: &str, version: &str) -> Option<Rc<HashSet<String>>> {
+        let loaded = self.load_versions(cp).ok()?;
+        let record = loaded.iter().find(|record| record.version == version)?;
+        Some(self.use_of(record))
     }
 
     /// The closure as parsed CPNs (unparsable names dropped).

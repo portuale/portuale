@@ -625,12 +625,12 @@ pub(crate) fn parent_use_reinstalls(
                                 &inst.version,
                             ) {
                                 Some(record) => lazy.use_of(&record),
-                                None => vdb_use.clone(),
+                                None => std::rc::Rc::new(vdb_use.clone()),
                             }
                         }
                     }
                 } else {
-                    vdb_use
+                    std::rc::Rc::new(vdb_use)
                 };
                 for classes in &parsed {
                     push_entries(
@@ -721,7 +721,7 @@ pub(crate) fn parent_use_reinstalls(
                 else {
                     continue;
                 };
-                let mut effective = lazy.use_of(record);
+                let mut effective = lazy.use_of(record).as_ref().clone();
                 let repo_iuse: HashSet<String> = parse_iuse(&record.iuse).into_iter().collect();
                 // `--autounmask-use`: when the config USE misses the
                 // atom, the same flip Portage suggests (`need_config_change`)

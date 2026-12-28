@@ -132,3 +132,9 @@ Alternate `--solver=` backend: PubGrub over the same repo facts.
 
 ## fn s6_compute_or_overrides_moves_the_desired_branch_first_reversed
 - Backlog numbers removed from the comment (original text): `compute_or_overrides` resolves shape (b) like shape (a): with `b` listed first, `a`'s disjunction still waits for the plain stack to drain, so `y` is in the graph at resolution (#366).
+
+## memory of the pubgrub fact layer
+- `LazyRepo.uses` caches `Rc<HashSet<String>>` and `BinaryFacts.use_set` is `Rc<HashSet<String>>`: `BridgeRepo::use_for` hands out the shared set, and `use_of_cp` finds a loaded version without cloning its record. `desired_use` enables only flags named in the version's IUSE, REQUIRED_USE or raw dep strings (the flags the engine can consult), not the whole configured profile USE set.
+- `prepare_version_deps` moves the five classes through overlap DNF, self-cycle strip, replaced-build-self strip, absent-arm strip, joint-slot join, switched-off-arm strip, arm ranking and `||` overrides with owned transforms; unchanged trees are not cloned. `or_member_view` keeps the borrowed pipeline and the old `||` traversal shape.
+- Host `emerge --pretend --update --deep --newuse --solver=pubgrub @world` (`/usr/bin/time -v`, 2200 installed packages): max RSS 2,642,808 KB on the frozen integration binary, 2,855,344 KB before these changes on the branch, 2,488,072 KB after; default solver 641,796 KB. Stdout and error text stay byte-identical (same `dev-vcs/python-gitlab` REQUIRED_USE refusal).
+- Remaining gap is outside `solver_bridge`: the engine converts every reachable version eagerly and stores each dep set twice (`merged` and `by_class`), while the global effective-USE caches and metadata caches dominate the rest; closing it needs lazily converted engine versions sharing immutable dep data plus cache changes outside the owned files.

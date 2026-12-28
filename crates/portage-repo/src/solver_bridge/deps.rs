@@ -245,8 +245,9 @@ fn onlydeps_dep_atoms(
         return Vec::new();
     };
     let use_set = lazy.use_of(&record);
-    let dnf = apply_overlap_dnf(&record.deps, &use_set);
-    let ranked = rank_or_alternatives(lazy, cp, &dnf, &use_set);
+    let use_set = use_set.as_ref();
+    let dnf = apply_overlap_dnf(&record.deps, use_set);
+    let ranked = rank_or_alternatives(lazy, cp, &dnf, use_set);
     let blanks_runtime = !req.onlydeps_with_rdeps;
     let blanks_idepend = blanks_runtime && !req.onlydeps_with_ideps;
     const KEYS: [&str; 5] = ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"];
@@ -259,7 +260,7 @@ fn onlydeps_dep_atoms(
         }) {
             continue;
         }
-        collect_root_atoms(entries, &use_set, &mut out);
+        collect_root_atoms(entries, use_set, &mut out);
     }
     out
 }
@@ -356,25 +357,37 @@ pub(crate) fn join_in_group(
     mut entries: Vec<portage_solver::DepEntry>,
 ) -> Vec<portage_solver::DepEntry> {
     use portage_solver::DepEntry;
-    let mut atoms: HashMap<String, Vec<portage_solver::Dep>> = HashMap::new();
+    let mut counts: HashMap<String, usize> = HashMap::new();
     for entry in &entries {
         if let DepEntry::Atom(dep) = entry
             && dep.blocker.is_none()
         {
-            atoms
-                .entry(format!("{}", dep.cpn))
-                .or_default()
-                .push(dep.clone());
+            *counts.entry(format!("{}", dep.cpn)).or_default() += 1;
         }
     }
-    let joint: HashMap<String, String> = atoms
-        .into_iter()
-        .filter(|(_, atoms)| atoms.len() > 1)
-        .filter_map(|(cp, atoms)| {
-            let slot = only_joint_slot(lazy, installed, &cp, &atoms)?;
-            Some((cp, slot))
-        })
-        .collect();
+    let joint: HashMap<String, String> = if counts.values().any(|&n| n > 1) {
+        let mut atoms: HashMap<String, Vec<portage_solver::Dep>> = HashMap::new();
+        for entry in &entries {
+            if let DepEntry::Atom(dep) = entry
+                && dep.blocker.is_none()
+                && counts.get(&format!("{}", dep.cpn)).copied().unwrap_or(0) > 1
+            {
+                atoms
+                    .entry(format!("{}", dep.cpn))
+                    .or_default()
+                    .push(dep.clone());
+            }
+        }
+        atoms
+            .into_iter()
+            .filter_map(|(cp, atoms)| {
+                let slot = only_joint_slot(lazy, installed, &cp, &atoms)?;
+                Some((cp, slot))
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
     for entry in &mut entries {
         match entry {
             DepEntry::Atom(dep) if dep.blocker.is_none() && !names_a_slot(dep) => {
@@ -487,6 +500,22 @@ pub(crate) struct SelfAltView<'a> {
     pub(crate) installed: &'a [super::InstalledPackage],
 }
 
+/// Owned variant used by the fact pipeline: moves unchanged entries.
+pub(crate) fn without_self_alternatives_for_owned(
+    view: SelfAltView<'_>,
+    classes: [Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    let allow_older_self = view.lazy.req.onlydeps;
+    let rule = SelfAltRule {
+        cp: view.cp,
+        version: allow_older_self.then_some(view.version),
+        slot: view.slot,
+        installed: view.installed,
+        allow_older_self,
+    };
+    classes.map(|entries| rule.strip_entries_owned(entries))
+}
+
 pub(crate) fn without_self_alternatives_for(
     view: SelfAltView<'_>,
     classes: &[Vec<portage_solver::DepEntry>; 5],
@@ -569,6 +598,51 @@ impl SelfAltRule<'_> {
             .expect("a one-entry strip keeps one entry")
     }
 
+    fn strip_entries_owned(
+        &self,
+        entries: Vec<portage_solver::DepEntry>,
+    ) -> Vec<portage_solver::DepEntry> {
+        use portage_solver::DepEntry;
+        entries
+            .into_iter()
+            .map(|entry| match entry {
+                DepEntry::AnyOf(children) => {
+                    let mut survivors = Vec::new();
+                    let mut dropped = Vec::new();
+                    for child in children {
+                        if self.is_droppable(&child) {
+                            dropped.push(child);
+                        } else {
+                            survivors.push(self.strip_owned(child));
+                        }
+                    }
+                    if survivors.is_empty() {
+                        DepEntry::AnyOf(dropped)
+                    } else {
+                        DepEntry::AnyOf(survivors)
+                    }
+                }
+                DepEntry::AllOf(children) => DepEntry::AllOf(self.strip_entries_owned(children)),
+                DepEntry::UseConditional {
+                    flag,
+                    negate,
+                    children,
+                } => DepEntry::UseConditional {
+                    flag,
+                    negate,
+                    children: self.strip_entries_owned(children),
+                },
+                other => other,
+            })
+            .collect()
+    }
+
+    fn strip_owned(&self, entry: portage_solver::DepEntry) -> portage_solver::DepEntry {
+        self.strip_entries_owned(vec![entry])
+            .pop()
+            .expect("one entry stays one")
+    }
+
     fn is_droppable(&self, entry: &portage_solver::DepEntry) -> bool {
         let portage_solver::DepEntry::Atom(dep) = entry else {
             return false;
@@ -600,6 +674,7 @@ impl SelfAltRule<'_> {
 /// Drop a plain build-time self atom the installed same-slot instance already
 /// satisfies: the merge replaces that instance after the build.
 // Portage: depgraph.py, _add_pkg (Replace Child)
+#[cfg(test)]
 pub(crate) fn without_replaced_build_self_deps(
     cp: &str,
     slot: &str,
@@ -615,6 +690,65 @@ pub(crate) fn without_replaced_build_self_deps(
     })
 }
 
+pub(crate) fn without_replaced_build_self_deps_owned(
+    cp: &str,
+    slot: &str,
+    installed: &[super::InstalledPackage],
+    classes: [Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    let mut iter = classes.into_iter();
+    let d = iter.next().unwrap_or_default();
+    let r = iter.next().unwrap_or_default();
+    let b = iter.next().unwrap_or_default();
+    let p = iter.next().unwrap_or_default();
+    let i = iter.next().unwrap_or_default();
+    [
+        strip_replaced_build_self_owned(cp, slot, installed, d),
+        r,
+        strip_replaced_build_self_owned(cp, slot, installed, b),
+        p,
+        i,
+    ]
+}
+
+fn strip_replaced_build_self_owned(
+    cp: &str,
+    slot: &str,
+    installed: &[super::InstalledPackage],
+    entries: Vec<portage_solver::DepEntry>,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    if !entries
+        .iter()
+        .any(|e| is_replaced_build_self(e, cp, slot, installed))
+        && !entries
+            .iter()
+            .any(|e| matches!(e, DepEntry::AllOf(_) | DepEntry::UseConditional { .. }))
+    {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .filter(|entry| !is_replaced_build_self(entry, cp, slot, installed))
+        .map(|entry| match entry {
+            DepEntry::AllOf(children) => DepEntry::AllOf(strip_replaced_build_self_owned(
+                cp, slot, installed, children,
+            )),
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => DepEntry::UseConditional {
+                flag,
+                negate,
+                children: strip_replaced_build_self_owned(cp, slot, installed, children),
+            },
+            other => other,
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn strip_replaced_build_self(
     cp: &str,
     slot: &str,
@@ -776,6 +910,105 @@ pub(crate) fn without_absent_alternatives(
 ) -> [Vec<portage_solver::DepEntry>; 5] {
     let absent = |cp: &str| absent_cp(lazy, installed, cp);
     std::array::from_fn(|i| strip_absent_from_entries(&absent, &classes[i]))
+}
+
+pub(crate) fn without_absent_alternatives_owned(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    classes: [Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    classes.map(|entries| {
+        if entries
+            .iter()
+            .any(|e| matches!(e, portage_solver::DepEntry::AnyOf(_)))
+        {
+            let absent = |cp: &str| absent_cp(lazy, installed, cp);
+            strip_absent_from_entries_owned(&absent, entries)
+        } else {
+            entries
+        }
+    })
+}
+
+/// The [`without_absent_alternatives`] rule over one entry tree.
+pub(crate) fn strip_absent_from_entries(
+    absent: &dyn Fn(&str) -> bool,
+    entries: &[portage_solver::DepEntry],
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    entries
+        .iter()
+        .map(|entry| match entry {
+            DepEntry::AnyOf(children) => {
+                let survivors: Vec<DepEntry> = children
+                    .iter()
+                    .filter(|child| !arm_is_absent(child, absent))
+                    .flat_map(|child| {
+                        strip_absent_from_entries(absent, std::slice::from_ref(child))
+                    })
+                    .collect();
+                if survivors.is_empty() {
+                    entry.clone()
+                } else {
+                    DepEntry::AnyOf(survivors)
+                }
+            }
+            DepEntry::AllOf(children) => {
+                DepEntry::AllOf(strip_absent_from_entries(absent, children))
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => DepEntry::UseConditional {
+                flag: *flag,
+                negate: *negate,
+                children: strip_absent_from_entries(absent, children),
+            },
+            _ => entry.clone(),
+        })
+        .collect()
+}
+
+fn strip_absent_from_entries_owned(
+    absent: &dyn Fn(&str) -> bool,
+    entries: Vec<portage_solver::DepEntry>,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            DepEntry::AnyOf(children) => {
+                let mut survivors = Vec::new();
+                let mut dropped = Vec::new();
+                for child in children {
+                    if arm_is_absent(&child, absent) {
+                        dropped.push(child);
+                    } else {
+                        survivors.extend(strip_absent_from_entries_owned(absent, vec![child]));
+                    }
+                }
+                if survivors.is_empty() {
+                    DepEntry::AnyOf(dropped)
+                } else {
+                    DepEntry::AnyOf(survivors)
+                }
+            }
+            DepEntry::AllOf(children) => {
+                DepEntry::AllOf(strip_absent_from_entries_owned(absent, children))
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => DepEntry::UseConditional {
+                flag,
+                negate,
+                children: strip_absent_from_entries_owned(absent, children),
+            },
+            other => other,
+        })
+        .collect()
 }
 
 /// Atom strings active under `use_set`, for the shared `||` preference probe.
@@ -951,6 +1184,52 @@ pub(crate) fn apply_overlap_dnf(
     std::array::from_fn(|i| dnf_entries(&classes[i], use_set))
 }
 
+/// Owned variant: returns the input untouched (no clone) when no class
+/// needs single-branch flattening or overlap DNF.
+pub(crate) fn apply_overlap_dnf_owned(
+    classes: [Vec<portage_solver::DepEntry>; 5],
+    use_set: &HashSet<String>,
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    classes.map(|entries| dnf_entries_owned(entries, use_set))
+}
+
+fn dnf_entries_owned(
+    entries: Vec<portage_solver::DepEntry>,
+    use_set: &HashSet<String>,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    if !entries.iter().any(|e| matches!(e, DepEntry::AnyOf(_))) {
+        return entries;
+    }
+    let expanded: Vec<DepEntry> = entries
+        .into_iter()
+        .flat_map(|entry| match entry {
+            DepEntry::AnyOf(mut children) if children.len() == 1 => vec![children.remove(0)],
+            other => vec![other],
+        })
+        .collect();
+    if !dnf_eligible(&expanded) {
+        return expanded;
+    }
+    let groups: Vec<Vec<String>> = expanded
+        .iter()
+        .map(|entry| {
+            entry
+                .to_string()
+                .split_whitespace()
+                .map(String::from)
+                .collect()
+        })
+        .collect();
+    let Some(specs) = crate::overlap_dnf_specs(crate::OverlapDnfSpecsArgs {
+        groups: &groups,
+        use_flags: use_set,
+    }) else {
+        return expanded;
+    };
+    specs_to_entries(&specs).unwrap_or(expanded)
+}
+
 fn dnf_entries(
     entries: &[portage_solver::DepEntry],
     use_set: &HashSet<String>,
@@ -1051,6 +1330,149 @@ fn distinct_cp_count(atoms: &[String]) -> usize {
     cps.len()
 }
 
+/// Owned variant of [`rank_or_alternatives`]: consumes the fact trees so an
+/// unchanged arm is never cloned.
+pub(crate) fn rank_or_alternatives_owned(
+    lazy: &LazyRepo,
+    cp: &str,
+    classes: [Vec<portage_solver::DepEntry>; 5],
+    use_set: &HashSet<String>,
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    let Some((category, package)) = cp.split_once('/') else {
+        return classes;
+    };
+    let consumer = (category.to_string(), package.to_string());
+    let binaries = lazy
+        .bin
+        .as_ref()
+        .map_or(crate::OrBinaries::default(), |pool| crate::OrBinaries {
+            usepkg: pool.usepkg,
+            usepkgonly: pool.usepkgonly,
+            getbinpkg: pool.getbinpkg,
+            local_binpkg: Some(&pool.index),
+        });
+    classes.map(|entries| {
+        entries
+            .into_iter()
+            .map(|entry| rank_entry_owned(lazy, &consumer, entry, use_set, binaries))
+            .collect()
+    })
+}
+
+fn rank_entry_owned(
+    lazy: &LazyRepo,
+    consumer: &(String, String),
+    entry: portage_solver::DepEntry,
+    use_set: &HashSet<String>,
+    binaries: crate::OrBinaries<'_>,
+) -> portage_solver::DepEntry {
+    use portage_solver::DepEntry;
+    match entry {
+        DepEntry::AnyOf(children) => {
+            let mapped: Vec<DepEntry> = children
+                .into_iter()
+                .map(|child| rank_entry_owned(lazy, consumer, child, use_set, binaries))
+                .collect();
+            DepEntry::AnyOf(rank_any_of_owned(lazy, consumer, mapped, use_set, binaries))
+        }
+        DepEntry::AllOf(children) => DepEntry::AllOf(
+            children
+                .into_iter()
+                .map(|child| rank_entry_owned(lazy, consumer, child, use_set, binaries))
+                .collect(),
+        ),
+        DepEntry::UseConditional {
+            flag,
+            negate,
+            children,
+        } => DepEntry::UseConditional {
+            flag,
+            negate,
+            children: children
+                .into_iter()
+                .map(|child| rank_entry_owned(lazy, consumer, child, use_set, binaries))
+                .collect(),
+        },
+        other => other,
+    }
+}
+
+fn rank_any_of_owned(
+    lazy: &LazyRepo,
+    consumer: &(String, String),
+    mapped: Vec<portage_solver::DepEntry>,
+    use_set: &HashSet<String>,
+    binaries: crate::OrBinaries<'_>,
+) -> Vec<portage_solver::DepEntry> {
+    if mapped.len() < 2 {
+        return mapped;
+    }
+    let mut ranked: Vec<(
+        portage_use_reduce::AltPreference,
+        usize,
+        portage_solver::DepEntry,
+    )> = mapped
+        .into_iter()
+        .enumerate()
+        .map(|(i, child)| {
+            let mut atoms = Vec::new();
+            active_branch_atoms(&child, use_set, &mut atoms);
+            let rank = or_arm_rank(lazy, consumer, &atoms, binaries);
+            (rank, i, child)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, c)| c).collect()
+}
+
+/// Inputs of [`prepare_version_deps`].
+pub(crate) struct PrepareDeps<'a> {
+    pub(crate) lazy: &'a LazyRepo,
+    pub(crate) installed: &'a [super::InstalledPackage],
+    pub(crate) cp: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) slot: &'a str,
+    pub(crate) use_set: &'a HashSet<String>,
+    pub(crate) overrides: &'a super::OrChoiceOverrides,
+}
+
+/// The whole engine-fact pipeline for one version, moving the trees through
+/// each stage: overlap DNF, self-cycle strip, replaced build-self strip,
+/// absent-arm strip, joint-slot joining, switched-off arms, arm ranking and
+/// overrides. `None` when an active dep requires a cp with no candidate.
+pub(crate) fn prepare_version_deps(
+    args: PrepareDeps<'_>,
+    classes: [Vec<portage_solver::DepEntry>; 5],
+) -> Option<[Vec<portage_solver::DepEntry>; 5]> {
+    let dnf = apply_overlap_dnf_owned(classes, args.use_set);
+    let self_stripped = without_self_alternatives_for_owned(
+        SelfAltView {
+            lazy: args.lazy,
+            cp: args.cp,
+            version: args.version,
+            slot: args.slot,
+            installed: args.installed,
+        },
+        dnf,
+    );
+    let replaced =
+        without_replaced_build_self_deps_owned(args.cp, args.slot, args.installed, self_stripped);
+    let absent = without_absent_alternatives_owned(args.lazy, args.installed, replaced);
+    let joined = join_same_package_atoms(args.lazy, args.installed, absent);
+    let active = without_switched_off_arms_owned(joined, args.use_set);
+    let ranked = rank_or_alternatives_owned(args.lazy, args.cp, active, args.use_set);
+    let cpv = format!("{}-{}", args.cp, args.version);
+    let ordered = apply_or_overrides_to_classes_owned(ranked, &cpv, args.overrides);
+    let unavailable = |other: &str| unavailable_cp(args.lazy, args.installed, other);
+    if ordered
+        .iter()
+        .any(|class| needs_absent_cp(class, args.use_set, &unavailable))
+    {
+        return None;
+    }
+    Some(ordered)
+}
+
 /// Whether active dependencies need a cp with no offered or installed version:
 /// the engine would drop the atom and treat the version as satisfiable.
 pub(crate) fn needs_absent_cp(
@@ -1100,46 +1522,6 @@ pub(crate) fn arm_is_absent(
     }
 }
 
-/// The [`without_absent_alternatives`] rule over one entry tree.
-pub(crate) fn strip_absent_from_entries(
-    absent: &dyn Fn(&str) -> bool,
-    entries: &[portage_solver::DepEntry],
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .iter()
-        .map(|entry| match entry {
-            DepEntry::AnyOf(children) => {
-                let survivors: Vec<DepEntry> = children
-                    .iter()
-                    .filter(|child| !arm_is_absent(child, absent))
-                    .flat_map(|child| {
-                        strip_absent_from_entries(absent, std::slice::from_ref(child))
-                    })
-                    .collect();
-                if survivors.is_empty() {
-                    entry.clone()
-                } else {
-                    DepEntry::AnyOf(survivors)
-                }
-            }
-            DepEntry::AllOf(children) => {
-                DepEntry::AllOf(strip_absent_from_entries(absent, children))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => DepEntry::UseConditional {
-                flag: *flag,
-                negate: *negate,
-                children: strip_absent_from_entries(absent, children),
-            },
-            _ => entry.clone(),
-        })
-        .collect()
-}
-
 /// Drops the `||` arms whose flag is off: they satisfy nothing (PMS 8.2.3),
 /// while the engine reads them as an arm that needs nothing. A group with no
 /// other arm is kept whole.
@@ -1148,6 +1530,18 @@ pub(crate) fn without_switched_off_arms(
     use_set: &HashSet<String>,
 ) -> [Vec<portage_solver::DepEntry>; 5] {
     std::array::from_fn(|i| classes[i].iter().map(|e| on_arms(e, use_set)).collect())
+}
+
+pub(crate) fn without_switched_off_arms_owned(
+    classes: [Vec<portage_solver::DepEntry>; 5],
+    use_set: &HashSet<String>,
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    classes.map(|entries| {
+        entries
+            .into_iter()
+            .map(|e| on_arms_owned(e, use_set))
+            .collect()
+    })
 }
 
 /// The [`without_switched_off_arms`] rule over one entry tree.
@@ -1180,6 +1574,47 @@ fn on_arms(
             children: each(children),
         },
         other => other.clone(),
+    }
+}
+
+fn on_arms_owned(
+    entry: portage_solver::DepEntry,
+    use_set: &HashSet<String>,
+) -> portage_solver::DepEntry {
+    use portage_solver::DepEntry;
+    let each = |children: Vec<DepEntry>| {
+        children
+            .into_iter()
+            .map(|c| on_arms_owned(c, use_set))
+            .collect()
+    };
+    match entry {
+        DepEntry::AnyOf(children) => {
+            let is_off = |child: &DepEntry| match child {
+                DepEntry::UseConditional { flag, negate, .. } => {
+                    use_set.contains(flag.as_str()) == *negate
+                }
+                _ => false,
+            };
+            let has_on = children.iter().any(|c| !is_off(c));
+            let arms: Vec<DepEntry> = if has_on {
+                children.into_iter().filter(|c| !is_off(c)).collect()
+            } else {
+                children
+            };
+            DepEntry::AnyOf(each(arms))
+        }
+        DepEntry::AllOf(children) => DepEntry::AllOf(each(children)),
+        DepEntry::UseConditional {
+            flag,
+            negate,
+            children,
+        } => DepEntry::UseConditional {
+            flag,
+            negate,
+            children: each(children),
+        },
+        other => other,
     }
 }
 
