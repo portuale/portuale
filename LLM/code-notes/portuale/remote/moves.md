@@ -27,3 +27,6 @@
 
 ## fn check_moves_reach_vdb
 - `portage_vdb::for_root` knows only `<root>/var/db/pkg`. A `server:` vdb is applied by the server itself, so it is allowed here.
+
+## fn copy_linked_vdb
+Copies beside the link and swaps last: a failed copy leaves the plan on the linked database, not on an empty one.

@@ -212,10 +212,13 @@ pub(crate) fn unmerge_env_exports(config: &portage_profile::Config) -> String {
         "PORTAGE_LOGDIR",
         "PORTAGE_ELOG_SYSTEM",
         "PORTAGE_ELOG_CLASSES",
+        "PORTAGE_ELOG_COMMAND",
+        "PORTAGE_ELOG_MAILURI",
+        "PORTAGE_ELOG_MAILFROM",
+        "PORTAGE_ELOG_MAILSUBJECT",
     ] {
-        if let Some(value) = portage_profile::env_over_config_scalar(config, key)
-            && !value.is_empty()
-        {
+        // An empty value counts too: `UNINSTALL_IGNORE=""` ignores nothing.
+        if let Some(value) = portage_profile::env_over_config_scalar(config, key) {
             out.push_str(&format!("export {key}={}\n", sh_quote(&value)));
         }
     }

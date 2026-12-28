@@ -305,7 +305,7 @@ fn is_met(node: &DepTree, state: &PassState, ctx: &ResolveCtx<'_>, config: &Conf
             atom.blocker != portage_dep::Blocker::None
                 || pprovided_matches(text, &config.package_provided)
                 || atom_matches_graph(text, &state.entries, config, &HashSet::new())
-                || left_installed_matches(text, &atom, state, ctx)
+                || left_installed_matches(text, &atom, state, ctx, config)
         }
         DepTree::AllOf(children) => children.iter().all(|n| is_met(n, state, ctx, config)),
         DepTree::AnyOf(children) => {
@@ -314,14 +314,17 @@ fn is_met(node: &DepTree, state: &PassState, ctx: &ResolveCtx<'_>, config: &Conf
     }
 }
 
-/// Whether an installed instance the plan does not replace matches `text`.
+/// Whether an installed instance the plan does not replace satisfies `atom`
+/// (`text` when parsed).
 fn left_installed_matches(
     text: &str,
     atom: &portage_dep::Atom,
     state: &PassState,
     ctx: &ResolveCtx<'_>,
+    config: &Config,
 ) -> bool {
     let (category, package) = (&atom.category, &atom.package);
+    let use_deps = atom.use_deps.as_deref().unwrap_or_default();
     installed_candidates(ctx.root, category, package)
         .iter()
         .filter(|(_, slot, _)| {
@@ -336,5 +339,13 @@ fn left_installed_matches(
             let found = format!("{category}/{package}-{version}:{slot}/{sub_slot}");
             portage_dep::match_from_list(portage_dep::without_use(text), &[found.as_str()])
                 .is_some_and(|m| !m.is_empty())
+                && installed_entry_satisfies_use(
+                    ctx.root,
+                    category,
+                    package,
+                    version,
+                    use_deps,
+                    &config.iuse_effective,
+                )
         })
 }

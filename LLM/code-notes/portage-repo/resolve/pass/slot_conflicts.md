@@ -16,3 +16,6 @@ Solves the pass's slot conflicts directly where one instance can go, and drops t
 
 ## fn keeper_lacks_something / is_met / left_installed_matches
 Replace `keeper_contradicts_plan` and `plan_rejects` (2026-12-28): the question is whether a dependency of the kept instance is met by the plan or by an installed package the plan leaves alone; a yes means no second walk is needed.
+
+## fn left_installed_matches
+The installed instance must satisfy the `[flag]` dependency too (`installed_entry_satisfies_use`): with it ignored, a kept version whose `d[foo]` the installed `d` lacks was planned without `d`.

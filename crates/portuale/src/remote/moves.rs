@@ -72,18 +72,21 @@ fn copy_linked_vdb(root: &Path) -> Result<(), String> {
         return Ok(());
     };
     let io = |e: std::io::Error| format!("copying {}: {e}", stored.display());
-    std::fs::remove_file(&vdb).map_err(io)?;
-    std::fs::create_dir(&vdb).map_err(io)?;
+    // Complete the copy before the link goes, so a failure leaves the plan
+    // with the installed packages it had.
+    let copy = vdb.with_extension("copy");
+    std::fs::create_dir(&copy).map_err(io)?;
     let status = std::process::Command::new("cp")
         .arg("-a")
         .arg(stored.join("."))
-        .arg(&vdb)
+        .arg(&copy)
         .status()
         .map_err(io)?;
-    if status.success() {
-        return Ok(());
+    if !status.success() {
+        return Err(format!("copying {} failed ({status})", stored.display()));
     }
-    Err(format!("copying {} failed ({status})", stored.display()))
+    std::fs::remove_file(&vdb).map_err(io)?;
+    std::fs::rename(&copy, &vdb).map_err(io)
 }
 
 /// Applies the moves to the client: here for a `server:` vdb, and on the

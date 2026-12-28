@@ -22,3 +22,6 @@ Remote `--unmerge` and `--depclean` (#1167).
 - Unmerge hooks' elog is flushed by the helper; the info-dir regeneration and preserved-libs notice run once after the last package.
 - `--depclean --exclude` and `--with-bdeps` are not admitted: the local depclean does not read them.
 - `--dynamic-deps` reads the server's repositories, as a remote resolve does.
+
+## fn unmerge_env_exports
+An empty value is exported: `UNINSTALL_IGNORE=""` ignores nothing and `PORTAGE_LOGDIR=""` switches the log directory off, as in a local removal. The `custom` and `mail` elog modules run on the client and need their `PORTAGE_ELOG_*` values.
