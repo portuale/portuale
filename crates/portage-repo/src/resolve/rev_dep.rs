@@ -1322,6 +1322,131 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         ignore_built_slot_operator_deps,
         or_memo,
     } = args;
+    let ControlFlow::Continue(probe) = probe_rev_dep_atom(ProbeRevDepAtomArgs {
+        atom_str,
+        demoted,
+        upgrading,
+        built_seen,
+        consumer,
+        config,
+        root,
+        use_flags,
+        post_merge,
+    }) else {
+        return ControlFlow::Break(());
+    };
+    let RevDepAtomProbe {
+        atom,
+        cp,
+        built_slot_op,
+        constraint,
+        verbatim_head,
+        built_conflict,
+        failing,
+    } = probe;
+    if failing.is_empty() {
+        file_no_failing_slots(FileNoFailingSlotsArgs {
+            report_only,
+            portage_complete,
+            built_slot_op,
+            upgrading,
+            cp: &cp,
+            verbatim_head,
+            consumer,
+            atom_str,
+            atom: &atom,
+            dep_key,
+            use_breaks,
+            constraint: &constraint,
+            use_flags,
+            seen,
+            report,
+            enforced,
+            dropped,
+        });
+        return ControlFlow::Break(());
+    }
+    let ControlFlow::Continue(via_holder_open) = virtual_arm_pin_gate(VirtualArmPinGateArgs {
+        or_selected,
+        consumer,
+        report_only,
+        failing: &failing,
+        upgrading,
+        cp: &cp,
+        or_memo,
+        arg_atoms,
+        entries,
+        gate,
+        config,
+        root,
+        constraint: &constraint,
+        atom_str,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    }) else {
+        return ControlFlow::Break(());
+    };
+    enforce_rev_dep_pin(EnforceRevDepPinArgs {
+        built_slot_op,
+        built_conflict,
+        failing: &failing,
+        verbatim_head,
+        constraint,
+        cp: &cp,
+        atom: &atom,
+        atom_str,
+        consumer,
+        via_holder_open,
+        seen,
+        report,
+        report_only,
+        hard_want,
+        root,
+        gate,
+        dep_key,
+        enforced,
+        dropped,
+    })
+}
+
+/// Arguments for probing one reverse-dependency atom against the save set.
+struct ProbeRevDepAtomArgs<'a> {
+    atom_str: &'a str,
+    demoted: &'a HashSet<String>,
+    upgrading: &'a UpgradingMap,
+    built_seen: &'a mut BuiltSeenMap,
+    consumer: &'a InstalledPackage,
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    use_flags: &'a HashSet<String>,
+    post_merge: Option<&'a OrScan<'a>>,
+}
+
+/// What a reverse-dependency atom has to do to the save set.
+struct RevDepAtomProbe<'a> {
+    atom: portage_dep::Atom,
+    cp: (String, String),
+    built_slot_op: bool,
+    constraint: String,
+    verbatim_head: &'a str,
+    built_conflict: bool,
+    failing: Vec<(String, bool)>,
+}
+
+/// Parse one atom and collect the save set's failing slots.
+fn probe_rev_dep_atom<'a>(args: ProbeRevDepAtomArgs<'a>) -> ControlFlow<(), RevDepAtomProbe<'a>> {
+    let ProbeRevDepAtomArgs {
+        atom_str,
+        demoted,
+        upgrading,
+        built_seen,
+        consumer,
+        config,
+        root,
+        use_flags,
+        post_merge,
+    } = args;
     let Some(atom) = parse_dep_atom(atom_str, "rev_dep") else {
         return ControlFlow::Break(());
     };
@@ -1423,22 +1548,126 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
             failing.push((slot.clone(), *reinstall_slot_change));
         }
     }
-    if failing.is_empty() {
-        // Portage's "Record missed updates" tail keeps every parent atom that
-        // does not match the skipped package, including a built `:S/SS=` atom
-        // the *kept* instance still satisfies (`depgraph.py:2107-2121`). The
-        // completed graph is where those parents come from, so the row is
-        // report-only: never a constraint, never a new mask.
-        if (report_only || (portage_complete && built_slot_op))
-            && upgrading.iter().any(|((ucp, _), (candidate, _))| {
-                *ucp == cp
-                    && portage_dep::match_from_list(verbatim_head, &[candidate.as_str()])
-                        .is_none_or(|m| m.is_empty())
-            })
-        {
+    ControlFlow::Continue(RevDepAtomProbe {
+        atom,
+        cp,
+        built_slot_op,
+        constraint,
+        verbatim_head,
+        built_conflict,
+        failing,
+    })
+}
+
+/// Arguments for filing the report and USE-break rows when no slot fails.
+struct FileNoFailingSlotsArgs<'a> {
+    report_only: bool,
+    portage_complete: bool,
+    built_slot_op: bool,
+    upgrading: &'a UpgradingMap,
+    cp: &'a (String, String),
+    verbatim_head: &'a str,
+    consumer: &'a InstalledPackage,
+    atom_str: &'a str,
+    atom: &'a portage_dep::Atom,
+    dep_key: &'a &'a str,
+    use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
+    constraint: &'a String,
+    use_flags: &'a HashSet<String>,
+    seen: &'a mut HashSet<SeenPin>,
+    report: &'a mut Vec<RevDepPin>,
+    enforced: &'a mut Vec<RevDepPin>,
+    dropped: &'a mut Vec<RevDepPin>,
+}
+
+/// File report rows and dropped USE-break pins for a satisfied atom.
+fn file_no_failing_slots(args: FileNoFailingSlotsArgs<'_>) {
+    let FileNoFailingSlotsArgs {
+        report_only,
+        portage_complete,
+        built_slot_op,
+        upgrading,
+        cp,
+        verbatim_head,
+        consumer,
+        atom_str,
+        atom,
+        dep_key,
+        use_breaks,
+        constraint,
+        use_flags,
+        seen,
+        report,
+        enforced,
+        dropped,
+    } = args;
+    // Portage's "Record missed updates" tail keeps every parent atom that
+    // does not match the skipped package, including a built `:S/SS=` atom
+    // the *kept* instance still satisfies (`depgraph.py:2107-2121`). The
+    // completed graph is where those parents come from, so the row is
+    // report-only: never a constraint, never a new mask.
+    if (report_only || (portage_complete && built_slot_op))
+        && upgrading.iter().any(|((ucp, _), (candidate, _))| {
+            *ucp == *cp
+                && portage_dep::match_from_list(verbatim_head, &[candidate.as_str()])
+                    .is_none_or(|m| m.is_empty())
+        })
+    {
+        let pin = RevDepPin {
+            cp: cp.clone(),
+            atom: verbatim_head.to_string(),
+            raw_atom: atom_str.to_string(),
+            built_render: Vec::new(),
+            consumer: (
+                consumer.category.clone(),
+                consumer.package.clone(),
+                consumer.version.clone(),
+            ),
+            holder_open: false,
+        };
+        if !report.contains(&pin) {
+            report.push(pin);
+        }
+    }
+    // A same-version USE-change reinstall can still break the `[use]`
+    // bound: such a pin is dropped for the residual report, never
+    // enforced. The stripped probe must still hold the merge;
+    // built pins and build-time keys stay out.
+    let use_deps = atom.use_deps.clone().unwrap_or_default();
+    if !use_deps.is_empty() && !is_build_time_dep_key(dep_key) && !built_slot_op {
+        let pin_slot = atom.slot.as_deref();
+        let mut broken = false;
+        let mut holds_back = false;
+        for ((ucp, uslot), source) in use_breaks {
+            if *ucp != *cp {
+                continue;
+            }
+            if pin_slot.is_some_and(|ps| ps != uslot.as_str()) {
+                continue;
+            }
+            if portage_dep::match_from_list(constraint.as_str(), &[source.candidate.as_str()])
+                .is_none_or(|m| m.is_empty())
+            {
+                continue;
+            }
+            if portage_dep::use_deps_violated(
+                &use_deps,
+                use_flags,
+                &source.merge_use,
+                &source.merge_iuse,
+            ) {
+                broken = true;
+                holds_back = source.reinstall;
+                break;
+            }
+        }
+        if broken {
+            // The pin carries parent-USE-evaluated text.
+            let evaluated = portage_dep::evaluate_atom_conditionals(atom_str, use_flags)
+                .unwrap_or_else(|| atom_str.to_string());
             let pin = RevDepPin {
                 cp: cp.clone(),
-                atom: verbatim_head.to_string(),
+                atom: evaluated,
                 raw_atom: atom_str.to_string(),
                 built_render: Vec::new(),
                 consumer: (
@@ -1448,71 +1677,61 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
                 ),
                 holder_open: false,
             };
-            if !report.contains(&pin) {
-                report.push(pin);
-            }
-        }
-        // A same-version USE-change reinstall can still break the `[use]`
-        // bound: such a pin is dropped for the residual report, never
-        // enforced. The stripped probe must still hold the merge;
-        // built pins and build-time keys stay out.
-        let use_deps = atom.use_deps.clone().unwrap_or_default();
-        if !use_deps.is_empty() && !is_build_time_dep_key(dep_key) && !built_slot_op {
-            let pin_slot = atom.slot.as_deref();
-            let mut broken = false;
-            let mut holds_back = false;
-            for ((ucp, uslot), source) in use_breaks {
-                if *ucp != cp {
-                    continue;
-                }
-                if pin_slot.is_some_and(|ps| ps != uslot.as_str()) {
-                    continue;
-                }
-                if portage_dep::match_from_list(constraint.as_str(), &[source.candidate.as_str()])
-                    .is_none_or(|m| m.is_empty())
-                {
-                    continue;
-                }
-                if portage_dep::use_deps_violated(
-                    &use_deps,
-                    use_flags,
-                    &source.merge_use,
-                    &source.merge_iuse,
-                ) {
-                    broken = true;
-                    holds_back = source.reinstall;
-                    break;
-                }
-            }
-            if broken {
-                // The pin carries parent-USE-evaluated text.
-                let evaluated = portage_dep::evaluate_atom_conditionals(atom_str, use_flags)
-                    .unwrap_or_else(|| atom_str.to_string());
-                let pin = RevDepPin {
-                    cp: cp.clone(),
-                    atom: evaluated,
-                    raw_atom: atom_str.to_string(),
-                    built_render: Vec::new(),
-                    consumer: (
-                        consumer.category.clone(),
-                        consumer.package.clone(),
-                        consumer.version.clone(),
-                    ),
-                    holder_open: false,
-                };
-                if seen.insert((pin.cp.clone(), pin.atom.clone(), pin.consumer.clone())) {
-                    if report_only {
-                        report.push(pin);
-                    } else if holds_back {
-                        enforced.push(pin);
-                    } else {
-                        dropped.push(pin);
-                    }
+            if seen.insert((pin.cp.clone(), pin.atom.clone(), pin.consumer.clone())) {
+                if report_only {
+                    report.push(pin);
+                } else if holds_back {
+                    enforced.push(pin);
+                } else {
+                    dropped.push(pin);
                 }
             }
         }
-        return ControlFlow::Break(());
     }
+}
+
+/// Arguments for the virtual-arm enforcement gate of one atom.
+struct VirtualArmPinGateArgs<'a> {
+    or_selected: bool,
+    consumer: &'a InstalledPackage,
+    report_only: bool,
+    failing: &'a [(String, bool)],
+    upgrading: &'a UpgradingMap,
+    cp: &'a (String, String),
+    or_memo: &'a mut OrSelectedMemo,
+    arg_atoms: &'a [String],
+    entries: &'a [GraphEntry],
+    gate: CategoryGate<'a>,
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    constraint: &'a String,
+    atom_str: &'a str,
+    dep_keys: &'a [&'a str],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+}
+
+/// Decide whether a kept virtual's selected arm enforces or tolerates.
+fn virtual_arm_pin_gate(args: VirtualArmPinGateArgs<'_>) -> ControlFlow<(), bool> {
+    let VirtualArmPinGateArgs {
+        or_selected,
+        consumer,
+        report_only,
+        failing,
+        upgrading,
+        cp,
+        or_memo,
+        arg_atoms,
+        entries,
+        gate,
+        config,
+        root,
+        constraint,
+        atom_str,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    } = args;
     // A kept virtual's `||`-selected arm constrains the
     // merge only when a version it contradicts is forced by a versioned
     // requirement: a top-level request atom or a merge-bound entry's dep
@@ -1571,10 +1790,10 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
                         dep_keys,
                         dynamic_deps,
                         ignore_built_slot_operator_deps,
-                        pin_cp: &cp,
+                        pin_cp: cp,
                         pin_text: constraint.as_str(),
                         raw_text: atom_str,
-                        breaking_slots: &breaking_candidate_slots(gate, &cp, &breaking),
+                        breaking_slots: &breaking_candidate_slots(gate, cp, &breaking),
                     })
                 });
         if seed_trace_enabled() {
@@ -1596,6 +1815,55 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         }
         via_holder_open = holder_open;
     }
+    ControlFlow::Continue(via_holder_open)
+}
+
+/// Arguments for deciding whether a failing atom pin holds the merge.
+struct EnforceRevDepPinArgs<'a> {
+    built_slot_op: bool,
+    built_conflict: bool,
+    failing: &'a [(String, bool)],
+    verbatim_head: &'a str,
+    constraint: String,
+    cp: &'a (String, String),
+    atom: &'a portage_dep::Atom,
+    atom_str: &'a str,
+    consumer: &'a InstalledPackage,
+    via_holder_open: bool,
+    seen: &'a mut HashSet<SeenPin>,
+    report: &'a mut Vec<RevDepPin>,
+    report_only: bool,
+    hard_want: &'a HashMap<(String, String), Vec<String>>,
+    root: &'a Path,
+    gate: CategoryGate<'a>,
+    dep_key: &'a &'a str,
+    enforced: &'a mut Vec<RevDepPin>,
+    dropped: &'a mut Vec<RevDepPin>,
+}
+
+/// Build the pin and file it as enforced or dropped.
+fn enforce_rev_dep_pin(args: EnforceRevDepPinArgs<'_>) -> ControlFlow<()> {
+    let EnforceRevDepPinArgs {
+        built_slot_op,
+        built_conflict,
+        failing,
+        verbatim_head,
+        constraint,
+        cp,
+        atom,
+        atom_str,
+        consumer,
+        via_holder_open,
+        seen,
+        report,
+        report_only,
+        hard_want,
+        root,
+        gate,
+        dep_key,
+        enforced,
+        dropped,
+    } = args;
     // Verbatim for built bindings via slot-change reinstalls, else stripped.
     let pin_atom = if built_slot_op
         && (built_conflict
@@ -1632,13 +1900,13 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
     } else {
         atom.slot.as_deref()
     };
-    let hard = hard_want.get(&cp).map_or(&EMPTY_WANT, |v| v);
+    let hard = hard_want.get(cp).map_or(&EMPTY_WANT, |v| v);
     let holds = failing.iter().any(|(slot, _)| {
         let mut slots = std::collections::HashSet::new();
         slots.insert(slot.clone());
         rev_dep_pin_holdable(RevDepPinHoldableArgs {
             root,
-            cp: &cp,
+            cp,
             pin: &pin.atom,
             pin_slot,
             upgraded_slots: &slots,
