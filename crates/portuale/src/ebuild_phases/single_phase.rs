@@ -159,7 +159,7 @@ fn run_single_phase_inner(
         // `A`/`AA` come from `apply_eapi_phase_env` (Portage's
         // `doebuild_environment` computes them for every non-`depend`
         // phase, including these standalone hooks).
-        let status = run_one_phase(RunOnePhaseArgs {
+        let args = RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -168,28 +168,34 @@ fn run_single_phase_inner(
             config_root,
             shell,
             log_file,
-        })
-        .await?;
-        if status != 0 || !post_phase_misc {
-            return Ok(status);
-        }
-        let Some(dyn_command) = post_phase_misc_command(phase) else {
-            return Ok(0);
         };
-        run_misc_functions(RunMiscFunctionsArgs {
-            env: &env,
-            root,
-            ebuild_phase_value: phase,
-            dyn_command,
-            extra_env: &extra_env,
-            debug,
-            config_root,
-            shell,
-            log_file,
-            drop_ebuild_phase: true,
-        })
-        .await
+        if post_phase_misc {
+            run_phase_and_checks(args).await
+        } else {
+            run_one_phase(args).await
+        }
     })
+}
+
+/// Runs one phase and, when it succeeds, the checks that belong after it.
+async fn run_phase_and_checks(args: RunOnePhaseArgs<'_>) -> Result<i32, String> {
+    let status = run_one_phase(args).await?;
+    let Some(dyn_command) = post_phase_misc_command(args.phase).filter(|_| status == 0) else {
+        return Ok(status);
+    };
+    run_misc_functions(RunMiscFunctionsArgs {
+        env: args.env,
+        root: args.root,
+        ebuild_phase_value: args.phase,
+        dyn_command,
+        extra_env: args.extra_env,
+        debug: args.debug,
+        config_root: args.config_root,
+        shell: args.shell,
+        log_file: args.log_file,
+        drop_ebuild_phase: true,
+    })
+    .await
 }
 
 /// Arguments of [`run_clean`].
@@ -475,7 +481,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
         if let PhaseLog::Tee(path) | PhaseLog::Capture(path) = log_file {
             extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
         }
-        let status = run_one_phase(RunOnePhaseArgs {
+        let args = RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -484,26 +490,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
             config_root,
             shell,
             log_file,
-        })
-        .await?;
-        if status != 0 {
-            return Ok(status);
-        }
-        let Some(dyn_command) = post_phase_misc_command(phase) else {
-            return Ok(0);
         };
-        run_misc_functions(RunMiscFunctionsArgs {
-            env: &env,
-            root,
-            ebuild_phase_value: phase,
-            dyn_command,
-            extra_env: &extra_env,
-            debug,
-            config_root,
-            shell,
-            log_file,
-            drop_ebuild_phase: true,
-        })
-        .await
+        run_phase_and_checks(args).await
     })
 }

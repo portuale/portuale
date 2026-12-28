@@ -483,10 +483,14 @@ fn unexport_pms_vars(
     ));
 }
 
-/// Names moved to the `PORTAGE_EBUILD_EXTRA_SOURCE` file (the marker line
-/// the writer adds). Used to keep a pre-existing exported value from
-/// leaving the variable exported.
-pub(crate) fn extra_source_unexported_names(path: &Path) -> Vec<String> {
+/// Names moved to the `PORTAGE_EBUILD_EXTRA_SOURCE` file of the phase
+/// variables `vars` (the marker line the writer adds). Used to keep a
+/// pre-existing exported value from leaving the variable exported.
+pub(crate) fn extra_source_unexported_names(vars: &[(String, String)]) -> Vec<String> {
+    let mut last_first = vars.iter().rev();
+    let Some((_, path)) = last_first.find(|(k, _)| k == "PORTAGE_EBUILD_EXTRA_SOURCE") else {
+        return Vec::new();
+    };
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -938,15 +942,8 @@ pub(crate) fn phase_setup_script(args: PhaseSetupScriptArgs<'_>) -> String {
     }
     // Variables moved to `PORTAGE_EBUILD_EXTRA_SOURCE` must not stay
     // exported from an inherited environment when bash sources them back.
-    if let Some(path) = vars
-        .iter()
-        .rev()
-        .find(|(k, _)| k == "PORTAGE_EBUILD_EXTRA_SOURCE")
-        .map(|(_, v)| v.clone())
-    {
-        for name in extra_source_unexported_names(Path::new(&path)) {
-            script.push_str(&format!("unset {name}\n"));
-        }
+    for name in extra_source_unexported_names(&vars) {
+        script.push_str(&format!("unset {name}\n"));
     }
     for (name, value) in vars {
         // Exported shell functions (`BASH_FUNC_foo%%`) are not valid

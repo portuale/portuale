@@ -3,6 +3,7 @@
 use crate::ebuild_phases::*;
 
 /// Arguments of [`run_one_phase`].
+#[derive(Clone, Copy)]
 pub(crate) struct RunOnePhaseArgs<'a> {
     pub(crate) env: &'a Environment,
     pub(crate) root: &'a Path,

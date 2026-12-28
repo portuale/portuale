@@ -94,12 +94,17 @@ fn validate_profile(
         .first()
         .map(|(_, location)| location.display().to_string())
         .unwrap_or_default();
+    let state = match profile.symlink_metadata() {
+        Err(_) => "does not exist",
+        Ok(meta) if meta.is_symlink() => "does not lead to a profile",
+        Ok(_) => "holds no profile",
+    };
     warnings.push(ProfileWarning {
         rank: WARN_RANK_VALIDATE,
         text: format!(
-            "!!! {} is not a symlink and will probably prevent most merges.\n\
-             !!! It should point into a profile within {portdir}/profiles/\n\
-             !!! (You can safely ignore this message when syncing. It's harmless.)",
+            "!!! No profile is selected: {} {state}.\n\
+             !!! Most merges will fail. Make it a symlink to a profile in\n\
+             !!! {portdir}/profiles/ (\"eselect profile list\" shows them).",
             profile.display()
         ),
     });

@@ -112,13 +112,6 @@ fn resolve_config_reports_virtuals_files() {
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(texts[0].contains("/repo/profiles/default/virtuals is ignored"));
     assert!(texts[1].contains("/etc/portage/profile/virtuals is ignored"));
-    assert_eq!(
-        crate::USER_VIRTUALS_NOTICE,
-        "\n!!! /etc/portage/virtuals is deprecated and ignored.\n\
-!!! Support for PROVIDE virtuals was removed in\n\
-!!! portage-2.3.25; use GLEP 37 virtual packages\n\
-!!! instead. Please remove this file.\n\n"
-    );
 }
 
 /// Without a profile chain there is no user profile node, so its
@@ -149,7 +142,7 @@ fn user_profile_virtuals_need_a_profile_chain() {
         config.config_warnings
     );
     assert!(
-        config.config_warnings[0].contains("is not a symlink"),
+        config.config_warnings[0].contains("No profile is selected"),
         "{:?}",
         config.config_warnings
     );

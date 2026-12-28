@@ -12,14 +12,11 @@ use std::path::{Path, PathBuf};
 use crate::Error;
 use crate::atom_lines::{ProfileWarning, WARN_RANK_VIRTUALS_PROFILE};
 
-/// The `/etc/portage/virtuals` block, exactly as Portage writes it to
-/// stderr (a leading blank line, a trailing blank line). Printed by the CLI
+/// The `/etc/portage/virtuals` block on stderr. Printed by the CLI
 /// for the actions Portage validates (see [`Config::user_virtuals_deprecated`]).
 // Portage: config.py, `validate` (`/etc/portage/virtuals is deprecated`)
-pub const USER_VIRTUALS_NOTICE: &str = "\n!!! /etc/portage/virtuals is deprecated and ignored.\n\
-!!! Support for PROVIDE virtuals was removed in\n\
-!!! portage-2.3.25; use GLEP 37 virtual packages\n\
-!!! instead. Please remove this file.\n\n";
+pub const USER_VIRTUALS_NOTICE: &str = "\n!!! /etc/portage/virtuals is ignored: a virtual is an ordinary package of the\n\
+!!! category \"virtual\" now. Please remove this file.\n\n";
 
 /// Whether Portage's `grabdict` returns a non-empty dict for `path`: some
 /// line, not starting with `#`, has a key plus at least one value once a

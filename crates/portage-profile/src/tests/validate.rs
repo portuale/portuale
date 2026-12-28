@@ -72,7 +72,7 @@ fn validate_profile_warns_when_the_profile_has_no_profile_file_or_arch() {
     let warnings = warnings_of(&config_no_arch, &[leaf], &root);
     assert_eq!(warnings.len(), 1);
     assert!(
-        warnings[0].contains("is not a symlink and will probably prevent most merges."),
+        warnings[0].contains("No profile is selected"),
         "{warnings:?}"
     );
 }

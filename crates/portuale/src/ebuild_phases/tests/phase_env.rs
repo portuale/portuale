@@ -699,7 +699,7 @@ fn eapi9_unexports_pms_vars_and_env_d_reaches_the_phase() {
     let content = std::fs::read_to_string(&extra).unwrap();
     assert!(content.contains("D='"), "{content}");
     assert!(content.contains("ARCH='amd64'"), "{content}");
-    let unexported = extra_source_unexported_names(Path::new(&extra));
+    let unexported = extra_source_unexported_names(&vars9);
     assert!(unexported.iter().any(|n| n == "D"));
     assert!(unexported.iter().any(|n| n == "USE_EXPAND_VALUES_ELIBC"));
     assert!(!unexported.iter().any(|n| n == "MYENVD"));

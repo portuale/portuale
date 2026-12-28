@@ -1127,12 +1127,7 @@ pub(crate) fn spawn_bash_script_with_timeout(
     cmd.env_clear();
     // `LC_ALL` never reaches a phase (see `phase_env_vars`); no IPC daemon either.
     // Variables in the EAPI 9+ extra source file stay unexported.
-    let unexported: Vec<String> = vars
-        .iter()
-        .rev()
-        .find(|(k, _)| k == "PORTAGE_EBUILD_EXTRA_SOURCE")
-        .map(|(_, path)| extra_source_unexported_names(Path::new(path)))
-        .unwrap_or_default();
+    let unexported = extra_source_unexported_names(&vars);
     cmd.envs(std::env::vars().filter(|(k, _)| {
         environ_whitelisted(k)
             && k != "LC_ALL"

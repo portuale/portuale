@@ -121,46 +121,17 @@ fn replace_file_bytes(
     bytes: &[u8],
     original: &std::fs::Metadata,
 ) -> Result<(), String> {
-    let Some(parent) = path.parent() else {
-        return Err(format!("{}: has no parent directory", path.display()));
+    let write = || -> std::io::Result<()> {
+        let parent = path.parent().unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(bytes)?;
+        lchown(file.path(), Some(original.uid()), Some(original.gid()))?;
+        // After the owner: a change of owner clears the set-id bits.
+        file.as_file().set_permissions(original.permissions())?;
+        file.persist(path)?;
+        Ok(())
     };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    for attempt in 0u64..100 {
-        let tmp = parent.join(format!(
-            ".{name}.portuale-tmp-{}-{attempt}",
-            std::process::id()
-        ));
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-        {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", tmp.display())),
-        };
-        let result = (|| -> Result<(), String> {
-            file.write_all(bytes)
-                .map_err(|e| format!("{}: {e}", tmp.display()))?;
-            file.set_permissions(std::fs::Permissions::from_mode(
-                original.permissions().mode(),
-            ))
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, path)
-                .map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        return result;
-    }
-    Err(format!(
-        "{}: could not create a temporary file",
-        path.display()
-    ))
+    write().map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Validates every `.desktop` file under an XDG applications directory with
@@ -317,39 +288,10 @@ fn shorten_image_symlinks(
 }
 
 fn replace_symlink(path: &Path, target: &Path, original: &std::fs::Metadata) -> Result<(), String> {
-    let Some(parent) = path.parent() else {
-        return Err(format!("{}: has no parent directory", path.display()));
-    };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    for attempt in 0u64..100 {
-        let tmp = parent.join(format!(
-            ".{name}.portuale-tmp-{}-{attempt}",
-            std::process::id()
-        ));
-        match std::os::unix::fs::symlink(target, &tmp) {
-            Ok(()) => {
-                let replaced = lchown(&tmp, Some(original.uid()), Some(original.gid()))
-                    .map_err(|e| format!("{}: {e}", tmp.display()))
-                    .and_then(|()| {
-                        std::fs::rename(&tmp, path)
-                            .map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
-                    });
-                if replaced.is_err() {
-                    let _ = std::fs::remove_file(&tmp);
-                }
-                return replaced;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", tmp.display())),
-        }
-    }
-    Err(format!(
-        "{}: could not create a temporary symlink",
-        path.display()
-    ))
+    std::fs::remove_file(path)
+        .and_then(|()| std::os::unix::fs::symlink(target, path))
+        .and_then(|()| lchown(path, Some(original.uid()), Some(original.gid())))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]

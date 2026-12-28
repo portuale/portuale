@@ -135,34 +135,17 @@ fn fold_package_env_accepts(
         }
     }
     for (atom, pairs) in &stacked {
-        let last = |key: &str| {
-            pairs
-                .iter()
-                .rev()
-                .find(|(k, _)| k == key)
-                .map(|(_, value)| value.as_str())
+        let last = |key: &str| -> Option<Vec<String>> {
+            let (_, value) = pairs.iter().rev().find(|(k, _)| k == key)?;
+            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
+            (!tokens.is_empty()).then_some(tokens)
         };
-        if let Some(value) = last("ACCEPT_LICENSE") {
-            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
-            if !tokens.is_empty() {
-                license_entries.push((
-                    atom.clone(),
-                    expand_license_tokens_reporting(&tokens, &config.license_groups, warnings),
-                ));
-            }
+        if let Some(tokens) = last("ACCEPT_LICENSE") {
+            let tokens = expand_license_tokens_reporting(&tokens, &config.license_groups, warnings);
+            license_entries.push((atom.clone(), tokens));
         }
-        if let Some(value) = last("ACCEPT_PROPERTIES") {
-            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
-            if !tokens.is_empty() {
-                property_entries.push((atom.clone(), tokens));
-            }
-        }
-        if let Some(value) = last("ACCEPT_RESTRICT") {
-            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
-            if !tokens.is_empty() {
-                restrict_entries.push((atom.clone(), tokens));
-            }
-        }
+        property_entries.extend(last("ACCEPT_PROPERTIES").map(|t| (atom.clone(), t)));
+        restrict_entries.extend(last("ACCEPT_RESTRICT").map(|t| (atom.clone(), t)));
     }
     license_entries.append(&mut config.package_license);
     config.package_license = license_entries;
