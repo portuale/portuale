@@ -1202,69 +1202,19 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
             root_deps_satisfied,
             root_deps_unsatisfied,
         } => {
-            // The `--root-deps` existence split, mirroring `filter_root_deps`:
-            // satisfied atoms drop, unsatisfied ones become their own
-            // running-root entries. Inert without same-root `--root-deps`.
-            let root_deps_split: Option<&Path> = ctx
-                .root_deps_running_root
-                .filter(|_| ctx.cross_root().is_none());
-            let mut flat_deps: Vec<String> = Vec::new();
-            for tok in chosen {
-                if root_deps_satisfied.contains(&tok) {
-                    continue;
-                }
-                if root_deps_unsatisfied.contains(&tok) {
-                    continue;
-                }
-                flat_deps.push(tok);
-            }
-            if let Some(running_root) = root_deps_split {
-                for atom_str in root_deps_unsatisfied {
-                    state.entries.extend(resolve_root_deps_build_entries(
-                        ResolveRootDepsBuildEntriesArgs {
-                            running_root,
-                            atom_str,
-                            config,
-                            owner: entry.owner.clone(),
-                            seen: &mut state.root_deps_build_seen,
-                            local_binpkg: &ctx.local_binpkg,
-                            gate: ctx.gate(),
-                        },
-                    ));
-                }
-            }
-            // Puller recording for the chosen atoms, mirroring
-            // `record_slot_pullers_and_enqueue`.
-            for tok in &flat_deps {
-                if let Some(dep_atom) = parse_dep_atom(tok, "disjunction_stack")
-                    && dep_atom.blocker == portage_dep::Blocker::None
-                {
-                    state
-                        .slot_pullers
-                        .entry((dep_atom.category.clone(), dep_atom.package.clone()))
-                        .or_default()
-                        .push((
-                            entry.owner.0.clone(),
-                            entry.owner.1.clone(),
-                            entry.owner_version.clone(),
-                            tok.clone(),
-                        ));
-                }
-            }
-            enqueue_flat_deps(EnqueueFlatDepsArgs {
-                flat_deps,
-                key: &entry.owner,
-                version: &entry.owner_version,
-                depth: entry.depth,
-                parent_use: &entry.use_flags,
-                queue: &mut state.queue,
-                pending_blockers: &mut state.pending_blockers,
+            enqueue_chosen_main(EnqueueChosenMainArgs {
+                chosen,
+                entry,
+                state: &mut *state,
+                ctx,
+                config,
                 buildtime_atoms,
                 runtime_atoms,
                 bdepend_atoms,
                 or_universe,
-                running_atoms: running_tags,
-                owner_targets_running_root: entry.owner_targets_running_root,
+                running_tags,
+                root_deps_satisfied,
+                root_deps_unsatisfied,
             });
         }
         DeferredSite::Flip {
@@ -1279,175 +1229,28 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
             buildpkgonly_narrow,
             slot,
         } => {
-            // The `--root-deps` existence split, mirroring the expansion-time
-            // filter: satisfied atoms drop, unsatisfied ones become their own
-            // running-root entries. Inert without same-root `--root-deps`.
-            let root_deps_split: Option<&Path> = ctx
-                .root_deps_running_root
-                .filter(|_| ctx.cross_root().is_none());
-            let mut flat_deps: Vec<String> = Vec::new();
-            for tok in chosen {
-                let evaluated = portage_dep::evaluate_atom_conditionals(&tok, &entry.use_flags)
-                    .unwrap_or_else(|| tok.clone());
-                if root_deps_satisfied.contains(&evaluated) {
-                    continue;
-                }
-                if root_deps_unsatisfied.contains(&evaluated) {
-                    continue;
-                }
-                flat_deps.push(tok);
-            }
-            if let Some(running_root) = root_deps_split {
-                for atom_str in root_deps_unsatisfied {
-                    state.entries.extend(resolve_root_deps_build_entries(
-                        ResolveRootDepsBuildEntriesArgs {
-                            running_root,
-                            atom_str,
-                            config,
-                            owner: entry.owner.clone(),
-                            seen: &mut state.root_deps_build_seen,
-                            local_binpkg: &ctx.local_binpkg,
-                            gate: ctx.gate(),
-                        },
-                    ));
-                }
-            }
-            // Already-graphed atoms still record pullers and merge-order
-            // edges — Portage adds the parent edge even for a previously
-            // added package — but only genuinely new atoms queue: the drain
-            // may have graphed the choice after the flip (that is the whole
-            // point of deferring), and re-queueing a visited atom would
-            // re-resolve it.
-            let queued_atoms: HashSet<&str> = state.queue.iter().map(|q| q.atom.as_str()).collect();
-            let mut seen_toks: Vec<String> = Vec::new();
-            let mut new_toks: Vec<String> = Vec::new();
-            for tok in &flat_deps {
-                let evaluated = portage_dep::evaluate_atom_conditionals(tok, &entry.use_flags)
-                    .unwrap_or_else(|| tok.clone());
-                if state.visited_atoms.contains(&evaluated)
-                    || queued_atoms.contains(evaluated.as_str())
-                {
-                    seen_toks.push(tok.clone());
-                } else {
-                    new_toks.push(tok.clone());
-                }
-            }
-            // A text-new atom that cleanly re-resolves to its settled slot is
-            // dropped before any bookkeeping, like at expansion time.
-            let mut kept_toks: Vec<String> = Vec::new();
-            for tok in &new_toks {
-                let evaluated = portage_dep::evaluate_atom_conditionals(tok, &entry.use_flags)
-                    .unwrap_or_else(|| tok.clone());
-                if delta_atom_cleanly_reuses_resolved_slot(DeltaAtomCleanlyReusesResolvedSlotArgs {
-                    ctx,
-                    config,
-                    union_constraints,
-                    state: &*state,
-                    bp,
-                    evaluated: &evaluated,
-                    atom_running: running_tags.contains(tok),
-                }) {
-                    continue;
-                }
-                kept_toks.push(tok.clone());
-            }
-            if seen_toks.is_empty() && kept_toks.is_empty() {
-                return;
-            }
-            for tok in seen_toks.iter().chain(kept_toks.iter()) {
-                if let Some(dep_atom) = parse_dep_atom(tok, "disjunction_stack")
-                    && dep_atom.blocker == portage_dep::Blocker::None
-                {
-                    state
-                        .slot_pullers
-                        .entry((dep_atom.category.clone(), dep_atom.package.clone()))
-                        .or_default()
-                        .push((
-                            entry.owner.0.clone(),
-                            entry.owner.1.clone(),
-                            entry.owner_version.clone(),
-                            tok.clone(),
-                        ));
-                    // The parent edge, like a popped queue item records it:
-                    // Portage adds the parent atom even for a previously
-                    // added package.
-                    state
-                        .required_by_map
-                        .entry((dep_atom.category.clone(), dep_atom.package.clone()))
-                        .or_default()
-                        .insert((entry.owner.0.clone(), entry.owner.1.clone()));
-                }
-            }
-            enqueue_flat_deps(EnqueueFlatDepsArgs {
-                flat_deps: kept_toks.clone(),
-                key: &entry.owner,
-                version: &entry.owner_version,
-                depth: entry.depth,
-                parent_use: &entry.use_flags,
-                queue: &mut state.queue,
-                pending_blockers: &mut state.pending_blockers,
+            if enqueue_chosen_flip(EnqueueChosenFlipArgs {
+                chosen,
+                entry,
+                state: &mut *state,
+                ctx,
+                config,
+                bp,
+                union_constraints,
                 buildtime_atoms,
                 runtime_atoms,
                 bdepend_atoms,
                 or_universe,
-                running_atoms: running_tags,
-                owner_targets_running_root: entry.owner_targets_running_root,
-            });
-            // Merge-order edges cover every edge-worthy target, visited or
-            // newly queued: Portage records the parent edge even for a
-            // previously added package, and the merge list order follows it.
-            let new_targets: HashSet<(String, String)> = seen_toks
-                .iter()
-                .chain(kept_toks.iter())
-                .filter_map(|tok| {
-                    parse_dep_atom(tok, "disjunction_stack")
-                        .map(|dep_atom| (dep_atom.category.clone(), dep_atom.package.clone()))
-                })
-                .collect();
-            if !new_targets.is_empty() {
-                let portage_order_keys: &[&str] = if *buildpkgonly_narrow {
-                    &["DEPEND", "BDEPEND"]
-                } else {
-                    &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
-                };
-                let mut fresh_edges = merge_order::dep_edges_from_metadata(
-                    delta_meta,
-                    &entry.use_flags,
-                    portage_order_keys,
-                    false,
-                );
-                crate::mark_cross_edges(
-                    &mut fresh_edges,
-                    ctx.cross_root().is_some(),
-                    entry.owner_targets_running_root,
-                );
-                let slot_key = (
-                    entry.owner.0.clone(),
-                    entry.owner.1.clone(),
-                    slot.clone(),
-                    entry.owner_targets_running_root,
-                );
-                if let Some(&idx) = state.resolved_slots.get(&slot_key) {
-                    let still_current = match &state.entries[idx].outcome {
-                        PretendOutcome::New { version } => version == &entry.owner_version,
-                        PretendOutcome::Upgrade { to, .. } => to == &entry.owner_version,
-                        PretendOutcome::Downgrade { to, .. } => to == &entry.owner_version,
-                        PretendOutcome::Reinstall { version, .. } => {
-                            version == &entry.owner_version
-                        }
-                        _ => false,
-                    };
-                    if still_current {
-                        let entry_deps = &mut state.entries[idx].deps;
-                        for edge in fresh_edges {
-                            if new_targets.contains(&(edge.category.clone(), edge.package.clone()))
-                                && !entry_deps.contains(&edge)
-                            {
-                                entry_deps.push(edge);
-                            }
-                        }
-                    }
-                }
+                running_tags,
+                root_deps_satisfied,
+                root_deps_unsatisfied,
+                delta_meta,
+                buildpkgonly_narrow,
+                slot,
+            })
+            .is_break()
+            {
+                return;
             }
         }
         DeferredSite::Installed {
@@ -1461,41 +1264,528 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
             root_deps_running_root,
             ..
         } => {
-            // Same plains-reversed + `||`-last split as the expansion-time
-            // `enqueue_flat_deps`, kept here too.
-            let universe = or_universe;
-            let (mut disj, mut plains): (Vec<String>, Vec<String>) = chosen
-                .into_iter()
-                .partition(|t| t != "||" && universe.contains(t));
-            plains.reverse();
-            disj.reverse();
-            let root_deps_split: Option<&Path> = if *root_deps_split {
-                root_deps_running_root.as_deref()
-            } else {
-                None
-            };
-            enqueue_plain_tokens(EnqueuePlainTokensArgs {
-                plains,
-                disj,
-                use_flags: &entry.use_flags,
+            enqueue_chosen_installed(EnqueueChosenInstalledArgs {
+                chosen,
+                entry,
+                state: &mut *state,
+                config,
                 buildtime_tokens,
-                pending_blockers: &mut state.pending_blockers,
-                owner_key: entry.owner.clone(),
-                owner_version: &entry.owner_version,
-                root_deps_split,
+                or_universe,
+                running_tags,
                 root_deps_satisfied,
                 root_deps_unsatisfied,
-                root: resolve_root,
-                config,
-                slot_pullers: &mut state.slot_pullers,
-                queue: &mut state.queue,
-                child_depth: entry.depth,
-                entries: &mut state.entries,
-                running_tags,
+                root_deps_split,
+                resolve_root,
+                root_deps_running_root,
             });
         }
     }
     clear_installed_disjunction_flags(state, &entry.owner, &installed_only);
+}
+
+/// Arguments for queueing chosen atoms of a main-site entry.
+struct EnqueueChosenMainArgs<'a> {
+    chosen: Vec<String>,
+    entry: &'a DeferredDisjunction,
+    state: &'a mut PassState,
+    ctx: &'a ResolveCtx<'a>,
+    config: &'a Config,
+    buildtime_atoms: &'a HashSet<String>,
+    runtime_atoms: &'a HashSet<String>,
+    bdepend_atoms: &'a HashSet<String>,
+    or_universe: &'a HashSet<String>,
+    running_tags: &'a RootTags,
+    root_deps_satisfied: &'a HashSet<String>,
+    root_deps_unsatisfied: &'a Vec<String>,
+}
+
+/// Queue the chosen atoms of a main-site expansion.
+fn enqueue_chosen_main(args: EnqueueChosenMainArgs<'_>) {
+    let EnqueueChosenMainArgs {
+        chosen,
+        entry,
+        state,
+        ctx,
+        config,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_tags,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+    } = args;
+    // The `--root-deps` existence split, mirroring `filter_root_deps`:
+    // satisfied atoms drop, unsatisfied ones become their own
+    // running-root entries. Inert without same-root `--root-deps`.
+    let root_deps_split: Option<&Path> = ctx
+        .root_deps_running_root
+        .filter(|_| ctx.cross_root().is_none());
+    let mut flat_deps: Vec<String> = Vec::new();
+    for tok in chosen {
+        if root_deps_satisfied.contains(&tok) {
+            continue;
+        }
+        if root_deps_unsatisfied.contains(&tok) {
+            continue;
+        }
+        flat_deps.push(tok);
+    }
+    if let Some(running_root) = root_deps_split {
+        for atom_str in root_deps_unsatisfied {
+            state.entries.extend(resolve_root_deps_build_entries(
+                ResolveRootDepsBuildEntriesArgs {
+                    running_root,
+                    atom_str,
+                    config,
+                    owner: entry.owner.clone(),
+                    seen: &mut state.root_deps_build_seen,
+                    local_binpkg: &ctx.local_binpkg,
+                    gate: ctx.gate(),
+                },
+            ));
+        }
+    }
+    // Puller recording for the chosen atoms, mirroring
+    // `record_slot_pullers_and_enqueue`.
+    for tok in &flat_deps {
+        if let Some(dep_atom) = parse_dep_atom(tok, "disjunction_stack")
+            && dep_atom.blocker == portage_dep::Blocker::None
+        {
+            state
+                .slot_pullers
+                .entry((dep_atom.category.clone(), dep_atom.package.clone()))
+                .or_default()
+                .push((
+                    entry.owner.0.clone(),
+                    entry.owner.1.clone(),
+                    entry.owner_version.clone(),
+                    tok.clone(),
+                ));
+        }
+    }
+    enqueue_flat_deps(EnqueueFlatDepsArgs {
+        flat_deps,
+        key: &entry.owner,
+        version: &entry.owner_version,
+        depth: entry.depth,
+        parent_use: &entry.use_flags,
+        queue: &mut state.queue,
+        pending_blockers: &mut state.pending_blockers,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_atoms: running_tags,
+        owner_targets_running_root: entry.owner_targets_running_root,
+    });
+}
+
+/// Arguments for queueing chosen atoms of a flipped-use entry.
+struct EnqueueChosenFlipArgs<'a> {
+    chosen: Vec<String>,
+    entry: &'a DeferredDisjunction,
+    state: &'a mut PassState,
+    ctx: &'a ResolveCtx<'a>,
+    config: &'a Config,
+    bp: &'a BacktrackParams,
+    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+    buildtime_atoms: &'a HashSet<String>,
+    runtime_atoms: &'a HashSet<String>,
+    bdepend_atoms: &'a HashSet<String>,
+    or_universe: &'a HashSet<String>,
+    running_tags: &'a RootTags,
+    root_deps_satisfied: &'a HashSet<String>,
+    root_deps_unsatisfied: &'a Vec<String>,
+    delta_meta: &'a Arc<HashMap<String, String>>,
+    buildpkgonly_narrow: &'a bool,
+    slot: &'a String,
+}
+
+/// Queue the chosen atoms of a flipped-use expansion.
+fn enqueue_chosen_flip(args: EnqueueChosenFlipArgs<'_>) -> ControlFlow<()> {
+    let EnqueueChosenFlipArgs {
+        chosen,
+        entry,
+        state,
+        ctx,
+        config,
+        bp,
+        union_constraints,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_tags,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+        delta_meta,
+        buildpkgonly_narrow,
+        slot,
+    } = args;
+    let Some(FlipTokens {
+        seen_toks,
+        kept_toks,
+    }) = flip_resolve_tokens(FlipResolveTokensArgs {
+        chosen,
+        entry,
+        state: &mut *state,
+        ctx,
+        config,
+        bp,
+        union_constraints,
+        running_tags,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+    })
+    else {
+        return ControlFlow::Break(());
+    };
+    flip_file_and_queue(FlipFileAndQueueArgs {
+        state: &mut *state,
+        entry,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_tags,
+        seen_toks: &seen_toks,
+        kept_toks: &kept_toks,
+    });
+    flip_merge_order_edges(FlipMergeOrderEdgesArgs {
+        state,
+        entry,
+        ctx,
+        seen_toks: &seen_toks,
+        kept_toks: &kept_toks,
+        delta_meta,
+        buildpkgonly_narrow,
+        slot,
+    });
+    ControlFlow::Continue(())
+}
+
+/// Arguments for resolving a flip entry's chosen tokens.
+struct FlipResolveTokensArgs<'a> {
+    chosen: Vec<String>,
+    entry: &'a DeferredDisjunction,
+    state: &'a mut PassState,
+    ctx: &'a ResolveCtx<'a>,
+    config: &'a Config,
+    bp: &'a BacktrackParams,
+    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+    running_tags: &'a RootTags,
+    root_deps_satisfied: &'a HashSet<String>,
+    root_deps_unsatisfied: &'a Vec<String>,
+}
+
+/// Split kept tokens and classify them as seen or new for a flip entry.
+struct FlipTokens {
+    seen_toks: Vec<String>,
+    kept_toks: Vec<String>,
+}
+
+fn flip_resolve_tokens(args: FlipResolveTokensArgs<'_>) -> Option<FlipTokens> {
+    let FlipResolveTokensArgs {
+        chosen,
+        entry,
+        state,
+        ctx,
+        config,
+        bp,
+        union_constraints,
+        running_tags,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+    } = args;
+    // The `--root-deps` existence split, mirroring the expansion-time
+    // filter: satisfied atoms drop, unsatisfied ones become their own
+    // running-root entries. Inert without same-root `--root-deps`.
+    let root_deps_split: Option<&Path> = ctx
+        .root_deps_running_root
+        .filter(|_| ctx.cross_root().is_none());
+    let mut flat_deps: Vec<String> = Vec::new();
+    for tok in chosen {
+        let evaluated = portage_dep::evaluate_atom_conditionals(&tok, &entry.use_flags)
+            .unwrap_or_else(|| tok.clone());
+        if root_deps_satisfied.contains(&evaluated) {
+            continue;
+        }
+        if root_deps_unsatisfied.contains(&evaluated) {
+            continue;
+        }
+        flat_deps.push(tok);
+    }
+    if let Some(running_root) = root_deps_split {
+        for atom_str in root_deps_unsatisfied {
+            state.entries.extend(resolve_root_deps_build_entries(
+                ResolveRootDepsBuildEntriesArgs {
+                    running_root,
+                    atom_str,
+                    config,
+                    owner: entry.owner.clone(),
+                    seen: &mut state.root_deps_build_seen,
+                    local_binpkg: &ctx.local_binpkg,
+                    gate: ctx.gate(),
+                },
+            ));
+        }
+    }
+    // Already-graphed atoms still record pullers and merge-order
+    // edges — Portage adds the parent edge even for a previously
+    // added package — but only genuinely new atoms queue: the drain
+    // may have graphed the choice after the flip (that is the whole
+    // point of deferring), and re-queueing a visited atom would
+    // re-resolve it.
+    let queued_atoms: HashSet<&str> = state.queue.iter().map(|q| q.atom.as_str()).collect();
+    let mut seen_toks: Vec<String> = Vec::new();
+    let mut new_toks: Vec<String> = Vec::new();
+    for tok in &flat_deps {
+        let evaluated = portage_dep::evaluate_atom_conditionals(tok, &entry.use_flags)
+            .unwrap_or_else(|| tok.clone());
+        if state.visited_atoms.contains(&evaluated) || queued_atoms.contains(evaluated.as_str()) {
+            seen_toks.push(tok.clone());
+        } else {
+            new_toks.push(tok.clone());
+        }
+    }
+    // A text-new atom that cleanly re-resolves to its settled slot is
+    // dropped before any bookkeeping, like at expansion time.
+    let mut kept_toks: Vec<String> = Vec::new();
+    for tok in &new_toks {
+        let evaluated = portage_dep::evaluate_atom_conditionals(tok, &entry.use_flags)
+            .unwrap_or_else(|| tok.clone());
+        if delta_atom_cleanly_reuses_resolved_slot(DeltaAtomCleanlyReusesResolvedSlotArgs {
+            ctx,
+            config,
+            union_constraints,
+            state: &*state,
+            bp,
+            evaluated: &evaluated,
+            atom_running: running_tags.contains(tok),
+        }) {
+            continue;
+        }
+        kept_toks.push(tok.clone());
+    }
+    if seen_toks.is_empty() && kept_toks.is_empty() {
+        return None;
+    }
+    Some(FlipTokens {
+        seen_toks,
+        kept_toks,
+    })
+}
+
+/// Arguments for recording pullers and queueing a flip entry's kept tokens.
+struct FlipFileAndQueueArgs<'a> {
+    state: &'a mut PassState,
+    entry: &'a DeferredDisjunction,
+    buildtime_atoms: &'a HashSet<String>,
+    runtime_atoms: &'a HashSet<String>,
+    bdepend_atoms: &'a HashSet<String>,
+    or_universe: &'a HashSet<String>,
+    running_tags: &'a RootTags,
+    seen_toks: &'a Vec<String>,
+    kept_toks: &'a Vec<String>,
+}
+
+fn flip_file_and_queue(args: FlipFileAndQueueArgs<'_>) {
+    let FlipFileAndQueueArgs {
+        state,
+        entry,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_tags,
+        seen_toks,
+        kept_toks,
+    } = args;
+    for tok in seen_toks.iter().chain(kept_toks.iter()) {
+        if let Some(dep_atom) = parse_dep_atom(tok, "disjunction_stack")
+            && dep_atom.blocker == portage_dep::Blocker::None
+        {
+            state
+                .slot_pullers
+                .entry((dep_atom.category.clone(), dep_atom.package.clone()))
+                .or_default()
+                .push((
+                    entry.owner.0.clone(),
+                    entry.owner.1.clone(),
+                    entry.owner_version.clone(),
+                    tok.clone(),
+                ));
+            // The parent edge, like a popped queue item records it:
+            // Portage adds the parent atom even for a previously
+            // added package.
+            state
+                .required_by_map
+                .entry((dep_atom.category.clone(), dep_atom.package.clone()))
+                .or_default()
+                .insert((entry.owner.0.clone(), entry.owner.1.clone()));
+        }
+    }
+    enqueue_flat_deps(EnqueueFlatDepsArgs {
+        flat_deps: kept_toks.clone(),
+        key: &entry.owner,
+        version: &entry.owner_version,
+        depth: entry.depth,
+        parent_use: &entry.use_flags,
+        queue: &mut state.queue,
+        pending_blockers: &mut state.pending_blockers,
+        buildtime_atoms,
+        runtime_atoms,
+        bdepend_atoms,
+        or_universe,
+        running_atoms: running_tags,
+        owner_targets_running_root: entry.owner_targets_running_root,
+    });
+}
+
+/// Arguments for adding merge-order edges of a flip entry's targets.
+struct FlipMergeOrderEdgesArgs<'a> {
+    state: &'a mut PassState,
+    entry: &'a DeferredDisjunction,
+    ctx: &'a ResolveCtx<'a>,
+    seen_toks: &'a Vec<String>,
+    kept_toks: &'a Vec<String>,
+    delta_meta: &'a Arc<HashMap<String, String>>,
+    buildpkgonly_narrow: &'a bool,
+    slot: &'a String,
+}
+
+fn flip_merge_order_edges(args: FlipMergeOrderEdgesArgs<'_>) {
+    let FlipMergeOrderEdgesArgs {
+        state,
+        entry,
+        ctx,
+        seen_toks,
+        kept_toks,
+        delta_meta,
+        buildpkgonly_narrow,
+        slot,
+    } = args;
+    // Merge-order edges cover every edge-worthy target, visited or
+    // newly queued: Portage records the parent edge even for a
+    // previously added package, and the merge list order follows it.
+    let new_targets: HashSet<(String, String)> = seen_toks
+        .iter()
+        .chain(kept_toks.iter())
+        .filter_map(|tok| {
+            parse_dep_atom(tok, "disjunction_stack")
+                .map(|dep_atom| (dep_atom.category.clone(), dep_atom.package.clone()))
+        })
+        .collect();
+    if !new_targets.is_empty() {
+        let portage_order_keys: &[&str] = if *buildpkgonly_narrow {
+            &["DEPEND", "BDEPEND"]
+        } else {
+            &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
+        };
+        let mut fresh_edges = merge_order::dep_edges_from_metadata(
+            delta_meta,
+            &entry.use_flags,
+            portage_order_keys,
+            false,
+        );
+        crate::mark_cross_edges(
+            &mut fresh_edges,
+            ctx.cross_root().is_some(),
+            entry.owner_targets_running_root,
+        );
+        let slot_key = (
+            entry.owner.0.clone(),
+            entry.owner.1.clone(),
+            slot.clone(),
+            entry.owner_targets_running_root,
+        );
+        if let Some(&idx) = state.resolved_slots.get(&slot_key) {
+            let still_current = match &state.entries[idx].outcome {
+                PretendOutcome::New { version } => version == &entry.owner_version,
+                PretendOutcome::Upgrade { to, .. } => to == &entry.owner_version,
+                PretendOutcome::Downgrade { to, .. } => to == &entry.owner_version,
+                PretendOutcome::Reinstall { version, .. } => version == &entry.owner_version,
+                _ => false,
+            };
+            if still_current {
+                let entry_deps = &mut state.entries[idx].deps;
+                for edge in fresh_edges {
+                    if new_targets.contains(&(edge.category.clone(), edge.package.clone()))
+                        && !entry_deps.contains(&edge)
+                    {
+                        entry_deps.push(edge);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Arguments for queueing chosen atoms of an installed-site entry.
+struct EnqueueChosenInstalledArgs<'a> {
+    chosen: Vec<String>,
+    entry: &'a DeferredDisjunction,
+    state: &'a mut PassState,
+    config: &'a Config,
+    buildtime_tokens: &'a HashSet<String>,
+    or_universe: &'a HashSet<String>,
+    running_tags: &'a RootTags,
+    root_deps_satisfied: &'a HashSet<String>,
+    root_deps_unsatisfied: &'a Vec<String>,
+    root_deps_split: &'a bool,
+    resolve_root: &'a PathBuf,
+    root_deps_running_root: &'a Option<PathBuf>,
+}
+
+/// Queue the chosen atoms of an installed-site expansion.
+fn enqueue_chosen_installed(args: EnqueueChosenInstalledArgs<'_>) {
+    let EnqueueChosenInstalledArgs {
+        chosen,
+        entry,
+        state,
+        config,
+        buildtime_tokens,
+        or_universe,
+        running_tags,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+        root_deps_split,
+        resolve_root,
+        root_deps_running_root,
+    } = args;
+    // Same plains-reversed + `||`-last split as the expansion-time
+    // `enqueue_flat_deps`, kept here too.
+    let universe = or_universe;
+    let (mut disj, mut plains): (Vec<String>, Vec<String>) = chosen
+        .into_iter()
+        .partition(|t| t != "||" && universe.contains(t));
+    plains.reverse();
+    disj.reverse();
+    let root_deps_split: Option<&Path> = if *root_deps_split {
+        root_deps_running_root.as_deref()
+    } else {
+        None
+    };
+    enqueue_plain_tokens(EnqueuePlainTokensArgs {
+        plains,
+        disj,
+        use_flags: &entry.use_flags,
+        buildtime_tokens,
+        pending_blockers: &mut state.pending_blockers,
+        owner_key: entry.owner.clone(),
+        owner_version: &entry.owner_version,
+        root_deps_split,
+        root_deps_satisfied,
+        root_deps_unsatisfied,
+        root: resolve_root,
+        config,
+        slot_pullers: &mut state.slot_pullers,
+        queue: &mut state.queue,
+        child_depth: entry.depth,
+        entries: &mut state.entries,
+        running_tags,
+    });
 }
 
 /// Chosen atoms satisfied only by an installed package with no tree or binary
