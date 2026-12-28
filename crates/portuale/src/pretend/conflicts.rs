@@ -403,7 +403,7 @@ pub(crate) fn skipped_header_root_suffix(
 
 /// The full names of the flags enabled in a package's USE display, with the
 /// `USE_EXPAND` groups put back under their prefix.
-fn enabled_display_flags(pkg_use: &[(String, String)]) -> HashSet<String> {
+pub(crate) fn enabled_display_flags(pkg_use: &[(String, String)]) -> HashSet<String> {
     pkg_use
         .iter()
         .flat_map(|(group, flags)| flags.split(' ').map(move |t| (group, t)))

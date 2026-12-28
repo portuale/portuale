@@ -1,6 +1,7 @@
 //! Slot conflicts: records, merging and rendering.
 
 use crate::*;
+use portage_dep::{UseDep, UseDepOp};
 use portage_profile::Config;
 use std::ops::ControlFlow;
 
@@ -150,6 +151,45 @@ pub(crate) enum InstalledSide {
     Current,
 }
 
+/// Where the USE of a conflict's parents is read.
+#[derive(Clone, Copy)]
+pub(crate) struct ParentUse<'a> {
+    pub(crate) gate: CategoryGate<'a>,
+    pub(crate) config: &'a portage_profile::Config,
+    pub(crate) root: &'a Path,
+    pub(crate) entries: &'a [GraphEntry],
+}
+
+impl ParentUse<'_> {
+    /// The USE deps of `atom`, with `flag?` and `flag=` read with the USE of
+    /// the parent that asks for it.
+    pub(crate) fn use_deps(&self, parent: (&str, &str, &str), atom: &str) -> Vec<UseDep> {
+        let deps = parse_dep_atom(atom, "slot_conflict")
+            .and_then(|a| a.use_deps)
+            .unwrap_or_default();
+        let fixed = |d: &UseDep| matches!(d.op, UseDepOp::Enabled | UseDepOp::Disabled);
+        let (category, package, version) = parent;
+        if category.is_empty() || deps.iter().all(fixed) {
+            return deps;
+        }
+        let merged = self.entries.iter().any(|e| {
+            e.category == category
+                && e.package == package
+                && merge_bound_version(&e.outcome).is_some_and(|v| v == version)
+        });
+        let kept = !merged
+            && installed_refs(self.root, category, package)
+                .iter()
+                .any(|r| r.version == version);
+        let (_, enabled) = if kept {
+            installed_pkg_iuse_and_use(self.root, category, package, version)
+        } else {
+            slot_conflict_flag_sets(self.gate, self.config, category, package, version)
+        };
+        portage_dep::evaluate_use_dep_conditionals(&deps, &enabled)
+    }
+}
+
 /// Arguments of [`build_slot_conflict`].
 pub(crate) struct BuildSlotConflictArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
@@ -250,16 +290,17 @@ pub(crate) fn build_slot_conflict(args: BuildSlotConflictArgs<'_>) -> SlotConfli
     };
     let mut parents_a: Vec<SlotConflictParent> = Vec::new();
     let mut parents_b: Vec<SlotConflictParent> = Vec::new();
+    let parent_use = ParentUse {
+        gate,
+        config,
+        root,
+        entries,
+    };
     if let Some(pullers) = slot_pullers.get(&(category.to_string(), package.to_string())) {
         for (pc, pp, pv, atom) in pullers {
-            let parsed = parse_dep_atom(atom, "slot_conflict");
-            let use_ok = |iuse: &HashSet<String>, use_: &HashSet<String>| match &parsed {
-                Some(a) => match &a.use_deps {
-                    Some(ud) => portage_dep::use_deps_satisfied(ud, iuse, use_),
-                    None => true,
-                },
-                // Unparseable atoms file by string match.
-                None => true,
+            let use_deps = parent_use.use_deps((pc, pp, pv), atom);
+            let use_ok = |iuse: &HashSet<String>, use_: &HashSet<String>| {
+                portage_dep::use_deps_satisfied(&use_deps, iuse, use_)
             };
             let hits_a = portage_dep::match_from_list(atom, &[a_match.as_str()])
                 .is_some_and(|m| !m.is_empty())
@@ -414,6 +455,7 @@ pub(crate) struct MergeSameSlotConflictsArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) refile_singletons: bool,
     pub(crate) gate: CategoryGate<'a>,
+    pub(crate) entries: &'a [GraphEntry],
 }
 
 /// Merges records sharing one `(category, package, slot)` into a single joint
@@ -431,7 +473,14 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
         root,
         refile_singletons,
         gate,
+        entries,
     } = args;
+    let parent_use = ParentUse {
+        gate,
+        config,
+        root,
+        entries,
+    };
     let mut order: Vec<(String, String, String)> = Vec::new();
     let mut groups: HashMap<(String, String, String), Vec<usize>> = HashMap::new();
     for (idx, c) in conflicts.iter().enumerate() {
@@ -471,7 +520,7 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
         let mut parents_per_inst: Vec<Vec<SlotConflictParent>> = vec![Vec::new(); instances.len()];
         if let Some(cp_pullers) = pullers.get(&(key.0.clone(), key.1.clone())) {
             for (pc, pp, pv, atom) in cp_pullers {
-                let parsed = parse_dep_atom(atom, "slot_conflict");
+                let use_deps = parent_use.use_deps((pc, pp, pv), atom);
                 for (ii, inst) in instances.iter().enumerate() {
                     // Same probe as `direct_solve_atom_matches` (tree slot/sub-slot,
                     // USE against resolved flags); installed instances use vdb.
@@ -493,14 +542,7 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
                         slot_conflict_flag_sets(gate, config, category, package, &inst.version)
                     };
                     // A puller files under the instance its atom *fully* satisfies.
-                    let use_ok = match &parsed {
-                        Some(a) => match &a.use_deps {
-                            Some(ud) => portage_dep::use_deps_satisfied(ud, &iuse, &use_),
-                            None => true,
-                        },
-                        None => true,
-                    };
-                    if !use_ok {
+                    if !portage_dep::use_deps_satisfied(&use_deps, &iuse, &use_) {
                         continue;
                     }
                     if portage_dep::match_from_list(atom, &[match_str.as_str()])
@@ -913,25 +955,23 @@ pub(crate) fn residual_conflict_for_pin(args: ResidualConflictForPinArgs<'_>) ->
     );
     let (m_iuse, m_use) = slot_conflict_flag_sets(gate, config, &category, &package, &merge_ver);
     let (i_iuse, i_use) = installed_pkg_iuse_and_use(root, &category, &package, &inst.version);
-    let use_ok_for = |atom_str: &str, iuse: &HashSet<String>, use_: &HashSet<String>| -> bool {
-        match parse_dep_atom(atom_str, "slot_conflict") {
-            Some(a) => match &a.use_deps {
-                Some(ud) => portage_dep::use_deps_satisfied(ud, iuse, use_),
-                None => true,
-            },
-            None => true,
-        }
+    let parent_use = ParentUse {
+        gate,
+        config,
+        root,
+        entries,
     };
     let mut merge_parents: Vec<SlotConflictParent> = Vec::new();
     let mut inst_parents: Vec<SlotConflictParent> = Vec::new();
     if let Some(pullers) = slot_pullers.get(&(category.clone(), package.clone())) {
         for (pc, pp, pv, atom) in pullers {
+            let use_deps = parent_use.use_deps((pc, pp, pv), atom);
             let hits_merge = portage_dep::match_from_list(atom, &[merge_match.as_str()])
                 .is_some_and(|m| !m.is_empty())
-                && use_ok_for(atom, &m_iuse, &m_use);
+                && portage_dep::use_deps_satisfied(&use_deps, &m_iuse, &m_use);
             let hits_inst = portage_dep::match_from_list(atom, &[inst_match.as_str()])
                 .is_some_and(|m| !m.is_empty())
-                && use_ok_for(atom, &i_iuse, &i_use);
+                && portage_dep::use_deps_satisfied(&use_deps, &i_iuse, &i_use);
             let entry = SlotConflictParent {
                 parent_cpv: slot_conflict_puller_cpv(gate, pc, pp, pv),
                 atom: atom.clone(),

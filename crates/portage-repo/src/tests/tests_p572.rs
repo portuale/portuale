@@ -106,35 +106,6 @@ fn installed_virtual_without_tree_candidate_stays_silent() {
     );
 }
 
-/// Tripwire (Task 2 Step 1): the Q19 sibling-virtual skip rows stay as
-/// `tests_consumer_or_view` pins them. Same oracle
-/// (`q19-merge-portage.txt`); the expansion must not erase the pins by
-/// queueing the chosen arm as a hard dep.
-#[test]
-fn q19_sibling_virtual_skip_rows_stay() {
-    let root = hermetic_root(&[]);
-    let result = resolve_in(&root, &["dev-libs/p590xpull"]);
-    let mut parents: Vec<(&str, &str)> = result
-        .skipped_updates
-        .iter()
-        .map(|r| (r.consumer_cpv.as_str(), r.atom.as_str()))
-        .collect();
-    parents.sort_unstable();
-    assert_eq!(
-        parents,
-        vec![
-            (
-                "virtual/p590vva-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-            (
-                "virtual/p590vvb-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-        ]
-    );
-}
-
 /// The p03 shape (nested virtual): Try-Tiny's `||` names the installed
 /// virtual first, but the virtual's own `||` is doubly dead once the
 /// co-scheduled upgrade replaces its match, so the choice must fall through

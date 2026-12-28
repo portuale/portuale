@@ -42,7 +42,7 @@ pub(crate) enum DirectSolveNode {
     OrTuple(usize),
 }
 
-/// Whether `atom_text` accepts conflict `c`'s instance `inst_idx`.
+/// Whether the atom of `parent` accepts conflict `c`'s instance `inst_idx`.
 /// `for_skipped` selects Portage's plain-match form used for the
 /// missed-update recording (no `is_arg_parent` gate there).
 // Portage: depgraph.py, _solve_non_slot_operator_slot_conflicts (parent, atom matching)
@@ -50,9 +50,10 @@ pub(crate) fn direct_solve_atom_matches(
     input: &DirectSolveInput<'_>,
     c: &SlotConflict,
     inst_idx: usize,
-    atom_text: &str,
+    parent: &SlotConflictParent,
     arg_mode: bool,
 ) -> bool {
+    let atom_text = parent.atom.as_str();
     let inst = &c.instances[inst_idx];
     if arg_mode && inst.installed {
         return false;
@@ -101,10 +102,17 @@ pub(crate) fn direct_solve_atom_matches(
     if portage_dep::match_from_list(&probe_atom, &[probe.as_str()]).is_none_or(|m| m.is_empty()) {
         return false;
     }
-    let use_deps = atom.use_deps.unwrap_or_default();
-    if use_deps.is_empty() {
+    if atom.use_deps.is_none_or(|deps| deps.is_empty()) {
         return true;
     }
+    let (pc, pp, pv) = parent_identity(&parent.parent_cpv).unwrap_or_default();
+    let use_deps = ParentUse {
+        gate: input.gate,
+        config: input.config,
+        root: input.root,
+        entries: input.entries,
+    }
+    .use_deps((&pc, &pp, &pv), atom_text);
     let (enabled, declared) = direct_solve_instance_use(input, &c.category, &c.package, inst);
     portage_dep::use_deps_satisfied_union(
         &use_deps,
@@ -536,7 +544,7 @@ fn collect_conflict_edges(
             let parent_node = conflict_parent_node(p, input, indirect_indices);
             let mut matched: Vec<usize> = Vec::new();
             for (jj, _) in c.instances.iter().enumerate() {
-                if direct_solve_atom_matches(input, c, jj, &p.atom, arg_mode) {
+                if direct_solve_atom_matches(input, c, jj, p, arg_mode) {
                     matched.push(jj);
                 }
             }
@@ -837,7 +845,7 @@ pub(crate) fn pair_instance_with_others(args: PairInstanceWithOthersArgs<'_>) {
                 continue;
             }
             for p in &other.parents {
-                if direct_solve_atom_matches(input, c, jj, &p.atom, false) {
+                if direct_solve_atom_matches(input, c, jj, p, false) {
                     continue;
                 }
                 // The skipped block renders the full display; the notice

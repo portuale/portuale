@@ -113,44 +113,35 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
     // The mirror of the `AlreadyInstalled` check (opposite argv order): the
     // slot holds no merge but an installed node this atom rejects. Falls
     // through -- the merge still graphs, while the collision reports.
-    if let Some(installed_version) = state.installed_slots.get(&slot_key).cloned() {
-        let installed_sub = installed_refs(ctx.root, &key.0, &key.1)
-            .into_iter()
-            .find(|r| r.version == installed_version)
-            .map(|r| r.sub_slot)
-            .unwrap_or_default();
-        let installed_str = if installed_sub.is_empty() {
-            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-            format!("{}/{}-{installed_version}:{slot}", key.0, key.1)
-        } else {
-            format!(
-                // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                "{}/{}-{installed_version}:{slot}/{installed_sub}",
-                key.0, key.1
-            )
-        };
-        if portage_dep::match_from_list(current_atom, &[installed_str.as_str()])
-            .is_none_or(|m| m.is_empty())
-        {
-            record_slot_conflict(
-                &mut state.slot_conflicts,
-                build_slot_conflict(BuildSlotConflictArgs {
-                    config,
-                    root: ctx.root,
-                    category: &key.0,
-                    package: &key.1,
-                    slot: &slot,
-                    existing_version: &installed_version,
-                    current_atom,
-                    current_version: version,
-                    slot_pullers: &state.slot_pullers,
-                    installed_side: Some(InstalledSide::Existing),
-                    gate: ctx.gate(),
-                    entries: &state.entries,
-                    current: Some(resolved),
-                }),
-            );
-        }
+    if let Some(installed_version) = state.installed_slots.get(&slot_key).cloned()
+        && !installed_instance_accepts(InstalledInstanceAcceptsArgs {
+            root: ctx.root,
+            config,
+            key,
+            version: &installed_version,
+            slot: &slot,
+            atom_text: current_atom,
+            atom,
+        })
+    {
+        record_slot_conflict(
+            &mut state.slot_conflicts,
+            build_slot_conflict(BuildSlotConflictArgs {
+                config,
+                root: ctx.root,
+                category: &key.0,
+                package: &key.1,
+                slot: &slot,
+                existing_version: &installed_version,
+                current_atom,
+                current_version: version,
+                slot_pullers: &state.slot_pullers,
+                installed_side: Some(InstalledSide::Existing),
+                gate: ctx.gate(),
+                entries: &state.entries,
+                current: Some(resolved),
+            }),
+        );
     }
     let PushGraphEntryOut {
         entry_idx,

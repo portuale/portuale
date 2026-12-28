@@ -105,3 +105,6 @@ depclean, prune and clean selection.
 
 ## fn depclean_cleanlist_after, struct DepcleanPlanEnd (#1069)
 - `depclean_cleanlist` is `depclean_cleanlist_after` with an empty plan end. `replaced`: installed cpvs stay for matching but their dependencies keep nothing. `needed`: extra roots. Used by the removal-orphan keeps-check to judge the end state of a plan; `emerge --depclean` itself passes empty sets.
+
+## fn cycle_suggestions
+2026-12-28, #1192: a cycle with a member in `world` that the command does not name gets no "only required by itself" notice; Portage empties the selected set when atoms are given and prints it.

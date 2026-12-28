@@ -1083,7 +1083,12 @@ pub(crate) fn show_conflict_instance(args: ShowConflictInstanceArgs<'_>) {
         let Some(atom) = parse_atom(&p.atom) else {
             continue;
         };
-        let (mut reasons, use_unconditional) = slot_conflict_reasons(&atom, &others);
+        // `flag?` and `flag=` ask for what the parent's own USE says.
+        let mut asked = atom.clone();
+        asked.use_deps = atom.use_deps.as_ref().map(|deps| {
+            portage_dep::evaluate_use_dep_conditionals(deps, &enabled_display_flags(&p.use_display))
+        });
+        let (mut reasons, use_unconditional) = slot_conflict_reasons(&asked, &others);
         // A bare command-line parent classifies like any parent: Portage
         // shows `{atom} (Argument)` whenever it carries a version, slot
         // or USE reason, and reserves the installed-other gate below for

@@ -389,6 +389,7 @@ when a claim turns out false.
 - **Why it looks wrong**: the identity test was written to tell this virtual's chosen atoms apart from equal atoms elsewhere; interning turns it into an equality test across siblings. On the bed's `dev-perl/XML-Parser` cell (Portage 3.0.83) nine installed perl virtuals that list `=5.44*` first still carry `=5.42*` and show it in the skip block. With interning switched off the same cell ends rc 1, 13/20, and upgrades perl (`LLM/evidence/2026-10-26-575-residues/t9/s0b.md`, `playground/no-intern.py`). Whether a leak happens also depends on the EAPI the atoms were parsed with, which has nothing to do with the dependency.
 - **First seen**: Portage 3.0.83, plan 02.589 Task 9 S0b. Not checked against 3.0.82.2.
 - **Portuale**: copied by plan 02.589 Task 10b (`sibling_virtual_leaks`, `resolve/rev_dep_or.rs`) and narrowed to the intern key by #604: each atom is keyed by its text and its EAPI (`None` for an installed virtual), the parent contributes only its `||` picks, and a merge-bound virtual takes its leak as extra parent atoms (`merge_bound_virtual_leaks`, recorded in `finish_slot_conflicts`). Not modelled: the repo/USE/unevaluated parts of the key, and a merge-bound virtual under an installed parent.
+- **2026-12-28**: portuale no longer copies the leak (`sibling_virtual_leaks`, `merge_bound_virtual_leaks`, about 700 lines). A virtual is a parent of the `||` arm it chose and of nothing else; plans and tries of the pinned shapes did not change, only the packages named as the reason.
 
 ## Q20. A slot-conflict handler stop after the first try drops its own suggestion (suspect)
 
@@ -396,6 +397,7 @@ when a claim turns out false.
 - **Why it looks wrong**: the comment says the handler's changes "are more likely to be useful", yet the run that found them throws them away unless it was try 0.
 - **First seen**: Portage 3.0.83, plan 02.589 R4 S0 (`LLM/evidence/2026-10-26-575-residues/r4/captures/pg-late-pass4.txt`).
 - **Portuale**: copied by plan 02.589 R4.
+- **2026-12-28**: not copied any more: the pass where the change was found is the report, on any try.
 
 ## Q21. Asking to turn off a flag that is already off invalidates the candidate (suspect)
 

@@ -436,14 +436,9 @@ fn backtrack_search_inner(
             return Err(Error::Detail(message));
         }
         // The slot-conflict handler stops the search when a USE change would
-        // solve this pass's conflicts. The root pass is then the report; a
-        // later pass's stop is followed by a final pass from the best run
-        // that no longer shows the suggestion.
+        // solve this pass's conflicts: this pass is the report.
         // Portage: depgraph.py, need_config_change (handler arm), _backtrack_depgraph
         if slot_conflict_handler_stops(ctx, &pass, config) {
-            if restarts > 0 {
-                break;
-            }
             let grown: BacktrackParams = match decision {
                 PassDecision::Settle { params } | PassDecision::DeadEnd { params } => *params,
                 PassDecision::Feedback(
