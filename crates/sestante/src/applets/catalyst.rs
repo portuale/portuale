@@ -113,24 +113,26 @@ pub(super) struct Item {
 /// Runs `catalyst`; 0 clean, 1 a problem found in the spec or the config, 2
 /// for a usage error, an unreadable file or an action that is not done.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let fail = |err: &mut dyn Write, msg: &str| {
-        let _ = writeln!(err, "catalyst: {msg}");
-        crate::EXIT_ERROR
+    let mut report = Report {
+        out,
+        err,
+        json_out: common.output == Output::Json,
+        bad: false,
     };
     let p = match args::parse(argv, WITH_VALUE) {
         Ok(p) => p,
-        Err(e) => return fail(err, &e),
+        Err(e) => return report.fail(&e),
     };
     if p.has(&["h", "help"]) {
-        let _ = writeln!(out, "{USAGE}");
+        let _ = writeln!(report.out, "{USAGE}");
         return 0;
     }
     if let Some(bad) = p.unknown(KNOWN) {
-        return fail(err, &format!("{bad} is not an option of catalyst"));
+        return report.fail(&format!("{bad} is not an option of catalyst"));
     }
     if p.has(&["V", "version"]) {
         let _ = writeln!(
-            out,
+            report.out,
             "catalyst (sestante): read-only subset after catalyst 4.2.0, builds are not done"
         );
         return 0;
@@ -147,10 +149,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         (&["enter-chroot"], "entering the chroot"),
     ] {
         if p.has(names) {
-            return fail(
-                err,
-                &format!("{what} is not done: this applet only checks, shows, plans and explains"),
-            );
+            return report.fail(&format!(
+                "{what} is not done: this applet only checks, shows, plans and explains"
+            ));
         }
     }
     let spec_path = p.value(&["f", "file"]);
@@ -163,10 +164,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let want_prepare = p.has(&["prepare"]) || want_setup;
     let want_finish = p.has(&["finish"]);
     if want_finish && want_prepare {
-        return fail(
-            err,
-            "--finish is a step of its own: not with --prepare, --setup or --run",
-        );
+        return report.fail("--finish is a step of its own: not with --prepare, --setup or --run");
     }
     let check = p.has(&["check"])
         || (spec_path.is_some()
@@ -177,24 +175,86 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             && explain.is_none()
             && snapshot_of.is_none());
     if spec_path.is_none() && !show && explain.is_none() && snapshot_of.is_none() {
-        return fail(err, &format!("a spec file (-f) is needed\n{USAGE}"));
+        return report.fail(&format!("a spec file (-f) is needed\n{USAGE}"));
     }
     if (check || want_plan || want_prepare || want_finish) && spec_path.is_none() {
-        return fail(
-            err,
-            &format!("--check, --plan, --prepare and --finish need -f SPEC\n{USAGE}"),
-        );
+        return report.fail(&format!(
+            "--check, --plan, --prepare and --finish need -f SPEC\n{USAGE}"
+        ));
     }
-    let json_out = common.output == Output::Json;
-    let mut bad = false;
-    let mut emit = |items: &[Item], out: &mut dyn Write| {
+
+    if let Some(target) = explain {
+        match plan::explain(target) {
+            Some(items) => report.emit(&items),
+            None => {
+                return report.fail(&format!(
+                    "unknown target {target:?}; known: {}",
+                    known_targets().join(" ")
+                ));
+            }
+        }
+    }
+
+    let (cfg, conf_problems, paths) = match load_config_layers(common, &p, show, &mut report) {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
+    };
+    if let Some(treeish) = snapshot_of
+        && let Some(code) = run_snapshot_action(SnapshotActionArgs {
+            cfg: &cfg,
+            common,
+            treeish,
+            p: &p,
+            show,
+            spec_path_none: spec_path.is_none(),
+            conf_problems: &conf_problems,
+            report: &mut report,
+        })
+    {
+        return code;
+    }
+    if show {
+        report.emit(&conf_problems);
+        report.emit(&config_items(&cfg, &paths));
+    }
+    if let Some(path) = spec_path {
+        return process_spec(SpecActionArgs {
+            path,
+            common,
+            p: &p,
+            argv,
+            cfg: &cfg,
+            conf_problems,
+            check,
+            want_plan,
+            want_prepare,
+            want_setup,
+            want_run,
+            want_finish,
+            report: &mut report,
+        });
+    }
+    u8::from(report.bad)
+}
+
+/// Output sinks and error state of one `catalyst` run.
+struct Report<'a> {
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
+    json_out: bool,
+    bad: bool,
+}
+
+impl Report<'_> {
+    /// Writes findings as text lines or JSON objects and records any error.
+    fn emit(&mut self, items: &[Item]) {
         for it in items {
             if it.kind == "error" {
-                bad = true;
+                self.bad = true;
             }
-            let _ = if json_out {
+            let _ = if self.json_out {
                 writeln!(
-                    out,
+                    self.out,
                     "{}",
                     json::object(&[
                         ("kind", json::string(it.kind)),
@@ -204,28 +264,27 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                     ])
                 )
             } else if it.line > 0 {
-                writeln!(out, "{}:{}: {}: {}", it.key, it.line, it.kind, it.msg)
+                writeln!(self.out, "{}:{}: {}: {}", it.key, it.line, it.kind, it.msg)
             } else {
-                writeln!(out, "{}: {}: {}", it.key, it.kind, it.msg)
+                writeln!(self.out, "{}: {}: {}", it.key, it.kind, it.msg)
             };
-        }
-    };
-
-    if let Some(target) = explain {
-        match plan::explain(target) {
-            Some(items) => emit(&items, out),
-            None => {
-                return fail(
-                    err,
-                    &format!(
-                        "unknown target {target:?}; known: {}",
-                        known_targets().join(" ")
-                    ),
-                );
-            }
         }
     }
 
+    /// Writes an error line and returns the usage-error exit code.
+    fn fail(&mut self, msg: &str) -> u8 {
+        let _ = writeln!(self.err, "catalyst: {msg}");
+        crate::EXIT_ERROR
+    }
+}
+
+/// Reads the configuration layers and returns the built config and problems.
+fn load_config_layers(
+    common: &Common,
+    p: &args::Parsed,
+    show: bool,
+    report: &mut Report<'_>,
+) -> Result<(Conf, Vec<Item>, Vec<PathBuf>), u8> {
     // The configuration layers: every `-c`, else the default file if there is one.
     let explicit: Vec<&str> = p
         .opts
@@ -256,7 +315,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 }
             },
             Err(e) if !explicit.is_empty() || show => {
-                return fail(err, &format!("{}: {e}", path.display()));
+                return Err(report.fail(&format!("{}: {e}", path.display())));
             }
             Err(_) => {}
         }
@@ -275,167 +334,281 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         });
     }
     let cfg = conf::build(&layers);
-    if let Some(treeish) = snapshot_of {
-        emit(&conf_problems, out);
-        if conf_problems.iter().any(|i| i.kind == "error") {
+    Ok((cfg, conf_problems, paths))
+}
+
+/// Arguments of [`run_snapshot_action`].
+struct SnapshotActionArgs<'a, 'r, 'w> {
+    cfg: &'a Conf,
+    common: &'a Common,
+    treeish: &'a str,
+    p: &'a args::Parsed,
+    show: bool,
+    spec_path_none: bool,
+    conf_problems: &'a [Item],
+    report: &'r mut Report<'w>,
+}
+
+/// Makes the repository snapshot and returns an exit code when the run ends here.
+fn run_snapshot_action(args: SnapshotActionArgs<'_, '_, '_>) -> Option<u8> {
+    let SnapshotActionArgs {
+        cfg,
+        common,
+        treeish,
+        p,
+        show,
+        spec_path_none,
+        conf_problems,
+        report,
+    } = args;
+    report.emit(conf_problems);
+    if conf_problems.iter().any(|i| i.kind == "error") {
+        return Some(1);
+    }
+    let uri = p.value(&["repo-uri"]).unwrap_or(snapshot::DEFAULT_REPO_URI);
+    let mut said = Vec::new();
+    let made = snapshot::make(cfg, &common.root, treeish, uri, &mut |m| {
+        said.push(Item {
+            kind: "step",
+            line: 0,
+            key: "snapshot".into(),
+            msg: m.to_string(),
+        });
+    });
+    report.emit(&said);
+    match made {
+        Ok(file) => report.emit(&[Item {
+            kind: "step",
+            line: 0,
+            key: "wrote".into(),
+            msg: file.display().to_string(),
+        }]),
+        Err(e) => {
+            let _ = writeln!(report.err, "catalyst: {e}");
+            return Some(1);
+        }
+    }
+    if !show && spec_path_none {
+        return Some(0);
+    }
+    None
+}
+
+/// Arguments of [`process_spec`].
+struct SpecActionArgs<'a, 'r, 'w> {
+    path: &'a str,
+    common: &'a Common,
+    p: &'a args::Parsed,
+    argv: &'a [String],
+    cfg: &'a Conf,
+    conf_problems: Vec<Item>,
+    check: bool,
+    want_plan: bool,
+    want_prepare: bool,
+    want_setup: bool,
+    want_run: bool,
+    want_finish: bool,
+    report: &'r mut Report<'w>,
+}
+
+/// Parses the spec file and runs the selected spec actions.
+fn process_spec(args: SpecActionArgs<'_, '_, '_>) -> u8 {
+    let SpecActionArgs {
+        path,
+        common,
+        p,
+        argv,
+        cfg,
+        conf_problems,
+        check,
+        want_plan,
+        want_prepare,
+        want_setup,
+        want_run,
+        want_finish,
+        report,
+    } = args;
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return report.fail(&format!("{path}: {e}")),
+    };
+    let (spec, found) = spec::parse(&text);
+    let mut problems: Vec<Item> = conf_problems;
+    for (is_err, line, msg) in found {
+        problems.push(Item {
+            kind: if is_err { "error" } else { "warning" },
+            line,
+            key: path.to_string(),
+            msg,
+        });
+    }
+    check_spec(&spec, cfg, &common.root, path, &mut problems);
+    if want_prepare
+        && let Some(code) = run_prepare_step(PrepareStepArgs {
+            cfg,
+            spec: &spec,
+            common,
+            p,
+            argv,
+            want_setup,
+            want_run,
+            problems: &problems,
+            report,
+        })
+    {
+        return code;
+    }
+    if want_finish {
+        report.emit(&problems);
+        if problems.iter().any(|i| i.kind == "error") {
             return 1;
         }
-        let uri = p.value(&["repo-uri"]).unwrap_or(snapshot::DEFAULT_REPO_URI);
-        let mut said = Vec::new();
-        let made = snapshot::make(&cfg, &common.root, treeish, uri, &mut |m| {
-            said.push(Item {
-                kind: "step",
-                line: 0,
-                key: "snapshot".into(),
-                msg: m.to_string(),
-            });
+        if let Some(code) = run_finish_step(cfg, &spec, common, p, report) {
+            return code;
+        }
+    }
+    if check {
+        report.emit(&problems);
+    }
+    if want_plan {
+        let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
+        match plan::plan(&spec, cfg, versioned) {
+            Ok(items) => report.emit(&items),
+            Err(missing) => {
+                report.emit(&missing);
+                report.bad = true;
+            }
+        }
+    }
+    u8::from(report.bad)
+}
+
+/// Arguments of [`run_prepare_step`].
+struct PrepareStepArgs<'a, 'r, 'w> {
+    cfg: &'a Conf,
+    spec: &'a Spec,
+    common: &'a Common,
+    p: &'a args::Parsed,
+    argv: &'a [String],
+    want_setup: bool,
+    want_run: bool,
+    problems: &'a [Item],
+    report: &'r mut Report<'w>,
+}
+
+/// Runs `--prepare` (and `--setup`/`--run` when asked); returns an exit code to stop.
+fn run_prepare_step(args: PrepareStepArgs<'_, '_, '_>) -> Option<u8> {
+    let PrepareStepArgs {
+        cfg,
+        spec,
+        common,
+        p,
+        argv,
+        want_setup,
+        want_run,
+        problems,
+        report,
+    } = args;
+    // Inside the namespace the outer run has already reported and prepared.
+    let inner = want_setup && std::env::var_os(setup::NS_ENV).is_some();
+    if !inner {
+        report.emit(problems);
+    }
+    if problems.iter().any(|i| i.kind == "error") {
+        return Some(1);
+    }
+    let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
+    let mut said = Vec::new();
+    let mut note = |step: &str, msg: String| {
+        said.push(Item {
+            kind: "step",
+            line: 0,
+            key: step.to_string(),
+            msg,
         });
-        emit(&said, out);
-        match made {
-            Ok(file) => emit(
-                &[Item {
-                    kind: "step",
-                    line: 0,
-                    key: "wrote".into(),
-                    msg: file.display().to_string(),
-                }],
-                out,
-            ),
-            Err(e) => {
-                let _ = writeln!(err, "catalyst: {e}");
-                return 1;
-            }
-        }
-        if !show && spec_path.is_none() {
-            return 0;
-        }
-    }
-    if show {
-        emit(&conf_problems, out);
-        emit(&config_items(&cfg, &paths), out);
-    }
-    if let Some(path) = spec_path {
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) => return fail(err, &format!("{path}: {e}")),
+    };
+    let done = if inner {
+        let opts = setup::Opts {
+            cfg,
+            spec,
+            root: &common.root,
+            versioned_cachedir: versioned,
         };
-        let (spec, found) = spec::parse(&text);
-        let mut problems: Vec<Item> = conf_problems;
-        for (is_err, line, msg) in found {
-            problems.push(Item {
-                kind: if is_err { "error" } else { "warning" },
-                line,
-                key: path.to_string(),
-                msg,
-            });
-        }
-        check_spec(&spec, &cfg, &common.root, path, &mut problems);
-        if want_prepare {
-            // Inside the namespace the outer run has already reported and prepared.
-            let inner = want_setup && std::env::var_os(setup::NS_ENV).is_some();
-            if !inner {
-                emit(&problems, out);
+        prepare::repo_list(cfg, spec, &common.root).and_then(|repos| {
+            setup::setup(&opts, &repos, &mut note)?;
+            if want_run {
+                build_stage(&opts, p.value(&["builder-dir"]), &mut note)?;
             }
-            if problems.iter().any(|i| i.kind == "error") {
-                return 1;
-            }
-            let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
-            let mut said = Vec::new();
-            let mut note = |step: &str, msg: String| {
-                said.push(Item {
-                    kind: "step",
-                    line: 0,
-                    key: step.to_string(),
-                    msg,
-                });
-            };
-            let done = if inner {
-                let opts = setup::Opts {
-                    cfg: &cfg,
-                    spec: &spec,
-                    root: &common.root,
-                    versioned_cachedir: versioned,
-                };
-                prepare::repo_list(&cfg, &spec, &common.root).and_then(|repos| {
-                    setup::setup(&opts, &repos, &mut note)?;
-                    if want_run {
-                        build_stage(&opts, p.value(&["builder-dir"]), &mut note)?;
-                    }
-                    Ok(())
-                })
-            } else {
-                let opts = prepare::Opts {
-                    cfg: &cfg,
-                    spec: &spec,
-                    root: &common.root,
-                    no_root_check: p.has(&["no-root-check"]),
-                    versioned_cachedir: versioned,
-                };
-                prepare::prepare(&opts, &mut note)
-            };
-            emit(&said, out);
-            if let Err(e) = done {
-                let _ = writeln!(err, "catalyst: {e}");
-                return 1;
-            }
-            if want_setup && !inner {
-                return run_in_namespace(&common.root, argv, out, err);
-            }
-        }
-        if want_finish {
-            emit(&problems, out);
-            if problems.iter().any(|i| i.kind == "error") {
-                return 1;
-            }
-            let lenient = p.has(&["no-root-check"]);
-            if !lenient && fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(1) != 0 {
-                let _ = writeln!(
-                    err,
-                    "catalyst: finishing a stage needs root, so that the tarball keeps its owners; \
-                     --no-root-check allows a trial run whose result is not a usable stage"
-                );
-                return 1;
-            }
-            let mut said = Vec::new();
-            let mut note = |step: &str, msg: String| {
-                said.push(Item {
-                    kind: "step",
-                    line: 0,
-                    key: step.to_string(),
-                    msg,
-                });
-            };
-            let opts = setup::Opts {
-                cfg: &cfg,
-                spec: &spec,
-                root: &common.root,
-                versioned_cachedir: false,
-            };
-            let done = prepare::repo_list(&cfg, &spec, &common.root).and_then(|repos| {
-                let names: Vec<String> = repos.into_iter().map(|(n, _)| n).collect();
-                finish::finish(&opts, &names, lenient, &mut note)
-            });
-            emit(&said, out);
-            if let Err(e) = done {
-                let _ = writeln!(err, "catalyst: {e}");
-                return 1;
-            }
-        }
-        if check {
-            emit(&problems, out);
-        }
-        if want_plan {
-            let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
-            match plan::plan(&spec, &cfg, versioned) {
-                Ok(items) => emit(&items, out),
-                Err(missing) => {
-                    emit(&missing, out);
-                    bad = true;
-                }
-            }
-        }
+            Ok(())
+        })
+    } else {
+        let opts = prepare::Opts {
+            cfg,
+            spec,
+            root: &common.root,
+            no_root_check: p.has(&["no-root-check"]),
+            versioned_cachedir: versioned,
+        };
+        prepare::prepare(&opts, &mut note)
+    };
+    report.emit(&said);
+    if let Err(e) = done {
+        let _ = writeln!(report.err, "catalyst: {e}");
+        return Some(1);
     }
-    u8::from(bad)
+    if want_setup && !inner {
+        return Some(run_in_namespace(
+            &common.root,
+            argv,
+            &mut *report.out,
+            &mut *report.err,
+        ));
+    }
+    None
+}
+
+/// Runs `--finish`; returns an exit code to stop.
+fn run_finish_step(
+    cfg: &Conf,
+    spec: &Spec,
+    common: &Common,
+    p: &args::Parsed,
+    report: &mut Report<'_>,
+) -> Option<u8> {
+    let lenient = p.has(&["no-root-check"]);
+    if !lenient && fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(1) != 0 {
+        let _ = writeln!(
+            report.err,
+            "catalyst: finishing a stage needs root, so that the tarball keeps its owners; \
+             --no-root-check allows a trial run whose result is not a usable stage"
+        );
+        return Some(1);
+    }
+    let mut said = Vec::new();
+    let mut note = |step: &str, msg: String| {
+        said.push(Item {
+            kind: "step",
+            line: 0,
+            key: step.to_string(),
+            msg,
+        });
+    };
+    let opts = setup::Opts {
+        cfg,
+        spec,
+        root: &common.root,
+        versioned_cachedir: false,
+    };
+    let done = prepare::repo_list(cfg, spec, &common.root).and_then(|repos| {
+        let names: Vec<String> = repos.into_iter().map(|(n, _)| n).collect();
+        finish::finish(&opts, &names, lenient, &mut note)
+    });
+    report.emit(&said);
+    if let Err(e) = done {
+        let _ = writeln!(report.err, "catalyst: {e}");
+        return Some(1);
+    }
+    None
 }
 
 fn known_targets() -> Vec<&'static str> {
