@@ -38,6 +38,7 @@
 - Scope: only the empty-`@world` abort is ported; Portage's standalone `You have no system list.` / `You have no world file.` warnings on non-aborting runs are not emitted, so normal depclean output on non-empty `@world` is byte-unchanged (card's opposite). `--prune` (`run_prune_pretend`) is left unchanged because #1320 names `--depclean` only.
 
 ## fn run_depclean_pretend
+- Split (pure move) into `print_depclean_advisory` and `load_depclean_world_seeds`.
 - Ports Portage's `emerge --pretend --depclean` / `-pc` (`action_depclean` + `_calc_depclean`, no package arguments). Portage's `action_depclean` literally feeds its cleanlist to `unmerge(..., "unmerge", cleanlist, ordered=ordered)` (and without `--pretend` that same `run_unmerge_pretend` really removes them via `execute_unmerge` + per-package `deselect_from_world`), after the safety halt and `--depclean-lib-check` have already run. See `portage_repo::depclean_cleanlist`'s doc comment for the graph and its documented narrowings.
 - `emerge -pc <atoms>` (the `--depclean <atoms>` narrowing): the world "selected" plain atoms are dropped (the named packages get deselected *and* removed), every other installed package becomes a protected root, and the cleanlist is just the `args`-matched packages nothing else needs -- see `depclean_cleanlist`'s doc comment.
 - Bare-name targets get their category from the vdb, then each atom is checked against the vdb (Portage's `action_depclean`, `:848-863`).
