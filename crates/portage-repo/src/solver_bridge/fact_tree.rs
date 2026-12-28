@@ -164,29 +164,28 @@ fn keep_arms(
     }
 }
 
-/// Dep atoms active under `use_set`, in written order, passing `keep`. A
+/// Dep atoms active under `use_set`, in written order, passed to `visit`. A
 /// `||` group yields every arm unless `first_or_arm` picks the chosen first.
 pub(crate) fn walk_active_dep_atoms<'a>(
     entries: &'a [DepEntry],
     use_set: &HashSet<String>,
     first_or_arm: bool,
-    keep: &mut dyn FnMut(&'a Dep) -> bool,
-    out: &mut Vec<&'a Dep>,
+    visit: &mut dyn FnMut(&'a Dep),
 ) {
     for entry in entries {
         match entry {
-            DepEntry::Atom(dep) if keep(dep) => out.push(dep),
+            DepEntry::Atom(dep) => visit(dep),
             DepEntry::UseConditional {
                 flag,
                 negate,
                 children,
             } => {
                 if use_set.contains(flag.as_str()) != *negate {
-                    walk_active_dep_atoms(children, use_set, first_or_arm, keep, out);
+                    walk_active_dep_atoms(children, use_set, first_or_arm, visit);
                 }
             }
             DepEntry::AllOf(children) => {
-                walk_active_dep_atoms(children, use_set, first_or_arm, keep, out);
+                walk_active_dep_atoms(children, use_set, first_or_arm, visit);
             }
             DepEntry::AnyOf(children) if first_or_arm => {
                 if let Some(first) = children.first() {
@@ -194,17 +193,15 @@ pub(crate) fn walk_active_dep_atoms<'a>(
                         std::slice::from_ref(first),
                         use_set,
                         first_or_arm,
-                        keep,
-                        out,
+                        visit,
                     );
                 }
             }
             DepEntry::AnyOf(children)
             | DepEntry::ExactlyOneOf(children)
             | DepEntry::AtMostOneOf(children) => {
-                walk_active_dep_atoms(children, use_set, first_or_arm, keep, out);
+                walk_active_dep_atoms(children, use_set, first_or_arm, visit);
             }
-            DepEntry::Atom(_) => {}
         }
     }
 }
@@ -349,8 +346,17 @@ pub(crate) fn without_replaced_build_self_deps(
 ) -> [Vec<DepEntry>; 5] {
     let [d, r, b, p, i] = classes;
     let mut keep = |dep: &Dep| !is_replaced_build_self(dep, cp, slot, installed);
-    let d = filter_tree(d, &mut keep, KeepMode::KeepGroups, false);
-    let b = filter_tree(b, &mut keep, KeepMode::KeepGroups, false);
+    let strip = |entries: Vec<DepEntry>, keep: &mut dyn FnMut(&Dep) -> bool| {
+        if !entries.iter().any(|entry| {
+            matches!(entry, DepEntry::AllOf(_) | DepEntry::UseConditional { .. })
+                || matches!(entry, DepEntry::Atom(dep) if !keep(dep))
+        }) {
+            return entries;
+        }
+        filter_tree(entries, keep, KeepMode::KeepGroups, false)
+    };
+    let d = strip(d, &mut keep);
+    let b = strip(b, &mut keep);
     [d, r, b, p, i]
 }
 
@@ -527,15 +533,12 @@ pub(crate) fn rank_or_alternatives(
             .into_iter()
             .enumerate()
             .map(|(i, child)| {
-                let mut active = Vec::new();
-                walk_active_dep_atoms(
-                    std::slice::from_ref(&child),
-                    use_set,
-                    false,
-                    &mut |dep| dep.blocker.is_none(),
-                    &mut active,
-                );
-                let atoms: Vec<String> = active.into_iter().map(|dep| dep.to_string()).collect();
+                let mut atoms = Vec::new();
+                walk_active_dep_atoms(std::slice::from_ref(&child), use_set, false, &mut |dep| {
+                    if dep.blocker.is_none() {
+                        atoms.push(dep.to_string());
+                    }
+                });
                 (or_arm_rank(lazy, &consumer, &atoms, binaries), i, child)
             })
             .collect();

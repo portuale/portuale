@@ -648,13 +648,11 @@ fn consumer_breaks_installed_use(
     keys.iter().any(|&key| {
         let parsed = super::parse_deps(&strings[key], &ctx.lazy.config);
         let mut atoms = Vec::new();
-        super::walk_active_dep_atoms(
-            &parsed,
-            &use_set,
-            false,
-            &mut |dep| dep.blocker.is_none(),
-            &mut atoms,
-        );
+        super::walk_active_dep_atoms(&parsed, &use_set, false, &mut |dep| {
+            if dep.blocker.is_none() {
+                atoms.push(dep);
+            }
+        });
         atoms
             .iter()
             .any(|dep| installed_consumer_conflicts(ctx, parent_use, consumer, &dep.to_string()))

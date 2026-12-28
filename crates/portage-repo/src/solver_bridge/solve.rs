@@ -62,17 +62,21 @@ pub(crate) fn resolve_pubgrub_unstale(
     settle_removal_orphans(req, &repos, &mut result)?;
     // A blocker that a kept installed package forbids: its owner's next older
     // version may not block, and then the plan needs no refusal.
-    if let Some(older) = super::older_owner_request(req, &result)
+    let result = if let Some(older) = super::older_owner_request(req, &result)
         && let Ok(plan) = resolve_pubgrub_unstale(&older, relax)
         && super::older_owner_plan_ok(&plan, &result, req)
     {
-        return Ok(plan);
-    }
-    if let Some(alt) = super::alternative_owner_request(req, &result)
+        plan
+    } else if let Some(alt) = super::alternative_owner_request(req, &result)
         && let Ok(plan) = resolve_pubgrub_unstale(&alt, relax)
         && super::alternative_owner_plan_ok(&plan, &result, req)
     {
-        return Ok(plan);
+        plan
+    } else {
+        result
+    };
+    if crate::plan_leaves_dependency_unmet(req, &repos, &result.entries) {
+        return super::backtracking_resolve(req).map_err(|e| e.to_string());
     }
     Ok(result)
 }
@@ -685,8 +689,14 @@ pub(crate) fn resolve_pubgrub_at(
                 // An override pass that breaks the solve falls back to the
                 // previous plan (the dropped branch was load-bearing); the
                 // first pass has no previous plan and reports the error.
-                if let Some((order, parents)) = previous {
+                if let Some((order, parents)) = previous.take() {
                     break (order, parents);
+                }
+                if let Ok(walk) = super::backtracking_resolve(req)
+                    && !super::reports_failure(&walk)
+                    && walk.missing_args.is_empty()
+                {
+                    return Ok((walk, Vec::new(), HolderFix::default()));
                 }
                 return Err(portage_atom_pubgrub::format_solve_error(engine_error));
             }
@@ -742,7 +752,7 @@ pub(crate) fn resolve_pubgrub_at(
                     &mut std::io::stderr(),
                     format_args!("pg-or-oscillate fallback"),
                 );
-                if let Some((order, parents)) = previous {
+                if let Some((order, parents)) = previous.take() {
                     break (order, parents);
                 }
                 break (order, parents);
@@ -754,7 +764,7 @@ pub(crate) fn resolve_pubgrub_at(
                 &mut std::io::stderr(),
                 format_args!("pg-or-round-cap fallback"),
             );
-            if let Some((order, parents)) = previous {
+            if let Some((order, parents)) = previous.take() {
                 break (order, parents);
             }
             break (order, parents);
@@ -763,10 +773,6 @@ pub(crate) fn resolve_pubgrub_at(
     };
     let mut result =
         graph_result_from_order(req, &lazy.repos, &lazy, &order, &parents, Some(&kept));
-    if breaks_installed_use(req, &lazy, &installed, &kept, &result.entries) {
-        let walk = super::backtracking_resolve(req).map_err(|e| e.to_string())?;
-        return Ok((walk, Vec::new(), HolderFix::default()));
-    }
     // A planned binary bound to an older sub-slot is masked before validation
     // rewrites the provider rows: validation replaces one with a miss.
     let stale = stale_built_binaries(req, &lazy, &result.entries);
@@ -778,6 +784,10 @@ pub(crate) fn resolve_pubgrub_at(
     }
     if relax.any() {
         record_relaxed_changes(req, &lazy, &order, &mut result);
+    }
+    if breaks_installed_use(req, &lazy, &installed, &kept, &result.entries) {
+        let walk = super::backtracking_resolve(req).map_err(|e| e.to_string())?;
+        return Ok((walk, Vec::new(), HolderFix::default()));
     }
     let mut fix = holder_fix(req, asked, &lazy, &installed, &result.entries);
     for cpv in stale_installed_consumer_rebuilds(req, &lazy, &result.entries) {

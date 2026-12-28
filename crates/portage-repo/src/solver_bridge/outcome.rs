@@ -491,13 +491,11 @@ pub(crate) fn collect_bridge_blockers_selected(
     let ranked = rank_or_alternatives(repo, cp, dnf, use_set);
     for (key_idx, entries) in ranked.iter().enumerate() {
         let mut atoms: Vec<&portage_solver::Dep> = Vec::new();
-        walk_active_dep_atoms(
-            entries,
-            use_set,
-            true,
-            &mut |dep| dep.blocker.is_some(),
-            &mut atoms,
-        );
+        walk_active_dep_atoms(entries, use_set, true, &mut |dep| {
+            if dep.blocker.is_some() {
+                atoms.push(dep);
+            }
+        });
         for dep in atoms {
             push_selected_blocker(record, key_idx, dep, use_set, &mut sink);
         }

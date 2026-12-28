@@ -25,17 +25,7 @@ struct BrokenPackages {
 impl BrokenPackages {
     fn of(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Self {
         let check = InstalledCheck::new(ctx, entries);
-        let mut installed = all_installed_packages(ctx.root).to_vec();
-        installed.sort_by_key(InstalledPackage::cpv);
-        let broken: Vec<Broken> = installed
-            .into_iter()
-            .filter(|_| !check.providers.is_empty())
-            .filter(|i| stays(&check.entries, i))
-            .filter_map(|consumer| {
-                let moves = check.breaking_moves(&consumer);
-                (!moves.is_empty()).then_some((consumer, moves))
-            })
-            .collect();
+        let broken = check.broken();
         let dropped = if broken.is_empty() {
             HashSet::new()
         } else {
@@ -55,6 +45,20 @@ impl BrokenPackages {
 pub(crate) fn breaks_installed(ctx: &ResolveCtx<'_>, result: &GraphResult) -> bool {
     !BrokenPackages::of(ctx, &result.entries)
         .protected
+        .is_empty()
+}
+
+/// Whether a plan's entries leave an installed package with a recorded dependency
+/// unmet, using the same installed-check rule without a full resolver context.
+pub(crate) fn breaks_installed_entries(
+    root: &Path,
+    gate: CategoryGate<'_>,
+    config: &portage_profile::Config,
+    bindings: bool,
+    entries: &[GraphEntry],
+) -> bool {
+    !InstalledCheck::from_parts(root, gate, config, bindings, entries)
+        .broken()
         .is_empty()
 }
 
@@ -99,19 +103,69 @@ struct InstalledCheck<'a> {
 
 impl<'a> InstalledCheck<'a> {
     fn new(ctx: &'a ResolveCtx<'_>, entries: &'a [GraphEntry]) -> Self {
+        let entries: Vec<&GraphEntry> = entries
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                !e.targets_running_root
+                    && !(ctx.onlydeps && onlydeps_leaves_out(entries, *i, &ctx.top_level_cps))
+            })
+            .map(|(_, e)| e)
+            .collect();
+        Self::from_refs(
+            ctx.root,
+            ctx.gate(),
+            ctx.config,
+            ctx.rebuild_if_new_slot && !ctx.ignore_built_slot_operator_deps,
+            entries,
+        )
+    }
+
+    fn from_parts(
+        root: &'a Path,
+        gate: CategoryGate<'a>,
+        config: &'a portage_profile::Config,
+        bindings: bool,
+        entries: &'a [GraphEntry],
+    ) -> Self {
         let entries: Vec<&GraphEntry> =
             entries.iter().filter(|e| !e.targets_running_root).collect();
+        Self::from_refs(root, gate, config, bindings, entries)
+    }
+
+    fn from_refs(
+        root: &'a Path,
+        gate: CategoryGate<'a>,
+        config: &'a portage_profile::Config,
+        bindings: bool,
+        entries: Vec<&'a GraphEntry>,
+    ) -> Self {
         let mut providers: Vec<ProviderMove> =
             entries.iter().filter_map(|e| moved_provider(e)).collect();
         providers.sort();
         Self {
-            root: ctx.root,
-            gate: ctx.gate(),
-            config: ctx.config,
-            bindings: ctx.rebuild_if_new_slot && !ctx.ignore_built_slot_operator_deps,
+            root,
+            gate,
+            config,
+            bindings,
             entries,
             providers,
         }
+    }
+
+    /// Every installed package that stays and whose recorded dependencies the plan breaks.
+    fn broken(&self) -> Vec<Broken> {
+        let mut installed = all_installed_packages(self.root).to_vec();
+        installed.sort_by_key(InstalledPackage::cpv);
+        installed
+            .into_iter()
+            .filter(|_| !self.providers.is_empty())
+            .filter(|i| stays(&self.entries, i))
+            .filter_map(|consumer| {
+                let moves = self.breaking_moves(&consumer);
+                (!moves.is_empty()).then_some((consumer, moves))
+            })
+            .collect()
     }
 
     /// The moves away from what the consumer's record needs: the installed
@@ -511,4 +565,123 @@ pub(crate) fn hold_is_clean(
                     == (&row.category, &row.package, &row.slot, &row.atom)
             })
     })
+}
+
+/// Whether a solved engine plan leaves an installed package or a planned
+/// build without a dependency it needs. Such a plan goes to the default walk,
+/// which follows, holds or refuses the broken installed package and solves
+/// build deps.
+pub(crate) fn plan_leaves_dependency_unmet(
+    req: &ResolveRequest,
+    repos: &[RepoConfig],
+    entries: &[GraphEntry],
+) -> bool {
+    if req.onlydeps
+        || !entries.iter().any(|entry| {
+            crate::merge_bound_version(&entry.outcome).is_some()
+                || matches!(entry.outcome, PretendOutcome::Uninstall { .. })
+        })
+    {
+        return false;
+    }
+    let installed = all_installed_packages(&req.root);
+    let categories = req
+        .categories
+        .clone()
+        .unwrap_or_else(|| std::rc::Rc::new(super::Categories::load(repos, &req.config_root)));
+    let gate = super::CategoryGate::new(repos, &categories, &req.config_root);
+    let bindings = req.rebuild_if_new_slot && !req.ignore_built_slot_operator_deps;
+    super::breaks_installed_entries(&req.root, gate, &req.config, bindings, entries)
+        || planned_build_deps_unmet(req, &installed, entries)
+}
+
+/// One package in the installed state a plan passes through while it builds.
+enum PlanPkg<'a> {
+    Installed(&'a InstalledPackage),
+    Planned(&'a GraphEntry),
+}
+
+/// Whether a merge-bound row's active build-time dependency is unmet by the
+/// packages present when that row is built.
+fn planned_build_deps_unmet(
+    req: &ResolveRequest,
+    installed: &[InstalledPackage],
+    entries: &[GraphEntry],
+) -> bool {
+    if req.onlydeps
+        || !entries.iter().any(|entry| {
+            crate::merge_bound_version(&entry.outcome).is_some()
+                && entry.deps.iter().any(|edge| {
+                    edge.priority.buildtime && !edge.priority.optional && !edge.disjunctive
+                })
+        })
+    {
+        return false;
+    }
+    let mut state: HashMap<(String, String), Vec<PlanPkg<'_>>> = HashMap::new();
+    for inst in installed {
+        state
+            .entry((inst.category.clone(), inst.package.clone()))
+            .or_default()
+            .push(PlanPkg::Installed(inst));
+    }
+    for entry in entries {
+        if crate::merge_bound_version(&entry.outcome).is_some() && !entry.targets_running_root {
+            for edge in &entry.deps {
+                if !edge.priority.buildtime || edge.priority.optional || edge.disjunctive {
+                    continue;
+                }
+                let atom_text = &edge.evaluated;
+                let Some(atom) = parse_dep_atom(atom_text, "pubgrub_plan") else {
+                    continue;
+                };
+                if atom.blocker != portage_dep::Blocker::None {
+                    continue;
+                }
+                let key = (edge.category.clone(), edge.package.clone());
+                let met = state.get(&key).is_some_and(|pkgs| {
+                    pkgs.iter().any(|pkg| match pkg {
+                        PlanPkg::Installed(inst) => {
+                            super::super::pass_helpers::installed_instance_accepts(
+                                super::super::pass_helpers::InstalledInstanceAcceptsArgs {
+                                    root: &req.root,
+                                    config: &req.config,
+                                    key: &key,
+                                    version: &inst.version,
+                                    slot: &inst.slot,
+                                    atom_text,
+                                    atom: &atom,
+                                },
+                            )
+                        }
+                        PlanPkg::Planned(other) => {
+                            super::super::cycle_break::atom_matches_entry(atom_text, other)
+                        }
+                    })
+                });
+                if !met {
+                    return true;
+                }
+            }
+            let cp = (entry.category.clone(), entry.package.clone());
+            let slot = entry.slot.as_deref().unwrap_or("0");
+            let list = state.entry(cp).or_default();
+            list.retain(|pkg| match pkg {
+                PlanPkg::Installed(inst) => inst.slot != slot,
+                PlanPkg::Planned(other) => other.slot.as_deref().unwrap_or("0") != slot,
+            });
+            list.push(PlanPkg::Planned(entry));
+        } else if let PretendOutcome::Uninstall { version } = &entry.outcome {
+            let key = (entry.category.clone(), entry.package.clone());
+            if let Some(list) = state.get_mut(&key) {
+                list.retain(|pkg| match pkg {
+                    PlanPkg::Installed(inst) => &inst.version != version,
+                    PlanPkg::Planned(other) => {
+                        crate::merge_bound_version(&other.outcome) != Some(version)
+                    }
+                });
+            }
+        }
+    }
+    false
 }

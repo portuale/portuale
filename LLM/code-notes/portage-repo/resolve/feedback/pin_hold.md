@@ -7,6 +7,12 @@ Split out of `co_upgrade.rs`. Older sections below name `pin_hold_request`: it i
 Looks at every installed package of the target root that stays. A move breaks a consumer when the installed versions met its recorded `RDEPEND`/`PDEPEND`/`IDEPEND` and the versions left at the end do not; what was unmet already is not the plan's fault. All slots left at the end count, and a `||` group is judged as a tree. A stale `:=` binding counts when `--rebuild-if-new-slot` is on, `--ignore-built-slot-operator-deps` is off and the consumer still has a visible ebuild; without one it only gets a NOTE (owner, #768, #778).
 Two fates. `protected` packages must keep working. `orphaned` ones (`ResolveCtx::dropped_slot_op_consumers`: the required sets reached them only through a package the plan replaces) do not hold an update back, as decided for `@world` in #490, #1068 and #1071 (one `kwin-x11` nobody needed blocked the whole desktop update); `note_orphaned` names them in the stale-binding NOTE, so the user can unmerge them.
 
+## fn breaks_installed_entries
+The entry-list check shared with the pubgrub bridge: same `InstalledCheck` rule over a plan's entries, without constructing a resolver context. Used as the final soundness check before handing an unsound plan to the default walk. `InstalledCheck` skips `--onlydeps` target rows that `onlydeps_leaves_out` excludes, so a target the plan does not merge is not read as a provider move.
+
+## fn plan_leaves_dependency_unmet
+The pubgrub bridge's final soundness check: `breaks_installed_entries` plus a build-order pass over planned rows' active build-time dependencies against the installed and earlier planned packages. An unsound plan goes to the default walk.
+
 ## fn PinHold::extend (#1457)
 Called again on the plan of each held walk: what is done for one package may break the next (`b-2` follows `d-2`, and an installed `a` needs `<b-2`). The walks are bounded by `PIN_HOLD_WALKS` in `driver.rs`.
 

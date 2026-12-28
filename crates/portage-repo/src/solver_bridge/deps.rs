@@ -254,15 +254,11 @@ fn onlydeps_dep_atoms(
         }) {
             continue;
         }
-        let mut atoms = Vec::new();
-        walk_active_dep_atoms(
-            entries,
-            use_set,
-            true,
-            &mut |dep| dep.blocker.is_none(),
-            &mut atoms,
-        );
-        out.extend(atoms.into_iter().map(|dep| dep.to_string()));
+        walk_active_dep_atoms(entries, use_set, true, &mut |dep| {
+            if dep.blocker.is_none() {
+                out.push(dep.to_string());
+            }
+        });
     }
     out
 }
@@ -473,15 +469,11 @@ pub(crate) fn refs_under_use(
     use_set: &HashSet<String>,
     out: &mut Vec<String>,
 ) {
-    let mut atoms = Vec::new();
-    walk_active_dep_atoms(
-        entries,
-        use_set,
-        false,
-        &mut |d| d.blocker.is_none(),
-        &mut atoms,
-    );
-    out.extend(atoms.into_iter().map(|dep| format!("{}", dep.cpn)));
+    walk_active_dep_atoms(entries, use_set, false, &mut |dep| {
+        if dep.blocker.is_none() {
+            out.push(format!("{}", dep.cpn));
+        }
+    });
 }
 
 /// Bounded-`--deep` expansion depths: min dep depth per `cat/pkg` from the
