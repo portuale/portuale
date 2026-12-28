@@ -18,9 +18,65 @@ pub(crate) struct Environment {
     pub(crate) inherited: Option<String>,
 }
 
+/// Where Portage keeps unmerge hooks' scratch build directories, separate
+/// from the package being merged so their `${T}` trees cannot collide.
+/// Portage: doebuild.py, doebuild_environment (`PKG_TMPDIR`)
+pub(crate) fn unmerge_build_prefix(portage_tmpdir: &Path) -> PathBuf {
+    portage_tmpdir.join("portage").join("._unmerge_")
+}
+
+/// Whether `phase` runs in the separate `._unmerge_` build directory.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn phase_uses_unmerge_builddir(phase: &str) -> bool {
+    matches!(phase, "unmerge" | "prerm" | "postrm" | "cleanrm")
+}
+
+/// Arguments of [`compute_phase_environment`].
+pub(crate) struct PhaseEnvironmentArgs<'a> {
+    pub(crate) ebuild_path: &'a Path,
+    pub(crate) portage_tmpdir: &'a Path,
+    pub(crate) phase: &'a str,
+}
+
+/// The environment for `phase`: unmerge hooks run under the separate
+/// `._unmerge_` tree.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn compute_phase_environment(
+    args: PhaseEnvironmentArgs<'_>,
+) -> Result<Environment, String> {
+    let PhaseEnvironmentArgs {
+        ebuild_path,
+        portage_tmpdir,
+        phase,
+    } = args;
+    compute_environment_in(
+        ebuild_path,
+        portage_tmpdir,
+        phase_uses_unmerge_builddir(phase),
+    )
+}
+
 pub(crate) fn compute_environment(
     ebuild_path: &Path,
     portage_tmpdir: &Path,
+) -> Result<Environment, String> {
+    compute_environment_in(ebuild_path, portage_tmpdir, false)
+}
+
+/// Like [`compute_environment`], with the unmerge hooks' separate
+/// `._unmerge_` build directory.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn compute_unmerge_environment(
+    ebuild_path: &Path,
+    portage_tmpdir: &Path,
+) -> Result<Environment, String> {
+    compute_environment_in(ebuild_path, portage_tmpdir, true)
+}
+
+fn compute_environment_in(
+    ebuild_path: &Path,
+    portage_tmpdir: &Path,
+    unmerge: bool,
 ) -> Result<Environment, String> {
     // The identity comes from the lexical repository path: a symlinked
     // package directory keeps its own category, while every read below still
@@ -56,10 +112,12 @@ pub(crate) fn compute_environment(
     let head_eapi = parse_eapi(&ebuild_text);
     let split = split_package(&ebuild_abs, package_dir_name)?;
 
-    let portage_builddir = portage_tmpdir
-        .join("portage")
-        .join(&category)
-        .join(&split.pf);
+    let build_prefix = if unmerge {
+        unmerge_build_prefix(portage_tmpdir)
+    } else {
+        portage_tmpdir.join("portage")
+    };
+    let portage_builddir = build_prefix.join(&category).join(&split.pf);
 
     // `INHERITED` is the md5-cache `_eclasses_` names in order (stored tab-separated
     // with md5s); older caches carry a plain space list. Absent outside a repo.
@@ -159,6 +217,19 @@ impl Environment {
     }
 }
 
+/// Creates the build directory, closed to others from the start: some callers
+/// never reach [`set_workdir_mode`]. An existing one keeps its mode.
+fn create_builddir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
 /// Links `${PORTAGE_BUILDDIR}/files` to the repo package dir's `files/`,
 /// unconditionally — dangling included, like Portage.
 ///
@@ -171,7 +242,7 @@ impl Environment {
 pub(crate) fn ensure_fake_filesdir_link(target: &Path, link_path: &Path) {
     if link_path
         .parent()
-        .is_some_and(|parent| std::fs::create_dir_all(parent).is_err())
+        .is_some_and(|parent| create_builddir(parent).is_err())
     {
         return;
     }
@@ -245,6 +316,8 @@ pub(crate) fn prepare_fake_distdir(
 }
 
 pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
+    create_builddir(&env.portage_builddir)
+        .map_err(|e| format!("{}: {e}", env.portage_builddir.display()))?;
     // `WORKDIR` is created up front like the rest: Portage's
     // `prepare_build_dirs` (`_prepare_workdir`) brings it to life for every
     // build-dir phase, which is what lets a later `unpack` notice it
@@ -270,6 +343,28 @@ pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
             continue;
         }
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// Gives the build directory and `WORKDIR` the mode `PORTAGE_WORKDIR_MODE` of
+/// `vars` asks for, whatever the umask or an earlier run left. 0700 when it is
+/// not set or no octal number: others may not read an unfinished build.
+// Portage: prepare_build_dirs.py, _prepare_workdir
+pub(crate) fn set_workdir_mode(env: &Environment, vars: &[(String, String)]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let wanted = vars.iter().rev().find(|(k, _)| k == "PORTAGE_WORKDIR_MODE");
+    let mode = match wanted.map(|(_, value)| (value, u32::from_str_radix(value.trim(), 8))) {
+        None => 0o700,
+        Some((_, Ok(mode))) if mode & !0o7777 == 0 => mode,
+        Some((value, _)) => {
+            eprintln!("!!! PORTAGE_WORKDIR_MODE=\"{value}\" is no file mode: using 0700.");
+            0o700
+        }
+    };
+    for dir in [env.portage_builddir().to_path_buf(), env.workdir()] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     Ok(())
 }

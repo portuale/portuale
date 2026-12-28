@@ -135,6 +135,8 @@ pub(crate) fn missing_dep_similar_parents(
                     masked_use: &c.masked_use,
                     category: &owner.0,
                     package: &owner.1,
+                    restrict: &c.restrict,
+                    properties: &c.properties,
                 });
                 (meta.as_ref().clone(), use_flags.as_ref().clone())
             }
@@ -282,11 +284,14 @@ fn collect_selected_atoms(
                         grown,
                         &mut atoms,
                     );
-                    let any_available = atoms.iter().any(|a| {
-                        let bare = portage_dep::without_use(a);
-                        atom_satisfiable(ctx, config, grown, bare)
-                    });
-                    if any_available {
+                    // A conjunction arm counts only when every atom can be
+                    // satisfied, like Portage's `_select_atoms` choice.
+                    let all_available = !atoms.is_empty()
+                        && atoms.iter().all(|a| {
+                            let bare = portage_dep::without_use(a);
+                            atom_satisfiable(ctx, config, grown, bare)
+                        });
+                    if all_available {
                         chosen = Some(atoms);
                         break;
                     }

@@ -461,10 +461,10 @@ fn run_pass_reports_a_masked_dependency_once() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// In complete mode a dependency outside the locked merge set resolves to
-/// nothing.
+/// In complete mode a package the walk merges gets its dependencies, also
+/// those outside the locked merge set.
 #[test]
-fn run_pass_complete_mode_locks_unlisted_dependencies_out() {
+fn run_pass_complete_mode_resolves_what_a_merge_needs() {
     let dir = slotundo_temp_dir("161-run-complete");
     let atoms = vec!["dev-libs/needer".to_string()];
     let config = test_config();
@@ -483,8 +483,8 @@ fn run_pass_complete_mode_locks_unlisted_dependencies_out() {
         "the requested atom still resolves"
     );
     assert!(
-        !pass.entries.iter().any(|e| e.package == "paired"),
-        "an unlocked dependency resolves to nothing in complete mode"
+        pass.entries.iter().any(|e| e.package == "paired"),
+        "the dependency of a merged package is in the graph"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1649,7 +1649,7 @@ fn run_pass_update_deep_keeps_the_installed_masked_or_alternative() {
 }
 
 /// The kept installed `omaskedinstalled-1.0` lands in
-/// `GraphResult::installed_masked` (Portage's `_masked_installed`, printed
+/// `GraphResult::mask_notices` (Portage's `_masked_installed`, printed
 /// as `!!! The following installed packages are masked:`). Expected value
 /// from Portage 3.0.83 via the fixture oracle
 /// (`LLM/evidence/2026-11-06-662/`): `- dev-libs/omaskedinstalled-1.0::testrepo`.
@@ -1676,16 +1676,30 @@ fn assemble_result_reports_the_kept_installed_package_that_package_mask_hides() 
     let ctx = ctx_161(&dir, &config, repos, &opts);
     let pass = run_pass(&ctx, &BacktrackParams::default(), true).expect("walk settles");
     let result = assemble_result(&ctx, &BacktrackParams::default(), pass, &config, 0);
-    let got: Vec<_> = result
-        .installed_masked
-        .iter()
-        .map(|m| {
-            format!(
-                "{}/{}-{}::{}",
-                m.category, m.package, m.version, m.repo_name
-            )
-        })
-        .collect();
-    assert_eq!(got, ["dev-libs/omaskedinstalled-1.0::testrepo"]);
+    assert_eq!(
+        result.mask_notices.installed.rows,
+        [(
+            "dev-libs/omaskedinstalled-1.0::testrepo".to_string(),
+            vec!["package.mask".to_string()]
+        )]
+    );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn owner_is_merging_binary_only_for_a_merging_binary_entry() {
+    let owner = ("app-misc".to_string(), "p".to_string());
+    let mut entry = graph_entry("app-misc", "p", "1");
+    entry.outcome = PretendOutcome::New {
+        version: "1".to_string(),
+    };
+    entry.source = CandidateSource::Binary;
+    assert!(owner_is_merging_binary(&[entry.clone()], Some(&owner)));
+    entry.source = CandidateSource::Ebuild;
+    assert!(!owner_is_merging_binary(&[entry.clone()], Some(&owner)));
+    entry.source = CandidateSource::Binary;
+    entry.outcome = PretendOutcome::AlreadyInstalled {
+        version: "1".to_string(),
+    };
+    assert!(!owner_is_merging_binary(&[entry], Some(&owner)));
 }

@@ -209,6 +209,8 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
                     package: &cp.1,
                     eapi: metadata.get("EAPI").map(String::as_str).unwrap_or(""),
                     masked_use: metadata.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+                    restrict: metadata.get("RESTRICT").map(String::as_str).unwrap_or(""),
+                    properties: metadata.get("PROPERTIES").map(String::as_str).unwrap_or(""),
                 })
                 .iter()
                 .cloned(),
@@ -443,47 +445,24 @@ pub(crate) fn slot_operator_rebuild_entries(
                     .filter(|tree| !tree.is_empty())
                     .or_else(|| (installed_repo != "__unknown__").then(|| installed_repo.clone()));
                 GraphEntry {
-                    bootstrap: None,
-                    discovery: 0,
-                    dep_input: None,
-                    category: pkg.category.clone(),
-                    package: pkg.package.clone(),
-                    outcome: PretendOutcome::Reinstall {
-                        version: pkg.version.clone(),
-                        changed_flags: Vec::new(),
-                        deps_changed: false,
-                        slot_changed: false,
-                        rebuilt_binary: false,
-                        new_repo: false,
-                        slot_operator_rebuild: true,
-                    },
                     slot: Some(slot),
                     sub_slot: Some(sub_slot),
                     repo_name: entry_repo,
                     oldbest,
-                    blockers: Vec::new(),
-                    use_flags_display: Vec::new(),
-                    use_expand_display: Vec::new(),
-                    use_expand_display_p: Vec::new(),
-                    keyword_mask: None,
-                    new_slot: false,
-                    interactive: false,
-                    fetch_restrict: false,
-                    fetch_restrict_satisfied: false,
-                    download_files: Vec::new(),
-                    required_by: Vec::new(),
-                    source: CandidateSource::Ebuild,
-                    provenance: VisibilityProvenance::default(),
-                    keyword_suggestion: None,
-                    use_suggestion: None,
-                    parent_use_suggestion: None,
-                    targets_running_root: false,
-                    remote_binary: false,
-                    build_id: None,
-                    build_time: None,
                     deps,
-                    cycle_use_changes: None,
-                    cycle_targets: Vec::new(),
+                    ..GraphEntry::bare(
+                        pkg.category.clone(),
+                        pkg.package.clone(),
+                        PretendOutcome::Reinstall {
+                            version: pkg.version.clone(),
+                            changed_flags: Vec::new(),
+                            deps_changed: false,
+                            slot_changed: false,
+                            rebuilt_binary: false,
+                            new_repo: false,
+                            slot_operator_rebuild: true,
+                        },
+                    )
                 }
             })
             .collect();
@@ -729,6 +708,140 @@ pub(crate) fn strip_revision(version: &str) -> &str {
     }
 }
 
+/// One merged ebuild dependency as the `--rebuild-if-*` trigger reads it.
+struct RebuildIfMergedDep {
+    version: String,
+    candidate: String,
+}
+
+/// The ebuild merges of one pass keyed by `(running root, cat, pkg)`. A parent
+/// an earlier restart already seeded is left out: Portage keeps it in
+/// `orig_rebuild_list`, so rebuilding it never cascades to its own dependents.
+// Portage: _emerge/depgraph.py, _rebuild_config._needs_rebuild
+fn rebuild_if_merged_deps(
+    entries: &[GraphEntry],
+    already: &BTreeSet<(String, String)>,
+) -> HashMap<(bool, String, String), RebuildIfMergedDep> {
+    let mut merged = HashMap::new();
+    for e in entries {
+        if e.source != CandidateSource::Ebuild {
+            continue;
+        }
+        let cp = (e.category.clone(), e.package.clone());
+        if already.contains(&cp) {
+            continue;
+        }
+        let version = match &e.outcome {
+            PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
+                Some(version)
+            }
+            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => Some(to),
+            PretendOutcome::AlreadyInstalled { .. }
+            | PretendOutcome::NoVisibleCandidate
+            | PretendOutcome::Uninstall { .. } => None,
+        };
+        if let Some(version) = version {
+            let slot = e.slot.as_deref().unwrap_or("0");
+            let sub_slot = e.sub_slot.as_deref().unwrap_or("0");
+            let repo = e.repo_name.as_deref().unwrap_or("gentoo");
+            merged.insert(
+                (
+                    e.targets_running_root,
+                    e.category.clone(),
+                    e.package.clone(),
+                ),
+                RebuildIfMergedDep {
+                    version: version.clone(),
+                    candidate: format!(
+                        // match-str-ok: the entry's own version, slot, sub-slot and repo
+                        "{}/{}-{version}:{slot}/{sub_slot}::{repo}",
+                        e.category, e.package
+                    ),
+                },
+            );
+        }
+    }
+    merged
+}
+
+/// The values [`rebuild_if_edge_triggers`] reads from its caller.
+struct RebuildIfEdgeCheck<'a> {
+    root: &'a Path,
+    running_root: &'a Path,
+    merged: &'a HashMap<(bool, String, String), RebuildIfMergedDep>,
+    unbuilt: bool,
+    new_rev: bool,
+    rebuild_ignore: &'a [String],
+}
+
+/// The merged dep an edge atom resolves to in its child root, when the atom
+/// accepts the merged instance.
+fn rebuild_if_edge_target<'a>(
+    check: &'a RebuildIfEdgeCheck<'a>,
+    parent_running: bool,
+    key: u8,
+    atom_text: &str,
+) -> Option<(bool, portage_dep::Atom, &'a RebuildIfMergedDep)> {
+    let atom = parse_dep_atom(atom_text, "rebuild_if_edge")?;
+    if atom.blocker != portage_dep::Blocker::None {
+        return None;
+    }
+    let dep_running = dep_child_root(parent_running, key);
+    let lookup = |running: bool| {
+        check
+            .merged
+            .get(&(running, atom.category.clone(), atom.package.clone()))
+    };
+    let found = lookup(dep_running).or_else(|| {
+        (check.root == check.running_root)
+            .then(|| lookup(!dep_running))
+            .flatten()
+    })?;
+    portage_dep::match_from_list(atom_text, &[found.candidate.as_str()])
+        .is_some_and(|matches| !matches.is_empty())
+        .then_some((dep_running, atom, found))
+}
+
+/// Whether an installed parent's build-time edge on `atom_text` lands on a dep
+/// this run merges and one of `--rebuild-if-*` treats as needing the parent
+/// rebuilt. A kept instance in another slot does not trigger the edge.
+// Portage: _emerge/depgraph.py, _rebuild_config.trigger_rebuilds
+fn rebuild_if_edge_triggers(
+    check: &RebuildIfEdgeCheck<'_>,
+    parent_running: bool,
+    key: u8,
+    atom_text: &str,
+) -> bool {
+    let Some((dep_running, atom, dep)) =
+        rebuild_if_edge_target(check, parent_running, key, atom_text)
+    else {
+        return false;
+    };
+    let dep_cpv = format!("{}/{}-{}", atom.category, atom.package, dep.version);
+    if check
+        .rebuild_ignore
+        .iter()
+        .any(|a| matches_cli_option_atom(a, &dep_cpv))
+    {
+        return false;
+    }
+    if check.unbuilt {
+        return true;
+    }
+    let dep_root = if dep_running {
+        check.running_root
+    } else {
+        check.root
+    };
+    let installed = installed_versions(dep_root, &atom.category, &atom.package);
+    if check.new_rev {
+        return !installed.iter().any(|v| v == &dep.version);
+    }
+    // new_ver: revision ignored on both sides.
+    let want = strip_revision(&dep.version);
+    !installed.iter().any(|v| strip_revision(v) == want)
+}
+
 /// Arguments of [`rebuild_if_restart_parents`].
 pub(crate) struct RebuildIfRestartParentsArgs<'a> {
     pub(crate) root: &'a Path,
@@ -750,11 +863,11 @@ pub(crate) struct RebuildIfRestartParentsArgs<'a> {
 /// Portage's `_rebuild_config.trigger_rebuilds`
 /// (`--rebuild-if-unbuilt` / `--rebuild-if-new-rev` /
 /// `--rebuild-if-new-ver`): over the walk's reached set (merges *and*
-/// kept-installed nodes), name the installed parents whose walked
-/// buildtime edge lands on a dep this run merges. The caller restarts the
-/// walk with those parents force-reinstalled; only `RDEPEND`/`PDEPEND`
-/// edges never qualify, `--rebuild-exclude` matches the parent,
-/// `--rebuild-ignore` the dep.
+/// kept-installed nodes), name the built parents (kept installed, or merged
+/// from a binary) whose buildtime edge lands on a dep this run merges. The
+/// caller restarts the walk with those parents rebuilt from source; only
+/// `RDEPEND`/`PDEPEND` edges never qualify, `--rebuild-exclude` matches the
+/// parent, `--rebuild-ignore` the dep.
 /// // Portage: _emerge/depgraph.py, _rebuild_config
 pub(crate) fn rebuild_if_restart_parents(
     args: RebuildIfRestartParentsArgs<'_>,
@@ -773,47 +886,21 @@ pub(crate) fn rebuild_if_restart_parents(
     if !(unbuilt || new_rev || new_ver) {
         return BTreeSet::new();
     }
-    // `(root, cat/pkg)` -> merged version, for every entry installed from an
-    // ebuild this run. The same package can merge in both roots, so keying by
-    // cp alone would collide (Portage keys `build_deps` by
-    // `(node.root, node.slot_atom)`). A dep merged from a binary is `built`
-    // and never triggers (Portage `built=(type_name != "ebuild")`); a removal
-    // merges nothing.
-    let mut merged: HashMap<(bool, String, String), String> = HashMap::new();
-    for e in entries {
-        if e.source != CandidateSource::Ebuild {
-            continue;
-        }
-        let version = match &e.outcome {
-            PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
-                Some(version)
-            }
-            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => Some(to),
-            PretendOutcome::AlreadyInstalled { .. }
-            | PretendOutcome::NoVisibleCandidate
-            | PretendOutcome::Uninstall { .. } => None,
-        };
-        if let Some(v) = version {
-            merged.insert(
-                (
-                    e.targets_running_root,
-                    e.category.clone(),
-                    e.package.clone(),
-                ),
-                v.clone(),
-            );
-        }
-    }
+    let merged = rebuild_if_merged_deps(entries, already);
     if merged.is_empty() {
         return BTreeSet::new();
     }
-
+    let check = RebuildIfEdgeCheck {
+        root,
+        running_root,
+        merged: &merged,
+        unbuilt,
+        new_rev,
+        rebuild_ignore,
+    };
     let mut out: BTreeSet<(String, String)> = BTreeSet::new();
     for e in entries {
-        // Only a kept-installed package can be rebuilt: Portage records the
-        // edge only for a built parent, and a parent that already merges
-        // needs no rebuild.
-        let PretendOutcome::AlreadyInstalled { version } = &e.outcome else {
+        let Some(version) = rebuild_if_built_parent_version(e) else {
             continue;
         };
         let cp = (e.category.clone(), e.package.clone());
@@ -829,49 +916,10 @@ pub(crate) fn rebuild_if_restart_parents(
         }
         // The walked buildtime (`DEPEND`/`BDEPEND`) edges, as the pass
         // recorded them -- the parent's own expansion, not the vdb snapshot.
-        let triggered = e
-            .deps
-            .iter()
-            .filter(|d| d.priority.buildtime)
-            .filter_map(|d| {
-                let dep_running = dep_child_root(e.targets_running_root, d.key);
-                let dep_cp = (d.category.clone(), d.package.clone());
-                let exact = merged
-                    .get(&(dep_running, dep_cp.0.clone(), dep_cp.1.clone()))
-                    .map(|v| (dep_running, v.clone()));
-                // One physical root: the entry flags name no second vdb, so
-                // fall back to the same cp under the other flag.
-                let entry = exact.or_else(|| {
-                    if root == running_root {
-                        merged
-                            .get(&(!dep_running, dep_cp.0.clone(), dep_cp.1.clone()))
-                            .map(|v| (!dep_running, v.clone()))
-                    } else {
-                        None
-                    }
-                })?;
-                Some((entry.0, dep_cp, entry.1))
-            })
-            .any(|(dep_running, (dc, dp), merged_ver)| {
-                let dep_cpv = format!("{dc}/{dp}-{merged_ver}");
-                if rebuild_ignore
-                    .iter()
-                    .any(|a| matches_cli_option_atom(a, &dep_cpv))
-                {
-                    return false;
-                }
-                if unbuilt {
-                    return true;
-                }
-                let dep_root = if dep_running { running_root } else { root };
-                let installed = installed_versions(dep_root, &dc, &dp);
-                if new_rev {
-                    return !installed.iter().any(|v| v == &merged_ver);
-                }
-                // new_ver: revision ignored on both sides.
-                let want = strip_revision(&merged_ver);
-                !installed.iter().any(|v| strip_revision(v) == want)
-            });
+        let triggered =
+            e.deps.iter().filter(|d| d.priority.buildtime).any(|d| {
+                rebuild_if_edge_triggers(&check, e.targets_running_root, d.key, &d.evaluated)
+            }) || rebuild_if_metadata_triggers(&check, e);
         if triggered {
             out.insert(cp);
         }
@@ -879,10 +927,50 @@ pub(crate) fn rebuild_if_restart_parents(
     out
 }
 
-/// Arguments of [`rebuild_if_entries`].
-pub(crate) struct RebuildIfEntriesArgs<'a> {
+/// The version of a parent that can need a rebuild: a kept installed one, or
+/// one merged from a binary (Portage's built parents).
+fn rebuild_if_built_parent_version(e: &GraphEntry) -> Option<&str> {
+    match &e.outcome {
+        PretendOutcome::AlreadyInstalled { version } => Some(version),
+        PretendOutcome::New { version } if e.source == CandidateSource::Binary => Some(version),
+        PretendOutcome::Upgrade { to, .. } if e.source == CandidateSource::Binary => Some(to),
+        PretendOutcome::Downgrade { to, .. } if e.source == CandidateSource::Binary => Some(to),
+        PretendOutcome::Reinstall { version, .. } if e.source == CandidateSource::Binary => {
+            Some(version)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a built parent's metadata build-time deps land on a merged dep.
+/// Portage keeps them for rebuild mode even when `--with-bdeps=n` did not
+/// walk them.
+fn rebuild_if_metadata_triggers(check: &RebuildIfEdgeCheck<'_>, e: &GraphEntry) -> bool {
+    let Some(input) = e.dep_input.as_deref() else {
+        return false;
+    };
+    ["DEPEND", "BDEPEND"]
+        .iter()
+        .enumerate()
+        .any(|(offset, key)| {
+            let Some(depstr) = input.metadata.get(*key) else {
+                return false;
+            };
+            flat_dep_atoms(depstr, &input.use_flags).is_some_and(|atoms| {
+                atoms.iter().any(|t| {
+                    rebuild_if_edge_triggers(check, e.targets_running_root, 3 + offset as u8, t)
+                })
+            })
+        })
+}
+
+/// Arguments of [`rebuild_if_closure_parents`].
+pub(crate) struct RebuildIfClosureParentsArgs<'a> {
     pub(crate) root: &'a Path,
+    pub(crate) running_root: &'a Path,
     pub(crate) entries: &'a [GraphEntry],
+    pub(crate) reachable: &'a HashSet<(String, String)>,
+    pub(crate) already: &'a BTreeSet<(String, String)>,
     pub(crate) unbuilt: bool,
     pub(crate) new_rev: bool,
     pub(crate) new_ver: bool,
@@ -890,183 +978,94 @@ pub(crate) struct RebuildIfEntriesArgs<'a> {
     pub(crate) rebuild_ignore: &'a [String],
 }
 
-/// Portage's `_rebuild_config` (`--rebuild-if-unbuilt` / `--rebuild-if-new-rev`
-/// / `--rebuild-if-new-ver`): an already-installed package whose own build-time
-/// dependency is satisfied by a package this run merges is scheduled for a
-/// rebuild. `--rebuild-exclude` matches the parent, `--rebuild-ignore` the dep.
+/// Installed parents in the required-set closure the walk did not record as
+/// entries: read their vdb buildtime deps and name those whose edge lands on a
+/// dep this run merges. Walked parents are [`rebuild_if_restart_parents`]'s job.
 // Portage: _emerge/depgraph.py, _rebuild_config
-pub(crate) fn rebuild_if_entries(args: RebuildIfEntriesArgs<'_>) -> Vec<GraphEntry> {
-    let RebuildIfEntriesArgs {
+pub(crate) fn rebuild_if_closure_parents(
+    args: RebuildIfClosureParentsArgs<'_>,
+) -> BTreeSet<(String, String)> {
+    let RebuildIfClosureParentsArgs {
         root,
+        running_root,
         entries,
+        reachable,
+        already,
         unbuilt,
         new_rev,
         new_ver,
         rebuild_exclude,
         rebuild_ignore,
     } = args;
-    if !(unbuilt || new_rev || new_ver) {
-        return Vec::new();
+    let mut out = BTreeSet::new();
+    if !(unbuilt || new_rev || new_ver) || reachable.is_empty() {
+        return out;
     }
-    // `cat/pkg` -> merged version, for every entry being installed this run.
-    let mut merged: HashMap<(String, String), String> = HashMap::new();
-    let mut in_graph: HashSet<(String, String)> = HashSet::new();
-    for e in entries {
-        let cp = (e.category.clone(), e.package.clone());
-        let version = match &e.outcome {
-            PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
-                Some(version)
-            }
-            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => Some(to),
-            // A removal merges nothing.
-            PretendOutcome::AlreadyInstalled { .. }
-            | PretendOutcome::NoVisibleCandidate
-            | PretendOutcome::Uninstall { .. } => None,
-        };
-        if let Some(v) = version {
-            in_graph.insert(cp.clone());
-            merged.insert(cp, v.clone());
-        }
-    }
+    let merged = rebuild_if_merged_deps(entries, already);
     if merged.is_empty() {
-        return Vec::new();
+        return out;
     }
-
-    let mut out: Vec<GraphEntry> = Vec::new();
+    let present: HashSet<_> = entries
+        .iter()
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    let check = RebuildIfEdgeCheck {
+        root,
+        running_root,
+        merged: &merged,
+        unbuilt,
+        new_rev,
+        rebuild_ignore,
+    };
+    let parent_check = RebuildIfClosureParentCheck {
+        root,
+        check: &check,
+        rebuild_exclude,
+    };
     for pkg in all_installed_packages(root).iter() {
         let cp = (pkg.category.clone(), pkg.package.clone());
-        // Portage `_rebuild_config.add` records a rebuild edge only for a
-        // parent already in the graph (an installed node with a buildtime
-        // edge to the dep); `trigger_rebuilds` walks that graph alone. A
-        // package this run never reaches is therefore never rebuilt, even
-        // when its vdb build-dep names a merged package (S0: `-u
-        // --rebuild-if-* dev-libs/rebuildtrigger` merges the trigger alone;
-        // the unreached `rebuildconsumer` gets no `R` row).
-        if !in_graph.contains(&cp) {
+        if already.contains(&cp) || present.contains(&cp) || !reachable.contains(&cp) {
             continue;
         }
-        // A reached package keeps the outcome the walk gave it: flipping it
-        // post-walk would skip walking its own deps, while Portage restarts
-        // the whole walk to rebuild it. That re-walk is a separate gap, so
-        // neither arm synthesises anything today.
-        if in_graph.contains(&cp) {
-            continue;
+        if rebuild_if_closure_parent_triggers(&parent_check, pkg) {
+            out.insert(cp);
         }
-        let parent_cpv = pkg.cpv();
-        if rebuild_exclude
-            .iter()
-            .any(|a| matches_cli_option_atom(a, &parent_cpv))
-        {
-            continue;
-        }
-        let built_use = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
-        let mut depstr = String::new();
-        for key in ["DEPEND", "BDEPEND"] {
-            depstr.push_str(&read_vdb_string(
-                root,
-                &pkg.category,
-                &pkg.package,
-                &pkg.version,
-                key,
-            ));
-            depstr.push(' ');
-        }
-        let tokens: Vec<String> = depstr.split_whitespace().map(String::from).collect();
-        let Ok(flat) = portage_use_reduce::use_reduce_flat(
-            &tokens,
-            &built_use,
-            portage_use_reduce::MatchMode::Normal,
-        ) else {
-            continue;
-        };
-
-        let triggered = flat
-            .iter()
-            .filter_map(|t| parse_dep_atom(t, "eliminate_flat_tokens"))
-            .any(|atom| {
-                if atom.blocker != portage_dep::Blocker::None {
-                    return false;
-                }
-                let Some(merged_ver) = merged.get(&(atom.category.clone(), atom.package.clone()))
-                else {
-                    return false;
-                };
-                let dep_cpv = format!("{}/{}-{merged_ver}", atom.category, atom.package);
-                if rebuild_ignore
-                    .iter()
-                    .any(|a| matches_cli_option_atom(a, &dep_cpv))
-                {
-                    return false;
-                }
-                if unbuilt {
-                    return true;
-                }
-                let installed = installed_versions(root, &atom.category, &atom.package);
-                if new_rev {
-                    return !installed.iter().any(|v| v == merged_ver);
-                }
-                // new_ver: revision ignored on both sides.
-                let want = strip_revision(merged_ver);
-                !installed.iter().any(|v| strip_revision(v) == want)
-            });
-        if !triggered {
-            continue;
-        }
-
-        let (slot, sub_slot) = read_vdb_slot(root, &pkg.category, &pkg.package, &pkg.version);
-        let repo = read_vdb_string(
-            root,
-            &pkg.category,
-            &pkg.package,
-            &pkg.version,
-            "repository",
-        )
-        .trim()
-        .to_string();
-        out.push(GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
-            category: pkg.category.clone(),
-            package: pkg.package.clone(),
-            outcome: PretendOutcome::Reinstall {
-                version: pkg.version.clone(),
-                changed_flags: Vec::new(),
-                deps_changed: false,
-                slot_changed: false,
-                rebuilt_binary: false,
-                new_repo: false,
-                slot_operator_rebuild: false,
-            },
-            blockers: Vec::new(),
-            slot: Some(slot),
-            sub_slot: Some(sub_slot),
-            repo_name: (!repo.is_empty()).then_some(repo),
-            oldbest: Vec::new(),
-            use_flags_display: Vec::new(),
-            use_expand_display: Vec::new(),
-            use_expand_display_p: Vec::new(),
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
-            required_by: Vec::new(),
-            source: CandidateSource::Ebuild,
-            provenance: VisibilityProvenance::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
-            build_id: None,
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
-        });
     }
-    out.sort_by(|a, b| (a.category.as_str(), a.package.as_str()).cmp(&(&b.category, &b.package)));
     out
+}
+
+/// The values [`rebuild_if_closure_parent_triggers`] reads from its caller.
+struct RebuildIfClosureParentCheck<'a> {
+    root: &'a Path,
+    check: &'a RebuildIfEdgeCheck<'a>,
+    rebuild_exclude: &'a [String],
+}
+
+/// Whether one unwalked installed parent has a vdb build-time dep this run
+/// merges and `--rebuild-if-*` treats as needing the parent rebuilt.
+fn rebuild_if_closure_parent_triggers(
+    args: &RebuildIfClosureParentCheck<'_>,
+    pkg: &InstalledPackage,
+) -> bool {
+    let parent_cpv = pkg.cpv();
+    if args
+        .rebuild_exclude
+        .iter()
+        .any(|a| matches_cli_option_atom(a, &parent_cpv))
+    {
+        return false;
+    }
+    let built_use = read_vdb_flag_set(args.root, &pkg.category, &pkg.package, &pkg.version, "USE");
+    ["DEPEND", "BDEPEND"]
+        .iter()
+        .enumerate()
+        .any(|(offset, key)| {
+            let depstr = read_vdb_string(args.root, &pkg.category, &pkg.package, &pkg.version, key);
+            let Some(tokens) = flat_dep_atoms(&depstr, &built_use) else {
+                return false;
+            };
+            tokens
+                .iter()
+                .any(|t| rebuild_if_edge_triggers(args.check, false, 3 + offset as u8, t))
+        })
 }

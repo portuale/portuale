@@ -80,6 +80,7 @@ pub(crate) use envd::*;
 pub use fingerprints::*;
 pub use incrementals::*;
 pub(crate) use make_conf::*;
+pub use make_conf::{Assignment, literal_assignments};
 pub(crate) use package_files::*;
 pub use pkgindex_header::*;
 pub use profile_chain::profile_dirs;
@@ -129,7 +130,25 @@ pub enum Error {
     /// `Permission denied: '<path>'` verbatim and exits 13. `Display`
     /// already carries the full line, so the CLI prints it verbatim too.
     VirtualsPermissionDenied { path: String },
+    /// An existing profile `parent` file holds no parent paths after
+    /// discarding blank and `#` lines. `Display` carries the `!!!` framing.
+    EmptyParentFile { path: String },
+    /// A profile `parent` chain loops back to a profile being visited.
+    /// `Display` carries the `!!!` framing.
+    ParentCycle { path: String },
+    /// A syntax error or missing `source` in `make.conf` or an env file.
+    /// `Display` uses the `"<path>", line <N>: <detail>` leader.
+    ConfigSyntax {
+        path: String,
+        line: usize,
+        detail: String,
+    },
 }
+
+const PROFILE_INVALID_HINT: &str = "!!! Your current profile is invalid. If you have just changed your profile\n\
+     !!! configuration, you should revert back to the previous configuration.\n\
+     !!! Allowed actions are limited to --help, --info, --search, --sync, and\n\
+     !!! --version.";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -155,18 +174,26 @@ impl std::fmt::Display for Error {
                 f,
                 "parent {parent:?} not found: {parents_file} (no repo named {repo_name:?})"
             ),
-            Error::UnsupportedProfileEapi { eapi, path } => {
-                write!(
-                    f,
-                    "!!! ParseError: Profile contains unsupported EAPI '{eapi}': '{path}'\n\
-                     !!! Your current profile is invalid. If you have just changed your profile\n\
-                     !!! configuration, you should revert back to the previous configuration.\n\
-                     !!! Allowed actions are limited to --help, --info, --search, --sync, and\n\
-                     !!! --version."
-                )
-            }
+            Error::UnsupportedProfileEapi { eapi, path } => write!(
+                f,
+                "!!! ParseError: Profile contains unsupported EAPI '{eapi}': '{path}'\n\
+                 {PROFILE_INVALID_HINT}"
+            ),
+            Error::EmptyParentFile { path } => write!(
+                f,
+                "!!! ParseError: Empty parent file: '{path}'\n\
+                 {PROFILE_INVALID_HINT}"
+            ),
+            Error::ParentCycle { path } => write!(
+                f,
+                "!!! Profile parent cycle at '{path}': remove the circular parent entry\n\
+                 {PROFILE_INVALID_HINT}"
+            ),
             Error::VirtualsPermissionDenied { path } => {
                 write!(f, "Permission denied: '{path}'")
+            }
+            Error::ConfigSyntax { path, line, detail } => {
+                write!(f, "\"{path}\", line {line}: {detail}")
             }
         }
     }

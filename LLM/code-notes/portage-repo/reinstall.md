@@ -24,6 +24,9 @@ When an installed package needs a reinstall (changed deps, slot, repo, USE).
 - Portage `depgraph.py`'s `_changed_slot`: `ebuild = self._equiv_ebuild(pkg); return ebuild is not None and (ebuild.slot, ebuild.sub_slot) != (pkg.slot, pkg.sub_slot)`.
 - Known, documented scope cut: Portage's consumers of `_changed_slot` live deep inside binary-package/slot-operator-rebuild scheduling portuale has none of (`_slot_operator_replace_installed`, `built`/`useoldpkg` branches in `_privileged_size_fetch`/candidate selection) -- rejecting a matched installed candidate and, depending on context, either aborting the search or continuing to look for a binary package with the right `SLOT`. Captures the dominant real-world effect (a package whose `SLOT` metadata changed upstream, e.g. an ABI-bump `SLOT="0"` -> `SLOT="0/2"`, gets flagged for reinstall) without replicating Portage's considerably messier, binpkg-entangled control flow. Same "re-read metadata portuale's general `Candidate` model doesn't carry" approach `deps_changed` uses for `DEPEND`/`RDEPEND`.
 
+## fn excluded_slot_moves
+- #1261: lists installed packages named by `--exclude` whose visible tree ebuild at the same version moved `(slot, sub_slot)`; final_gates warns about them so the skipped slot move is visible to the user (charter property 5). Invisible ebuilds are skipped because the probe would skip them too.
+
 ## fn new_repo_changed
 - Portage `depgraph.py`: `"--newrepo" in myopts and myeb.repo != pkg.repo` / `pkg.repo != inst_pkg.repo`. A vdb entry with no `repository` file at all (Portage predates this tracking, or a hand-installed/synthetic entry) is treated as Portage `portage.versions._unknown_repo` (`"__unknown__"`). Unlike `slot_changed`/`deps_changed`'s missing-data fallbacks, Portage's comparison has no tolerant fallback at all. Resolved `Candidate::repo_name` at each of the two call sites, not re-derived here the way `slot_changed`'s re-lookup works, since the caller already has it in hand.
 
@@ -61,3 +64,13 @@ When an installed package needs a reinstall (changed deps, slot, repo, USE).
 
 ## 3.0.84 MASKED_USE
 - `reinstall_flags_for_use_change`: `--newuse`'s IUSE presence diff subtracts the candidate's `MASKED_USE` conditional usemask alongside profile force/mask (Portage `forced_flags = pkg.use.force | pkg.use.mask` includes conditional masks). Enablement diff compares the masked effective USE, so a masked target does not rebuild while the same metadata under EAPI 9 does; enabling the controlling flag unmasks and rebuilds.
+
+## fn ebuild_slot_differs
+- #1260: `--changed-slot` now also drops a binary whose `SLOT` is not the one its ebuild has (`collect_binary_candidates`), which closes the scope cut described under `slot_changed`. Portage: `_changed_slot`, used in `_wrapped_select_pkg_highest_available_imp`.
+- `slot_changed` is an independent `PretendOutcome::Reinstall` trigger (the same "report a reinstall" simplification `--changed-deps` uses). Both read the slot through `Candidate::slot` and `Candidate::sub_slot`, which together are the whole `SLOT`; the earlier comment said the candidate keeps the main component only, true before `sub_slot` existed. A version without an ebuild is unchanged: Portage `_equiv_ebuild(pkg) is None` -> `False`.
+
+## fn equivalent_ebuild
+- Portage `depgraph.py`, `_equiv_ebuild`, `_changed_deps`: the ebuild of the package's own repository (`myrepo=pkg.repo`), else the first instance of the same version. Used by `--changed-deps`, `--changed-slot`, `--binpkg-changed-deps`; the changed-deps report names only packages whose ebuild is in the same repository (`_changed_deps_report`, `pkg.repo != ebuild.repo`) (#1268). Before, the highest-priority repository won, so an overlay with the same version forced a rebuild that also switched repository.
+
+## fn reinstall_flags_for_use_change
+- The IUSE presence difference forgives every flag forced or masked for this package, `package.use.mask`/`package.use.force` included (#1254), not only the global `use.mask`/`use.force`. The stack is computed only when IUSE differs: computing it for every installed package cost 40 MB on `-uDN @world`.

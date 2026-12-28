@@ -18,7 +18,9 @@ The `ebuild <file> <command>` CLI: option/command recognition plus real executio
 - The `--shell` special-casing outside the options table is the same "special-cased outside the Portage-options table" treatment `wants_help` gets.
 - #348 S3 P1: `test` anywhere in argv forces the test phase for the whole invocation (`EBUILD_FORCE_TEST=1` threaded through `build_env`, `features.add("test")` reproduced as a token fold in `phase_env_vars`, `Forcing test.` on stderr) -- printed before any refusal or gate, so even a refused `test` prints it, exactly like `bin/ebuild:296-302`. The `RESTRICT=test` skip stays bash-side in the vendored `__dyn_test`, untouched.
 
-## fn run_real_commands (#349 S4 shape)
+## fn run_real_commands (#349 S4 shape; echo flush #1390)
+- Split (pure move) into `build_direct_merge_options`, `refuse_unprivileged_merge`, `validate_required_use_gate` and `refresh_and_check_manifest`.
+- Flushes the process `elog` echo queue at the command-loop exits (both error returns and the success tail) so `ebuild <file> merge`/`unmerge` messages print once at the end of the invocation, after the command output; `merge`'s `process_merge_elog` and `unmerge`'s `process_batch` only queue them. `Colorizer::new(resolve_havecolor(None))` matches the other non-option ebuild elog callers.
 - Resolves one `Config` per invocation (`resolve_standalone_config` over
   the ebuild's own package dir) and derives everything below from it
   instead of re-resolving per lookup. `None` outside any repo checkout:

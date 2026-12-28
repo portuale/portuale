@@ -270,6 +270,14 @@ pub fn nc_len(s: &str) -> usize {
     n
 }
 
+/// Whether `NO_COLOR` and `NOCOLOR` leave colours on. Phase output looks at
+/// nothing else, so it stays coloured in a pipe and in the build log.
+// Portage: bin/ebuild (no_color), dbapi/_MergeProcess.py
+pub(crate) fn wanted_by_env() -> bool {
+    let env = |k: &str| std::env::var(k).unwrap_or_default().to_ascii_lowercase();
+    env("NO_COLOR").is_empty() && !matches!(env("NOCOLOR").as_str(), "yes" | "true")
+}
+
 /// Whether colour is emitted:
 /// 1. off, then on unless `no_color` -- `NO_COLOR` set, or `NOCOLOR`
 ///    = `yes`/`true`;
@@ -281,15 +289,7 @@ pub fn nc_len(s: &str) -> usize {
 // Portage: actions.py, no_color
 pub fn resolve_havecolor(color_opt: Option<bool>) -> bool {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let no_color = env("NO_COLOR").is_some()
-        || matches!(
-            env("NOCOLOR")
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("yes") | Some("true")
-        );
-    let mut havecolor = !no_color;
+    let mut havecolor = wanted_by_env();
     match color_opt {
         Some(v) => havecolor = v,
         None => {

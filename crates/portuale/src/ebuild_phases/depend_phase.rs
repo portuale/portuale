@@ -68,7 +68,13 @@ pub(crate) fn run_depend_phase(
         .arg("bash")
         .arg(bin_dir.join("ebuild.sh"))
         .arg("depend");
+    let unexported = extra_source_unexported_names(&vars);
     cmd.envs(vars);
+    // The command inherits this process's environment; drop any exported
+    // copy of a variable the EAPI 9+ extra source file assigns unexported.
+    for name in &unexported {
+        cmd.env_remove(name);
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null());
     let out = cmd.output().map_err(|e| DependError {
@@ -80,20 +86,12 @@ pub(crate) fn run_depend_phase(
     if !out.status.success() {
         let code = out.status.code().unwrap_or(-1);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(6)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
+        let detail = stderr.trim_end();
         return Err(DependError {
             // The exit code passes through verbatim (no sandbox-log rewrite: never sandboxed).
             code,
             message: format!(
-                "depend phase failed for {}/{} (exit {code}):\n{tail}",
+                "depend phase failed for {}/{} (exit {code}):\n{detail}",
                 env.category, env.split.pf,
             ),
         });
@@ -161,12 +159,14 @@ pub(crate) fn depend_phase_metadata(
 
     let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
     let env = compute_environment(&ebuild, &portage_tmpdir)?;
-    let md = run_depend_phase(&env, &root, &config_root, false).map_err(|e| e.message)?;
+    let md = run_depend_phase(&env, &root, &config_root, false).map_err(|e| {
+        eprintln!("{}", e.message);
+        e.message
+    })?;
     if !md.contains_key("SLOT") {
-        return Err(format!(
-            "{}: the depend phase gave no SLOT",
-            ebuild.display()
-        ));
+        let message = format!("{}: the depend phase gave no SLOT", ebuild.display());
+        eprintln!("{message}");
+        return Err(message);
     }
 
     // Portage: _write_cache — stamps the ebuild md5, then writes the entry.

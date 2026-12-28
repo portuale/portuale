@@ -87,7 +87,6 @@ does not occur among the clock sites.
 | `remote/plan.rs:441` | The client ledger line's `ts`; written to the ledger file, not printed. | `no output` |
 | `remote/preflight.rs:225` | `server_time` for `clock_gate`; on a skew over the limit the message `client/server clocks differ by {skew}s (limit {max}s)` is printed to stderr by the preflight report. Only that failure diagnostic varies. | `mode` |
 | `remote/client_binary.rs:443` | A temp file name (pid + nanos); the error text does not include the name. | `no output` |
-| `ebuild_phases/scheduler_registry.rs:188` | Inline test: the kill bound's elapsed check. | `no output` |
 | `ebuild_phases/post_install_meta.rs:68` | `BUILD_TIME`, written to `build-info/` and the consolidated VDB metadata. File only. | `no output` |
 | `ebuild_phases/signal_exit.rs:228` | The grace loop for a signalled run; prints `Exiting on signal {sig}`, never the elapsed time. `signal_exit.rs:290,293,301,304,357,360,398,459,576` are inline tests. | `no output` |
 | `emerge_build/logs.rs:96` | The `.logid` mtime (this call is the fallback) stamps the build log name; `elog` prints `Log file: <logdir>/…<stamp>.log` on stdout when `PORTAGE_LOGDIR` is set, and that real path contains the stamp. | `mode` |

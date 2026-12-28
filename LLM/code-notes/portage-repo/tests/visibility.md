@@ -19,8 +19,8 @@ Visibility license/keyword/mask and memo-key tests.
 ## fn package_accept_keywords_negation_revokes_a_globally_accepted_keyword
 - Portage's `KeywordsManager._getEgroups` folds `-token` removals over the combined global+package list, not just unions everything a matching entry ever mentions.
 
-## fn package_accept_keywords_entries_fold_in_source_order
-- Portage `stack_lists(incremental=True)` over the per-source lists. See `specificity_ordered_flags`'s doc for the deliberate "plain source order, not a global specificity sort" choice.
+## fn package_accept_keywords_more_specific_entry_wins_and_ties_keep_line_order
+- `specificity_ordered_flags` applies the matches least-specific first, so the more specific atom wins whatever its line; equal specificity keeps line order (the later line wins).
 
 ## fn is_visible_fingerprint_debug_asserts_on_post_freeze_mutation
 - Backlog #121 (audit O6): same post-freeze guard on the visibility path; `IV_CACHE` is the poisoned memo.

@@ -65,6 +65,9 @@ pub(crate) struct PassResult {
     /// autounmask backtracking off the resulting report must not repeat the
     /// cycle as an error.
     pub(crate) cycle_solved_by_use: bool,
+    /// The message refusing a `--rebuild-if-*` rebuild that `--backtrack=0`
+    /// allows no restart for.
+    pub(crate) rebuild_if_refusal: Option<String>,
 }
 
 /// The installed packages the walk recursed into this pass, with the atoms
@@ -285,3 +288,20 @@ pub(crate) fn visited_key(atom: &str, running_root: bool) -> String {
 
 /// Prefix of a running-root key in `visited_atoms`; no atom can start with it.
 pub(crate) const RUNNING_VISITED_MARK: &str = "running-root:";
+
+/// Whether `owner` is a binary package this pass merges. Its recorded built
+/// slot-operator atoms constrain the plan like an ebuild's live atoms.
+pub(crate) fn owner_is_merging_binary(
+    entries: &[GraphEntry],
+    owner: Option<&(String, String)>,
+) -> bool {
+    let Some(owner) = owner else {
+        return false;
+    };
+    entries.iter().any(|e| {
+        e.category == owner.0
+            && e.package == owner.1
+            && e.source == CandidateSource::Binary
+            && merge_bound_version(&e.outcome).is_some()
+    })
+}

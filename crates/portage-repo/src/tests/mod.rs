@@ -708,6 +708,7 @@ fn graph_onlydeps(
         newrepo: false,
         buildpkgonly: false,
         root_deps_running_root: None,
+        running_config: None,
         distdir: root.join("distfiles"),
         empty: false,
         getbinpkg: false,
@@ -885,6 +886,7 @@ fn resolve_deep_consumer(atom: &str, root_deps: bool) -> Vec<(String, String, bo
     let running_root = root.clone();
     ResolveRequest {
         deep: Deep::Unlimited,
+        running_config: None,
         root_deps_running_root: (if root_deps {
             Some(running_root.as_path())
         } else {
@@ -957,6 +959,7 @@ fn graph_root_deps(
     ResolveRequest {
         deep: Deep::Unlimited,
         root_deps_running_root: root_deps_running_root.map(std::path::Path::to_path_buf),
+        running_config: None,
         ..ResolveRequest::new(
             &root,
             &root,
@@ -1781,6 +1784,7 @@ fn pass_161() -> PassResult {
         parent_atoms: Vec::new(),
         installed_walked: HashMap::new(),
         cycle_solved_by_use: false,
+        rebuild_if_refusal: None,
     }
 }
 
@@ -2387,6 +2391,8 @@ fn euf_flat(args: EufFlatArgs<'_>) -> HashSet<String> {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     })
     .as_ref()
     .clone()
@@ -2413,6 +2419,7 @@ fn candidate(version: &str, keywords: &[&str]) -> Candidate {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     }
@@ -3783,6 +3790,8 @@ fn euf_layers(args: EufLayersArgs<'_>) -> HashSet<String> {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     })
     .as_ref()
     .clone()
@@ -3933,3 +3942,47 @@ mod use_unsat;
 mod user_patches;
 mod visibility;
 mod withhold;
+
+/// The masked report of a binary pool without the USE gate.
+pub(crate) fn all_binary_masked_report(
+    binaries: &[Candidate],
+    atom_str: &str,
+    config: &portage_profile::Config,
+    xinfo: &str,
+) -> Option<String> {
+    all_binary_masked_report_with_respect_use(AllBinaryMaskedReportArgs {
+        binaries,
+        atom_str,
+        config,
+        xinfo,
+        gate: BinaryGate {
+            respect_use: false,
+            newuse: false,
+            changed_use: false,
+            user_patches: false,
+            ebuilds: &[],
+            changed_deps: None,
+            ebuild_required: None,
+        },
+        binary_header: true,
+    })
+}
+
+/// The suggestions of a cycle search with the default limit.
+pub(crate) fn circular_dep_solutions(
+    cycle: &[String],
+    repos: &[RepoConfig],
+    config: &portage_profile::Config,
+    autounmask_use_changes: &[AutounmaskChange],
+    entries: &[GraphEntry],
+) -> Vec<CircularSuggestion> {
+    circular_dep_search(CircularDepSearchArgs {
+        cycle,
+        repos,
+        config,
+        autounmask_use_changes,
+        entries,
+        max_affecting_use: CIRCULAR_MAX_USE_FLAGS_DEFAULT,
+    })
+    .suggestions
+}

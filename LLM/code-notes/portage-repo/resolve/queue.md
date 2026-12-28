@@ -53,3 +53,6 @@ The walk queue.
 
 ## field EnqueueFlatDepsArgs::running_atoms
 - Track X Slice B (#242): `dep_running_tags` over the same dependency string -- an atom in this set resolves against the running root (its `QueueItem::targets_running_root`).
+
+## fn child_depth
+- Portage `_wrapped_select_atoms` (`virt_depth`): the dependencies of a virtual have the depth of the virtual itself, because the virtual stands for its provider (#1276). A virtual named on the command line (depth 0) still puts its provider at 1. `Deep::recurses_at` and the bridge's `deep_bounded_depths` use the same function; the latter is a 0-1 breadth-first search, so a virtual's children go to the front of the queue.

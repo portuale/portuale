@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn chost_accepts_the_configured_host_and_rejects_another() {
+    let config = portage_profile::Config {
+        other_vars: HashMap::from([
+            ("CHOST".to_string(), "x86_64-pc-linux-gnu".to_string()),
+            ("ACCEPT_CHOSTS".to_string(), "".to_string()),
+        ]),
+        ..Default::default()
+    };
+    assert!(chost_accepted(&config, "x86_64-pc-linux-gnu"));
+    assert!(!chost_accepted(&config, "aarch64-unknown-linux-gnu"));
+    assert!(chost_accepted(&config, ""));
+}
+
+#[test]
+fn accept_chosts_patterns_override_the_chost_default() {
+    let config = portage_profile::Config {
+        other_vars: HashMap::from([
+            ("CHOST".to_string(), "x86_64-pc-linux-gnu".to_string()),
+            (
+                "ACCEPT_CHOSTS".to_string(),
+                "x86_64-.* aarch64-unknown-linux-gnu".to_string(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    assert!(chost_accepted(&config, "x86_64-pc-linux-gnu"));
+    assert!(chost_accepted(&config, "x86_64-unknown-linux-gnu"));
+    assert!(chost_accepted(&config, "aarch64-unknown-linux-gnu"));
+    assert!(!chost_accepted(&config, "armv7a-unknown-linux-gnueabi"));
+}
+
+#[test]
 fn license_default_accept_license_star_makes_any_declared_license_visible() {
     let config = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),
@@ -217,16 +249,13 @@ fn metadata_key_accepted_memo_does_not_leak_between_differing_accept_lists() {
     };
     let candidate_str = "dev-libs/memoaccept-1.0:0/0::test";
     let call = |config: &portage_profile::Config| {
-        metadata_key_accepted(MetadataKeyAcceptedArgs {
-            value_str: &c.properties,
+        metadata_key_accepted(&MetadataKeyArgs {
             candidate: &c,
             category: "dev-libs",
             package: "memoaccept",
             candidate_str,
             config,
             which: MetadataKey::Properties,
-            global_accept: &config.accept_properties,
-            package_accept: &config.package_properties,
         })
     };
     assert!(call(&star));
@@ -253,16 +282,13 @@ fn metadata_key_accepted_memo_does_not_leak_between_differing_candidate_iuse() {
             properties: value.to_string(),
             ..candidate("1.0", &["amd64"])
         };
-        metadata_key_accepted(MetadataKeyAcceptedArgs {
-            value_str: &c.properties,
+        metadata_key_accepted(&MetadataKeyArgs {
             candidate: &c,
             category: "dev-libs",
             package: "memoiuse",
             candidate_str,
             config: &config,
             which: MetadataKey::Properties,
-            global_accept: &config.accept_properties,
-            package_accept: &config.package_properties,
         })
     };
     // IUSE="+test" enables the flag through its own default marker, so
@@ -293,36 +319,18 @@ fn metadata_key_accepted_memo_hits_on_a_repeat_and_separates_metadata_keys() {
         ..candidate("1.0", &["amd64"])
     };
     let candidate_str = "dev-libs/memokey-1.0:0/0::test";
-    let call =
-        |which: MetadataKey, value: &str, global: &[String], package: &[(String, Vec<String>)]| {
-            metadata_key_accepted(MetadataKeyAcceptedArgs {
-                value_str: value,
-                candidate: &c,
-                category: "dev-libs",
-                package: "memokey",
-                candidate_str,
-                config: &config,
-                which,
-                global_accept: global,
-                package_accept: package,
-            })
-        };
-    let properties = || {
-        call(
-            MetadataKey::Properties,
-            &c.properties,
-            &config.accept_properties,
-            &config.package_properties,
-        )
+    let call = |which: MetadataKey| {
+        metadata_key_accepted(&MetadataKeyArgs {
+            candidate: &c,
+            category: "dev-libs",
+            package: "memokey",
+            candidate_str,
+            config: &config,
+            which,
+        })
     };
-    let restrict = || {
-        call(
-            MetadataKey::Restrict,
-            &c.restrict,
-            &config.accept_restrict,
-            &config.package_accept_restrict,
-        )
-    };
+    let properties = || call(MetadataKey::Properties);
+    let restrict = || call(MetadataKey::Restrict);
 
     let before = metadata_key_accepted_uncached_calls();
     assert!(properties());
@@ -526,9 +534,8 @@ fn package_accept_keywords_dash_star_clears_every_globally_accepted_keyword() {
 }
 
 #[test]
-fn package_accept_keywords_entries_fold_in_source_order() {
-    // Entries fold in file / profile-chain order: a later `-amd64`
-    // revoke wins over an earlier grant, whatever the specificity.
+fn package_accept_keywords_more_specific_entry_wins_and_ties_keep_line_order() {
+    // The more specific atom is applied last and wins whatever its line.
     let config = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),
         package_accept_keywords: vec![
@@ -540,20 +547,43 @@ fn package_accept_keywords_entries_fold_in_source_order() {
         ],
         ..Default::default()
     };
-    // Both entries match 2.0; the later `-amd64` wins -> revoked.
-    assert!(!is_visible(
+    assert!(is_visible(
         &candidate("2.0", &["amd64"]),
         "dev-libs",
         "regrant",
         &config
     ));
-    // Reverse the order: the later `amd64` grant wins -> visible.
-    let config_rev = portage_profile::Config {
+    // Equal specificity keeps line order: the later `-amd64` wins -> revoked,
+    // and swapping the lines makes the later grant win -> visible.
+    let equal_off = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),
         package_accept_keywords: vec![
-            ("dev-libs/regrant".to_string(), vec!["-amd64".to_string()]),
             (
-                "=dev-libs/regrant-2.0".to_string(),
+                ">=dev-libs/regrant-1".to_string(),
+                vec!["amd64".to_string()],
+            ),
+            (
+                "<=dev-libs/regrant-3".to_string(),
+                vec!["-amd64".to_string()],
+            ),
+        ],
+        ..Default::default()
+    };
+    assert!(!is_visible(
+        &candidate("2.0", &["amd64"]),
+        "dev-libs",
+        "regrant",
+        &equal_off
+    ));
+    let equal_on = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        package_accept_keywords: vec![
+            (
+                "<=dev-libs/regrant-3".to_string(),
+                vec!["-amd64".to_string()],
+            ),
+            (
+                ">=dev-libs/regrant-1".to_string(),
                 vec!["amd64".to_string()],
             ),
         ],
@@ -563,7 +593,7 @@ fn package_accept_keywords_entries_fold_in_source_order() {
         &candidate("2.0", &["amd64"]),
         "dev-libs",
         "regrant",
-        &config_rev
+        &equal_on
     ));
 }
 

@@ -47,8 +47,8 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::Path;
 
 use crate::{
-    BlockerSatisfiedBy, CandidateSource, CircularDepChild, GraphEntry, PretendOutcome, RepoConfig,
-    RootCp, VisibilityProvenance, all_installed_packages, read_vdb_flag_set, read_vdb_slot,
+    BlockerSatisfiedBy, CircularDepChild, GraphEntry, PretendOutcome, RepoConfig, RootCp,
+    all_installed_packages, read_vdb_flag_set, read_vdb_slot,
 };
 
 /// The version a `GraphEntry` resolves to, whatever its outcome.

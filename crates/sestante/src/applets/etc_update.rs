@@ -88,8 +88,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
-    let dirs = cfgprotect::protect_dirs(&p.pos);
-    let masks_effective = cfgprotect::mask_dirs(&masks);
+    let protect = match cfgprotect::protect_settings(common, &p.pos, &masks) {
+        Ok(settings) => settings,
+        Err(e) => return fail(err, &e),
+    };
+    let dirs = protect.dirs;
+    let masks_effective = protect.masks;
     let verbose = p.has(&["v", "verbose"]);
     // Portage: /usr/sbin/etc-update, the `if ${VERBOSE}` settings dump.
     // Here stderr, so stdout and `--json` stay parseable; printed before the

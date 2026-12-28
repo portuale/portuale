@@ -149,7 +149,7 @@ pub(crate) fn print_tree(args: PrintTreeArgs<'_>) -> Vec<(usize, bool)> {
                 && blocker_row_disposition(entries, root, owner, b, &kept_alt)
                     != BlockerRowDisposition::Trailing
             {
-                replacement_entry_index(entries, b)
+                b.replacement_in(entries)
             } else {
                 None
             };
@@ -407,7 +407,7 @@ pub(crate) fn render_tree_rows(args: RenderTreeRowsArgs<'_>) -> Vec<(usize, bool
                             owner_entry.package,
                             entry_display_version(owner_entry)
                         ),
-                        !quiet,
+                        RowLayout::new(quiet, false),
                         &indent,
                         color,
                         &entries[owner].blockers[index],

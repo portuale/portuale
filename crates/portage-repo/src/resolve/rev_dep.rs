@@ -257,6 +257,8 @@ pub(crate) struct MergeUseChangedVsInstalledArgs<'a> {
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
     pub(crate) version: &'a str,
+    /// The installed version whose vdb flags the merge is compared with.
+    pub(crate) installed_version: &'a str,
     pub(crate) gate: CategoryGate<'a>,
 }
 
@@ -272,11 +274,12 @@ pub(crate) fn merge_use_changed_vs_installed(
         category,
         package,
         version,
+        installed_version,
         gate,
     } = args;
     let (merge_use, merge_iuse) = merge_use_state(gate, config, category, package, version)?;
-    let inst_use = read_vdb_flag_set(root, category, package, version, "USE");
-    let inst_iuse = read_vdb_flag_set(root, category, package, version, "IUSE");
+    let inst_use = read_vdb_flag_set(root, category, package, installed_version, "USE");
+    let inst_iuse = read_vdb_flag_set(root, category, package, installed_version, "IUSE");
     if merge_iuse != inst_iuse {
         return Some(true);
     }
@@ -395,120 +398,22 @@ pub(crate) fn reverse_dependency_scan(
         root_deps_running_root,
         gate,
     } = args;
-    // (`cat/pkg`, slot) -> candidate string this run would install.
-    let mut upgrading: HashMap<((String, String), String), (String, bool)> = HashMap::new();
-    let mut being_replaced: HashSet<(String, String)> = HashSet::new();
-    // No-op top-level arguments (not digraph nodes).
-    let mut already_installed_top_level: HashSet<(String, String)> = HashSet::new();
-    // Removed consumers cannot veto their own blocker's upgrade.
-    let mut being_removed: HashSet<(String, String)> = HashSet::new();
-    // Every `cat/pkg` walked this pass (in-graph reachability).
-    let mut graph_cps: HashSet<(String, String)> = HashSet::new();
-    // (`cat/pkg`, slot) -> USE-reinstall merge state (complete mode only).
-    let mut use_breaks: HashMap<((String, String), String), UseBreakSource> = HashMap::new();
-    for e in entries {
-        let cp = (e.category.clone(), e.package.clone());
-        graph_cps.insert(cp.clone());
-        if merge_bound_cpv(e).is_some() {
-            being_replaced.insert(cp.clone());
-        }
-        if matches!(e.outcome, PretendOutcome::Uninstall { .. }) {
-            being_removed.insert(cp.clone());
-        }
-        if matches!(e.outcome, PretendOutcome::AlreadyInstalled { .. })
-            && top_level_cps.contains(&cp)
-        {
-            already_installed_top_level.insert(cp.clone());
-        }
-        if complete
-            && let PretendOutcome::Reinstall {
-                version,
-                slot_changed: false,
-                ..
-            } = &e.outcome
-            && let Some((merge_use, merge_iuse)) =
-                merge_use_state(gate, config, &e.category, &e.package, version)
-            && merge_use_changed_vs_installed(MergeUseChangedVsInstalledArgs {
-                root,
-                config,
-                category: &e.category,
-                package: &e.package,
-                version,
-                gate,
-            })
-            .unwrap_or(false)
-        {
-            let slot = e.slot.clone().unwrap_or_else(|| "0".to_string());
-            use_breaks.insert(
-                (cp.clone(), slot.clone()),
-                UseBreakSource {
-                    reinstall: selective || !top_level_cps.contains(&cp),
-                    candidate: format!(
-                        // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
-                        "{}/{}-{version}:{slot}/{}::{}",
-                        e.category,
-                        e.package,
-                        e.sub_slot.as_deref().unwrap_or("0"),
-                        e.repo_name.as_deref().unwrap_or_default()
-                    ),
-                    merge_use,
-                    merge_iuse,
-                },
-            );
-        }
-        // An upgrade's own USE can break an installed consumer's `[use]` dep too:
-        // the installed instance it still matches is pulled back in, a slot conflict.
-        // Portage: depgraph.py, _complete_graph (8807-8834)
-        if complete
-            && let PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } =
-                &e.outcome
-            && let Some((merge_use, merge_iuse)) =
-                merge_use_state(gate, config, &e.category, &e.package, to)
-        {
-            let slot = e.slot.clone().unwrap_or_else(|| "0".to_string());
-            use_breaks
-                .entry((cp.clone(), slot.clone()))
-                .or_insert(UseBreakSource {
-                    reinstall: false,
-                    candidate: format!(
-                        // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
-                        "{}/{}-{to}:{slot}/{}::{}",
-                        e.category,
-                        e.package,
-                        e.sub_slot.as_deref().unwrap_or("0"),
-                        e.repo_name.as_deref().unwrap_or_default()
-                    ),
-                    merge_use,
-                    merge_iuse,
-                });
-        }
-        let (to, reinstall_slot_change) = match &e.outcome {
-            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => {
-                (to, false)
-            }
-            PretendOutcome::Reinstall {
-                version,
-                slot_changed: true,
-                ..
-            } => (version, true),
-            _ => continue,
-        };
-        upgrading.insert(
-            (cp, e.slot.clone().unwrap_or_else(|| "0".to_string())),
-            (
-                format!(
-                    // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
-                    "{}/{}-{to}:{}/{}::{}",
-                    e.category,
-                    e.package,
-                    e.slot.as_deref().unwrap_or("0"),
-                    e.sub_slot.as_deref().unwrap_or("0"),
-                    e.repo_name.as_deref().unwrap_or_default()
-                ),
-                reinstall_slot_change,
-            ),
-        );
-    }
+    let ReverseScanTargets {
+        upgrading,
+        being_replaced,
+        already_installed_top_level,
+        being_removed,
+        graph_cps,
+        use_breaks,
+    } = collect_reverse_scan_targets(CollectReverseScanTargetsArgs {
+        root,
+        entries,
+        complete,
+        selective,
+        top_level_cps,
+        config,
+        gate,
+    });
     if upgrading.is_empty() && use_breaks.is_empty() {
         return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     }
@@ -525,7 +430,7 @@ pub(crate) fn reverse_dependency_scan(
     let mut report: Vec<RevDepPin> = Vec::new();
     let mut merge_parents: Vec<RevDepPin> = Vec::new();
     // Per-pass `Effective`-layer cache (one overlay per instance).
-    let mut meta_memo: MetaMemo = HashMap::new();
+    let meta_memo: MetaMemo = HashMap::new();
     let or_scan = OrScan {
         portage_complete,
         installed_walked,
@@ -556,159 +461,36 @@ pub(crate) fn reverse_dependency_scan(
         excluded,
     };
     let with_report_rows = portage_complete && !report_reachable.is_empty();
-    // `leaked` is read only for a virtual the scans below visit.
-    let wanted_virtuals: HashSet<(String, String)> = all_installed_packages(root)
-        .iter()
-        .filter(|c| {
-            c.category == "virtual"
-                && (consumer_in_scope(&scope, c)
-                    || (with_report_rows && consumer_in_scope(&report_scope, c)))
-        })
-        .map(|c| (c.category.clone(), c.package.clone()))
-        .collect();
-    let leaked = if or_scan.portage_complete || !installed_walked.is_empty() {
-        sibling_virtual_leaks(SiblingVirtualLeaksArgs {
-            scan: &or_scan,
-            deps: DepSource {
-                root,
-                gate,
-                dep_keys,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-            },
-            meta_memo: &mut meta_memo,
-            in_scope: &|c: &InstalledPackage| consumer_in_scope(&scope, c),
-            wanted_virtuals: &wanted_virtuals,
-            entries,
-            root,
-            config,
-            gate,
-        })
-    } else {
-        HashMap::new()
-    };
-    // The `||`-selected arms (never plain atoms) of every in-scope kept
-    // virtual: the seed feed owns virtual fall-throughs, so a selected arm
-    // constrains the merge only when the version it contradicts is forced.
-    // Covers a sibling's Q19 leak too (the leaked arm
-    // was selected by some in-scope kept virtual).
-    // Portage: depgraph.py, _slot_operator_check_reverse_dependencies.
-    let mut virt_selected: HashSet<String> = HashSet::new();
-    {
-        let mut pre_memo: MetaMemo = HashMap::new();
-        for consumer in all_installed_packages(root).iter() {
-            if consumer.category != "virtual" || !consumer_in_scope(&scope, consumer) {
-                continue;
-            }
-            let deps = consumer_deps(
-                DepSource {
-                    root,
-                    gate,
-                    dep_keys,
-                    dynamic_deps,
-                    ignore_built_slot_operator_deps,
-                },
-                &mut pre_memo,
-                &consumer.category,
-                &consumer.package,
-                &consumer.version,
-            );
-            for (_, depstr) in &deps.strings {
-                if !depstr.contains("||") {
-                    continue;
-                }
-                let Some(split) = split_or_groups(depstr, &deps.use_flags) else {
-                    continue;
-                };
-                if split.is_flat() {
-                    continue;
-                }
-                if let Some(sel) = consumer_or_arms(ConsumerOrArmsArgs {
-                    scan: &or_scan,
-                    consumer,
-                    split: &split,
-                    use_flags: &deps.use_flags,
-                    entries,
-                    root,
-                    config,
-                    gate,
-                }) {
-                    virt_selected.extend(
-                        split
-                            .groups()
-                            .iter()
-                            .flat_map(|(_, atoms)| atoms.iter())
-                            .filter(|a| sel.contains(*a) && !split.plain_atoms().contains(*a))
-                            .cloned(),
-                    );
-                }
-            }
-        }
-    }
-    // Each consumer's pins depend on that consumer alone (every output key
-    // carries it), so the consumers are scanned on all cores and the pieces
-    // joined; the sorts and dedups below make the join order irrelevant.
-    let everyone = all_installed_packages(root);
-    let walked: Vec<&InstalledPackage> = everyone.iter().collect();
-    let scan_one = |consumer: &InstalledPackage,
-                    scope: &ConsumerScope<'_>,
-                    report_only: bool,
-                    local: &mut ScanLocal| {
-        let _ = constraints_from_consumer(ConstraintsFromConsumerArgs {
-            consumer,
-            scope,
-            or_scan: &or_scan,
-            leaked: &leaked,
-            entries,
-            config,
-            root,
-            dep_keys,
-            dynamic_deps,
-            ignore_built_slot_operator_deps,
-            meta_memo: &mut local.meta_memo,
-            upgrading: &upgrading,
-            use_breaks: &use_breaks,
-            seen: &mut local.seen,
-            built_seen: &mut local.built_seen,
-            dropped: &mut local.dropped,
-            report: &mut local.report,
-            merge_parents: &mut local.merge_parents,
-            portage_complete,
-            report_only,
-            hard_want,
-            enforced: &mut local.enforced,
-            gate,
-            virt_selected: &virt_selected,
-            or_memo: &mut local.or_memo,
-        });
-    };
-    let mut unwalked: Vec<&InstalledPackage> = Vec::new();
-    // Portage's "Record missed updates" tail takes the parent atoms of every
-    // consumer the *completed* graph contains, including consumers this pass never
-    // walked into (depgraph.py:2107-2121). They are report-only: the analysis below
-    // never feeds `enforced`/`dropped`, so no merge decision can move.
-
-    if with_report_rows {
-        unwalked = walked
-            .iter()
-            .copied()
-            .filter(|c| !consumer_in_scope(&scope, c) && consumer_in_scope(&report_scope, c))
-            .collect();
-    }
-    let jobs: Vec<(&InstalledPackage, bool)> = walked
-        .iter()
-        .map(|c| (*c, false))
-        .chain(unwalked.iter().map(|c| (*c, true)))
-        .collect();
-    let parts = crate::resolve::par::for_each_job(
-        &jobs,
-        usize::MAX,
-        || ScanLocal::warm(&meta_memo),
-        |&(consumer, report_only), local| {
-            let which = if report_only { &report_scope } else { &scope };
-            scan_one(consumer, which, report_only, local);
-        },
-    );
+    let virt_selected = collect_virt_selected(CollectVirtSelectedArgs {
+        root,
+        entries,
+        scope: &scope,
+        or_scan: &or_scan,
+        config,
+        gate,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    });
+    let parts = scan_installed_consumers(ScanInstalledConsumersArgs {
+        root,
+        scope: &scope,
+        report_scope: &report_scope,
+        with_report_rows,
+        or_scan: &or_scan,
+        entries,
+        config,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        meta_memo: &meta_memo,
+        upgrading: &upgrading,
+        use_breaks: &use_breaks,
+        portage_complete,
+        hard_want,
+        gate,
+        virt_selected: &virt_selected,
+    });
     let mut built_seen: BuiltSeenMap = HashMap::new();
     for part in parts {
         enforced.extend(part.enforced);
@@ -742,13 +524,399 @@ pub(crate) fn reverse_dependency_scan(
     (enforced, dropped, report, merge_parents)
 }
 
+/// Arguments for collecting the reverse-dependency scan targets.
+struct CollectReverseScanTargetsArgs<'a> {
+    root: &'a Path,
+    entries: &'a [GraphEntry],
+    complete: bool,
+    selective: bool,
+    top_level_cps: &'a HashSet<(String, String)>,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+}
+
+/// The packages and USE breaks the reverse-dependency scan inspects.
+struct ReverseScanTargets {
+    upgrading: UpgradingMap,
+    being_replaced: HashSet<(String, String)>,
+    already_installed_top_level: HashSet<(String, String)>,
+    being_removed: HashSet<(String, String)>,
+    graph_cps: HashSet<(String, String)>,
+    use_breaks: HashMap<((String, String), String), UseBreakSource>,
+}
+
+/// Collect the scan's upgrading packages and complete-mode USE breaks.
+fn collect_reverse_scan_targets(args: CollectReverseScanTargetsArgs<'_>) -> ReverseScanTargets {
+    let CollectReverseScanTargetsArgs {
+        root,
+        entries,
+        complete,
+        selective,
+        top_level_cps,
+        config,
+        gate,
+    } = args;
+    // (`cat/pkg`, slot) -> candidate string this run would install.
+    let mut upgrading: HashMap<((String, String), String), (String, bool)> = HashMap::new();
+    let mut being_replaced: HashSet<(String, String)> = HashSet::new();
+    // No-op top-level arguments (not digraph nodes).
+    let mut already_installed_top_level: HashSet<(String, String)> = HashSet::new();
+    // Removed consumers cannot veto their own blocker's upgrade.
+    let mut being_removed: HashSet<(String, String)> = HashSet::new();
+    // Every `cat/pkg` walked this pass (in-graph reachability).
+    let mut graph_cps: HashSet<(String, String)> = HashSet::new();
+    // (`cat/pkg`, slot) -> USE-reinstall merge state (complete mode only).
+    let mut use_breaks: HashMap<((String, String), String), UseBreakSource> = HashMap::new();
+    for e in entries {
+        let cp = (e.category.clone(), e.package.clone());
+        graph_cps.insert(cp.clone());
+        if merge_bound_cpv(e).is_some() {
+            being_replaced.insert(cp.clone());
+        }
+        if matches!(e.outcome, PretendOutcome::Uninstall { .. }) {
+            being_removed.insert(cp.clone());
+        }
+        if matches!(e.outcome, PretendOutcome::AlreadyInstalled { .. })
+            && top_level_cps.contains(&cp)
+        {
+            already_installed_top_level.insert(cp.clone());
+        }
+        record_entry_use_breaks(RecordEntryUseBreaksArgs {
+            root,
+            e,
+            cp: &cp,
+            complete,
+            selective,
+            top_level_cps,
+            config,
+            gate,
+            use_breaks: &mut use_breaks,
+        });
+        let (to, reinstall_slot_change) = match &e.outcome {
+            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => {
+                (to, false)
+            }
+            PretendOutcome::Reinstall {
+                version,
+                slot_changed: true,
+                ..
+            } => (version, true),
+            _ => continue,
+        };
+        upgrading.insert(
+            (cp, e.slot.clone().unwrap_or_else(|| "0".to_string())),
+            (
+                format!(
+                    // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
+                    "{}/{}-{to}:{}/{}::{}",
+                    e.category,
+                    e.package,
+                    e.slot.as_deref().unwrap_or("0"),
+                    e.sub_slot.as_deref().unwrap_or("0"),
+                    e.repo_name.as_deref().unwrap_or_default()
+                ),
+                reinstall_slot_change,
+            ),
+        );
+    }
+    ReverseScanTargets {
+        upgrading,
+        being_replaced,
+        already_installed_top_level,
+        being_removed,
+        graph_cps,
+        use_breaks,
+    }
+}
+
+/// Arguments for recording one entry's complete-mode USE breaks.
+struct RecordEntryUseBreaksArgs<'a, 'b> {
+    root: &'a Path,
+    e: &'a GraphEntry,
+    cp: &'a (String, String),
+    complete: bool,
+    selective: bool,
+    top_level_cps: &'a HashSet<(String, String)>,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'b>,
+    use_breaks: &'a mut HashMap<((String, String), String), UseBreakSource>,
+}
+
+/// Record the USE-break merge sources an entry contributes in complete mode.
+fn record_entry_use_breaks(args: RecordEntryUseBreaksArgs<'_, '_>) {
+    let RecordEntryUseBreaksArgs {
+        root,
+        e,
+        cp,
+        complete,
+        selective,
+        top_level_cps,
+        config,
+        gate,
+        use_breaks,
+    } = args;
+    if complete
+        && let PretendOutcome::Reinstall {
+            version,
+            slot_changed: false,
+            ..
+        } = &e.outcome
+        && let Some((merge_use, merge_iuse)) =
+            merge_use_state(gate, config, &e.category, &e.package, version)
+        && merge_use_changed_vs_installed(MergeUseChangedVsInstalledArgs {
+            root,
+            config,
+            category: &e.category,
+            package: &e.package,
+            version,
+            installed_version: version,
+            gate,
+        })
+        .unwrap_or(false)
+    {
+        let slot = e.slot.clone().unwrap_or_else(|| "0".to_string());
+        use_breaks.insert(
+            ((*cp).clone(), slot.clone()),
+            UseBreakSource {
+                reinstall: selective || !top_level_cps.contains(cp),
+                candidate: format!(
+                    // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
+                    "{}/{}-{version}:{slot}/{}::{}",
+                    e.category,
+                    e.package,
+                    e.sub_slot.as_deref().unwrap_or("0"),
+                    e.repo_name.as_deref().unwrap_or_default()
+                ),
+                merge_use,
+                merge_iuse,
+            },
+        );
+    }
+    // An upgrade's own USE can break an installed consumer's `[use]` dep too:
+    // the installed instance it still matches is pulled back in, a slot conflict.
+    // Portage: depgraph.py, _complete_graph (8807-8834)
+    if complete
+        && let PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } =
+            &e.outcome
+        && let Some((merge_use, merge_iuse)) =
+            merge_use_state(gate, config, &e.category, &e.package, to)
+    {
+        let slot = e.slot.clone().unwrap_or_else(|| "0".to_string());
+        use_breaks
+            .entry(((*cp).clone(), slot.clone()))
+            .or_insert(UseBreakSource {
+                reinstall: false,
+                candidate: format!(
+                    // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
+                    "{}/{}-{to}:{slot}/{}::{}",
+                    e.category,
+                    e.package,
+                    e.sub_slot.as_deref().unwrap_or("0"),
+                    e.repo_name.as_deref().unwrap_or_default()
+                ),
+                merge_use,
+                merge_iuse,
+            });
+    }
+}
+
+/// Arguments for the kept-virtual `||` selection pre-pass.
+struct CollectVirtSelectedArgs<'a, 'b> {
+    root: &'a Path,
+    entries: &'a [GraphEntry],
+    scope: &'a ConsumerScope<'a>,
+    or_scan: &'a OrScan<'b>,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+    dep_keys: &'a [&'a str],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+}
+
+/// Collect the `||` arms selected by in-scope kept virtuals.
+fn collect_virt_selected(args: CollectVirtSelectedArgs<'_, '_>) -> HashSet<String> {
+    let CollectVirtSelectedArgs {
+        root,
+        entries,
+        scope,
+        or_scan,
+        config,
+        gate,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    } = args;
+    // The `||`-selected arms (never plain atoms) of every in-scope kept
+    // virtual: the seed feed owns virtual fall-throughs, so a selected arm
+    // constrains the merge only when the version it contradicts is forced.
+    // Portage: depgraph.py, _slot_operator_check_reverse_dependencies.
+    let mut virt_selected: HashSet<String> = HashSet::new();
+    {
+        let mut pre_memo: MetaMemo = HashMap::new();
+        for consumer in all_installed_packages(root).iter() {
+            if consumer.category != "virtual" || !consumer_in_scope(scope, consumer) {
+                continue;
+            }
+            let deps = consumer_deps(
+                DepSource {
+                    root,
+                    gate,
+                    dep_keys,
+                    dynamic_deps,
+                    ignore_built_slot_operator_deps,
+                },
+                &mut pre_memo,
+                &consumer.category,
+                &consumer.package,
+                &consumer.version,
+            );
+            for (_, depstr) in &deps.strings {
+                if !depstr.contains("||") {
+                    continue;
+                }
+                let Some(split) = split_or_groups(depstr, &deps.use_flags) else {
+                    continue;
+                };
+                if split.is_flat() {
+                    continue;
+                }
+                if let Some(sel) = consumer_or_arms(ConsumerOrArmsArgs {
+                    scan: or_scan,
+                    consumer,
+                    split: &split,
+                    use_flags: &deps.use_flags,
+                    entries,
+                    root,
+                    config,
+                    gate,
+                }) {
+                    virt_selected.extend(
+                        split
+                            .groups()
+                            .iter()
+                            .flat_map(|(_, atoms)| atoms.iter())
+                            .filter(|a| sel.contains(*a) && !split.plain_atoms().contains(*a))
+                            .cloned(),
+                    );
+                }
+            }
+        }
+    }
+    virt_selected
+}
+
+/// Arguments for scanning every installed consumer of the reverse-dependency set.
+struct ScanInstalledConsumersArgs<'a, 'b> {
+    root: &'a Path,
+    scope: &'a ConsumerScope<'a>,
+    report_scope: &'a ConsumerScope<'a>,
+    with_report_rows: bool,
+    or_scan: &'a OrScan<'b>,
+    entries: &'a [GraphEntry],
+    config: &'a portage_profile::Config,
+    dep_keys: &'a [&'a str],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+    meta_memo: &'a MetaMemo,
+    upgrading: &'a UpgradingMap,
+    use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
+    portage_complete: bool,
+    hard_want: &'a HashMap<(String, String), Vec<String>>,
+    gate: CategoryGate<'a>,
+    virt_selected: &'a HashSet<String>,
+}
+
+/// Run the per-consumer reverse-dependency scan on all cores.
+fn scan_installed_consumers(args: ScanInstalledConsumersArgs<'_, '_>) -> Vec<ScanLocal> {
+    let ScanInstalledConsumersArgs {
+        root,
+        scope,
+        report_scope,
+        with_report_rows,
+        or_scan,
+        entries,
+        config,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        meta_memo,
+        upgrading,
+        use_breaks,
+        portage_complete,
+        hard_want,
+        gate,
+        virt_selected,
+    } = args;
+    // Each consumer's pins depend on that consumer alone (every output key
+    // carries it), so the consumers are scanned on all cores and the pieces
+    // joined; the sorts and dedups below make the join order irrelevant.
+    let everyone = all_installed_packages(root);
+    let walked: Vec<&InstalledPackage> = everyone.iter().collect();
+    let scan_one = |consumer: &InstalledPackage,
+                    scope: &ConsumerScope<'_>,
+                    report_only: bool,
+                    local: &mut ScanLocal| {
+        let _ = constraints_from_consumer(ConstraintsFromConsumerArgs {
+            consumer,
+            scope,
+            or_scan,
+            entries,
+            config,
+            root,
+            dep_keys,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            meta_memo: &mut local.meta_memo,
+            upgrading,
+            use_breaks,
+            seen: &mut local.seen,
+            built_seen: &mut local.built_seen,
+            dropped: &mut local.dropped,
+            report: &mut local.report,
+            merge_parents: &mut local.merge_parents,
+            portage_complete,
+            report_only,
+            hard_want,
+            enforced: &mut local.enforced,
+            gate,
+            virt_selected,
+            or_memo: &mut local.or_memo,
+        });
+    };
+    let mut unwalked: Vec<&InstalledPackage> = Vec::new();
+    // Portage's "Record missed updates" tail takes the parent atoms of every
+    // consumer the *completed* graph contains, including consumers this pass never
+    // walked into (depgraph.py:2107-2121). They are report-only: the analysis below
+    // never feeds `enforced`/`dropped`, so no merge decision can move.
+
+    if with_report_rows {
+        unwalked = walked
+            .iter()
+            .copied()
+            .filter(|c| !consumer_in_scope(scope, c) && consumer_in_scope(report_scope, c))
+            .collect();
+    }
+    let jobs: Vec<(&InstalledPackage, bool)> = walked
+        .iter()
+        .map(|c| (*c, false))
+        .chain(unwalked.iter().map(|c| (*c, true)))
+        .collect();
+    crate::resolve::par::for_each_job(
+        &jobs,
+        usize::MAX,
+        || ScanLocal::warm(meta_memo),
+        |&(consumer, report_only), local| {
+            let which = if report_only { report_scope } else { scope };
+            scan_one(consumer, which, report_only, local);
+        },
+    )
+}
+
 /// The values [`constraints_from_consumer`] reads from its caller.
 pub(crate) struct ConstraintsFromConsumerArgs<'a> {
     pub(crate) consumer: &'a InstalledPackage,
     pub(crate) scope: &'a ConsumerScope<'a>,
     pub(crate) or_scan: &'a OrScan<'a>,
-    /// Per installed virtual: the atoms a sibling's choice leaked into it.
-    pub(crate) leaked: &'a HashMap<(String, String, String), HashSet<String>>,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) root: &'a Path,
@@ -921,7 +1089,6 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         consumer,
         scope,
         or_scan,
-        leaked,
         entries,
         config,
         root,
@@ -960,11 +1127,6 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         &consumer.package,
         &consumer.version,
     );
-    let leaked_here = leaked.get(&(
-        consumer.category.clone(),
-        consumer.package.clone(),
-        consumer.version.clone(),
-    ));
     for (dep_key, depstr) in &deps.strings {
         let dep_key = &dep_key.as_str();
         let use_flags = &deps.use_flags;
@@ -990,18 +1152,13 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         // installed record selects (`dep_zapdeps`'s installed preference here, not
         // the post-merge view the walk uses): the same demotion applies.
         let demoted = if report_only {
-            let mut demoted = or_branch_vdb_deselected_set(root, depstr, use_flags);
-            if let Some(leaked) = leaked_here {
-                demoted.retain(|a| !leaked.contains(a));
-            }
-            demoted
+            or_branch_vdb_deselected_set(root, depstr, use_flags)
         } else {
             consumer_or_demotions(ConsumerOrDemotionsArgs {
                 scan: or_scan,
                 consumer,
                 depstr,
                 use_flags,
-                leaked: leaked_here,
                 entries,
                 root,
                 config,
@@ -1010,7 +1167,7 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         };
         // The non-plain `||`-group arms of a kept virtual consumer that
         // some in-scope kept virtual selected this pass (its own selection
-        // or a sibling's, via the Q19 leak); the per-atom gate decides
+        // or a sibling's); the per-atom gate decides
         // whether they constrain (forced merge) or are tolerated
         // (walk-selected merge). Plain atoms beside a group keep the old
         // path (the mixed shape).
@@ -1048,7 +1205,7 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
                 atom_str: &atom_str,
                 demoted: &demoted,
                 // A kept virtual's non-plain `||`-group arm selected by some
-                // in-scope kept virtual (own or leaked): skip only when the
+                // in-scope kept virtual: skip only when the
                 // contradicted merge is walk-selected.
                 or_selected: or_selected.contains(&atom_str),
                 post_merge,
@@ -1155,7 +1312,7 @@ pub(crate) struct ConstraintsFromAtomArgs<'a> {
     pub(crate) demoted: &'a HashSet<String>,
     /// Whether the atom is a kept virtual consumer's non-plain `||`-group
     /// arm selected by some in-scope kept virtual this pass (own selection
-    /// or a sibling's Q19 leak): the per-atom gate decides whether it
+    /// or a sibling's): the per-atom gate decides whether it
     /// constrains (forced contradicted merge) or is tolerated
     /// (walk-selected merge).
     pub(crate) or_selected: bool,
@@ -1164,7 +1321,7 @@ pub(crate) struct ConstraintsFromAtomArgs<'a> {
     pub(crate) post_merge: Option<&'a OrScan<'a>>,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) upgrading: &'a UpgradingMap,
-    pub(crate) dep_key: &'a &'a str,
+    pub(crate) dep_key: &'a str,
     pub(crate) use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
     pub(crate) use_flags: &'a HashSet<String>,
     pub(crate) consumer: &'a InstalledPackage,
@@ -1365,6 +1522,131 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         ignore_built_slot_operator_deps,
         or_memo,
     } = args;
+    let ControlFlow::Continue(probe) = probe_rev_dep_atom(ProbeRevDepAtomArgs {
+        atom_str,
+        demoted,
+        upgrading,
+        built_seen,
+        consumer,
+        config,
+        root,
+        use_flags,
+        post_merge,
+    }) else {
+        return ControlFlow::Break(());
+    };
+    let RevDepAtomProbe {
+        atom,
+        cp,
+        built_slot_op,
+        constraint,
+        verbatim_head,
+        built_conflict,
+        failing,
+    } = probe;
+    if failing.is_empty() {
+        file_no_failing_slots(FileNoFailingSlotsArgs {
+            report_only,
+            portage_complete,
+            built_slot_op,
+            upgrading,
+            cp: &cp,
+            verbatim_head,
+            consumer,
+            atom_str,
+            atom: &atom,
+            dep_key,
+            use_breaks,
+            constraint: &constraint,
+            use_flags,
+            seen,
+            report,
+            enforced,
+            dropped,
+        });
+        return ControlFlow::Break(());
+    }
+    let ControlFlow::Continue(via_holder_open) = virtual_arm_pin_gate(VirtualArmPinGateArgs {
+        or_selected,
+        consumer,
+        report_only,
+        failing: &failing,
+        upgrading,
+        cp: &cp,
+        or_memo,
+        arg_atoms,
+        entries,
+        gate,
+        config,
+        root,
+        constraint: &constraint,
+        atom_str,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    }) else {
+        return ControlFlow::Break(());
+    };
+    enforce_rev_dep_pin(EnforceRevDepPinArgs {
+        built_slot_op,
+        built_conflict,
+        failing: &failing,
+        verbatim_head,
+        constraint,
+        cp: &cp,
+        atom: &atom,
+        atom_str,
+        consumer,
+        via_holder_open,
+        seen,
+        report,
+        report_only,
+        hard_want,
+        root,
+        gate,
+        dep_key,
+        enforced,
+        dropped,
+    })
+}
+
+/// Arguments for probing one reverse-dependency atom against the save set.
+struct ProbeRevDepAtomArgs<'a> {
+    atom_str: &'a str,
+    demoted: &'a HashSet<String>,
+    upgrading: &'a UpgradingMap,
+    built_seen: &'a mut BuiltSeenMap,
+    consumer: &'a InstalledPackage,
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    use_flags: &'a HashSet<String>,
+    post_merge: Option<&'a OrScan<'a>>,
+}
+
+/// What a reverse-dependency atom has to do to the save set.
+struct RevDepAtomProbe<'a> {
+    atom: portage_dep::Atom,
+    cp: (String, String),
+    built_slot_op: bool,
+    constraint: String,
+    verbatim_head: &'a str,
+    built_conflict: bool,
+    failing: Vec<(String, bool)>,
+}
+
+/// Parse one atom and collect the save set's failing slots.
+fn probe_rev_dep_atom<'a>(args: ProbeRevDepAtomArgs<'a>) -> ControlFlow<(), RevDepAtomProbe<'a>> {
+    let ProbeRevDepAtomArgs {
+        atom_str,
+        demoted,
+        upgrading,
+        built_seen,
+        consumer,
+        config,
+        root,
+        use_flags,
+        post_merge,
+    } = args;
     let Some(atom) = parse_dep_atom(atom_str, "rev_dep") else {
         return ControlFlow::Break(());
     };
@@ -1466,22 +1748,126 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
             failing.push((slot.clone(), *reinstall_slot_change));
         }
     }
-    if failing.is_empty() {
-        // Portage's "Record missed updates" tail keeps every parent atom that
-        // does not match the skipped package, including a built `:S/SS=` atom
-        // the *kept* instance still satisfies (`depgraph.py:2107-2121`). The
-        // completed graph is where those parents come from, so the row is
-        // report-only: never a constraint, never a new mask.
-        if (report_only || (portage_complete && built_slot_op))
-            && upgrading.iter().any(|((ucp, _), (candidate, _))| {
-                *ucp == cp
-                    && portage_dep::match_from_list(verbatim_head, &[candidate.as_str()])
-                        .is_none_or(|m| m.is_empty())
-            })
-        {
+    ControlFlow::Continue(RevDepAtomProbe {
+        atom,
+        cp,
+        built_slot_op,
+        constraint,
+        verbatim_head,
+        built_conflict,
+        failing,
+    })
+}
+
+/// Arguments for filing the report and USE-break rows when no slot fails.
+struct FileNoFailingSlotsArgs<'a> {
+    report_only: bool,
+    portage_complete: bool,
+    built_slot_op: bool,
+    upgrading: &'a UpgradingMap,
+    cp: &'a (String, String),
+    verbatim_head: &'a str,
+    consumer: &'a InstalledPackage,
+    atom_str: &'a str,
+    atom: &'a portage_dep::Atom,
+    dep_key: &'a str,
+    use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
+    constraint: &'a str,
+    use_flags: &'a HashSet<String>,
+    seen: &'a mut HashSet<SeenPin>,
+    report: &'a mut Vec<RevDepPin>,
+    enforced: &'a mut Vec<RevDepPin>,
+    dropped: &'a mut Vec<RevDepPin>,
+}
+
+/// File report rows and dropped USE-break pins for a satisfied atom.
+fn file_no_failing_slots(args: FileNoFailingSlotsArgs<'_>) {
+    let FileNoFailingSlotsArgs {
+        report_only,
+        portage_complete,
+        built_slot_op,
+        upgrading,
+        cp,
+        verbatim_head,
+        consumer,
+        atom_str,
+        atom,
+        dep_key,
+        use_breaks,
+        constraint,
+        use_flags,
+        seen,
+        report,
+        enforced,
+        dropped,
+    } = args;
+    // Portage's "Record missed updates" tail keeps every parent atom that
+    // does not match the skipped package, including a built `:S/SS=` atom
+    // the *kept* instance still satisfies (`depgraph.py:2107-2121`). The
+    // completed graph is where those parents come from, so the row is
+    // report-only: never a constraint, never a new mask.
+    if (report_only || (portage_complete && built_slot_op))
+        && upgrading.iter().any(|((ucp, _), (candidate, _))| {
+            *ucp == *cp
+                && portage_dep::match_from_list(verbatim_head, &[candidate.as_str()])
+                    .is_none_or(|m| m.is_empty())
+        })
+    {
+        let pin = RevDepPin {
+            cp: cp.clone(),
+            atom: verbatim_head.to_string(),
+            raw_atom: atom_str.to_string(),
+            built_render: Vec::new(),
+            consumer: (
+                consumer.category.clone(),
+                consumer.package.clone(),
+                consumer.version.clone(),
+            ),
+            holder_open: false,
+        };
+        if !report.contains(&pin) {
+            report.push(pin);
+        }
+    }
+    // A same-version USE-change reinstall can still break the `[use]`
+    // bound: such a pin is dropped for the residual report, never
+    // enforced. The stripped probe must still hold the merge;
+    // built pins and build-time keys stay out.
+    let use_deps = atom.use_deps.clone().unwrap_or_default();
+    if !use_deps.is_empty() && !is_build_time_dep_key(dep_key) && !built_slot_op {
+        let pin_slot = atom.slot.as_deref();
+        let mut broken = false;
+        let mut holds_back = false;
+        for ((ucp, uslot), source) in use_breaks {
+            if *ucp != *cp {
+                continue;
+            }
+            if pin_slot.is_some_and(|ps| ps != uslot.as_str()) {
+                continue;
+            }
+            if portage_dep::match_from_list(constraint, &[source.candidate.as_str()])
+                .is_none_or(|m| m.is_empty())
+            {
+                continue;
+            }
+            if portage_dep::use_deps_violated(
+                &use_deps,
+                use_flags,
+                &source.merge_use,
+                &source.merge_iuse,
+            ) {
+                broken = true;
+                holds_back = source.reinstall;
+                break;
+            }
+        }
+        if broken {
+            // The pin carries parent-USE-evaluated text.
+            let evaluated = portage_dep::evaluate_atom_conditionals(atom_str, use_flags)
+                .unwrap_or_else(|| atom_str.to_string());
             let pin = RevDepPin {
                 cp: cp.clone(),
-                atom: verbatim_head.to_string(),
+                atom: evaluated,
                 raw_atom: atom_str.to_string(),
                 built_render: Vec::new(),
                 consumer: (
@@ -1491,72 +1877,62 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
                 ),
                 holder_open: false,
             };
-            if !report.contains(&pin) {
-                report.push(pin);
-            }
-        }
-        // A same-version USE-change reinstall can still break the `[use]`
-        // bound: such a pin is dropped for the residual report, never
-        // enforced. The stripped probe must still hold the merge;
-        // built pins and build-time keys stay out.
-        let use_deps = atom.use_deps.clone().unwrap_or_default();
-        if !use_deps.is_empty() && !is_build_time_dep_key(dep_key) && !built_slot_op {
-            let pin_slot = atom.slot.as_deref();
-            let mut broken = false;
-            let mut holds_back = false;
-            for ((ucp, uslot), source) in use_breaks {
-                if *ucp != cp {
-                    continue;
-                }
-                if pin_slot.is_some_and(|ps| ps != uslot.as_str()) {
-                    continue;
-                }
-                if portage_dep::match_from_list(constraint.as_str(), &[source.candidate.as_str()])
-                    .is_none_or(|m| m.is_empty())
-                {
-                    continue;
-                }
-                if portage_dep::use_deps_violated(
-                    &use_deps,
-                    use_flags,
-                    &source.merge_use,
-                    &source.merge_iuse,
-                ) {
-                    broken = true;
-                    holds_back = source.reinstall;
-                    break;
-                }
-            }
-            if broken {
-                // The pin carries parent-USE-evaluated text.
-                let evaluated = portage_dep::evaluate_atom_conditionals(atom_str, use_flags)
-                    .unwrap_or_else(|| atom_str.to_string());
-                let pin = RevDepPin {
-                    cp: cp.clone(),
-                    atom: evaluated,
-                    raw_atom: atom_str.to_string(),
-                    built_render: Vec::new(),
-                    consumer: (
-                        consumer.category.clone(),
-                        consumer.package.clone(),
-                        consumer.version.clone(),
-                    ),
-                    holder_open: false,
-                };
-                if seen.insert((pin.cp.clone(), pin.atom.clone(), pin.consumer.clone())) {
-                    if report_only {
-                        report.push(pin);
-                    } else if holds_back {
-                        enforced.push(pin);
-                    } else {
-                        dropped.push(pin);
-                    }
+            if seen.insert((pin.cp.clone(), pin.atom.clone(), pin.consumer.clone())) {
+                if report_only {
+                    report.push(pin);
+                } else if holds_back {
+                    enforced.push(pin);
+                } else {
+                    dropped.push(pin);
                 }
             }
         }
-        return ControlFlow::Break(());
     }
-    // A kept virtual's `||`-selected arm (own or leaked) constrains the
+}
+
+/// Arguments for the virtual-arm enforcement gate of one atom.
+struct VirtualArmPinGateArgs<'a> {
+    or_selected: bool,
+    consumer: &'a InstalledPackage,
+    report_only: bool,
+    failing: &'a [(String, bool)],
+    upgrading: &'a UpgradingMap,
+    cp: &'a (String, String),
+    or_memo: &'a mut OrSelectedMemo,
+    arg_atoms: &'a [String],
+    entries: &'a [GraphEntry],
+    gate: CategoryGate<'a>,
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    constraint: &'a str,
+    atom_str: &'a str,
+    dep_keys: &'a [&'a str],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+}
+
+/// Decide whether a kept virtual's selected arm enforces or tolerates.
+fn virtual_arm_pin_gate(args: VirtualArmPinGateArgs<'_>) -> ControlFlow<(), bool> {
+    let VirtualArmPinGateArgs {
+        or_selected,
+        consumer,
+        report_only,
+        failing,
+        upgrading,
+        cp,
+        or_memo,
+        arg_atoms,
+        entries,
+        gate,
+        config,
+        root,
+        constraint,
+        atom_str,
+        dep_keys,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+    } = args;
+    // A kept virtual's `||`-selected arm constrains the
     // merge only when a version it contradicts is forced by a versioned
     // requirement: a top-level request atom or a merge-bound entry's dep
     // matching only that version (Q19: xpull-2's `=5.44*` forces the
@@ -1606,7 +1982,7 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         let holder_open = !forced
             && *or_memo
                 .holder_open
-                .entry((cp.clone(), constraint.clone(), atom_str.to_string()))
+                .entry((cp.clone(), constraint.to_string(), atom_str.to_string()))
                 .or_insert_with(|| {
                     holder_enforce_open(HolderEnforceOpenArgs {
                         root,
@@ -1614,10 +1990,10 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
                         dep_keys,
                         dynamic_deps,
                         ignore_built_slot_operator_deps,
-                        pin_cp: &cp,
-                        pin_text: constraint.as_str(),
+                        pin_cp: cp,
+                        pin_text: constraint,
                         raw_text: atom_str,
-                        breaking_slots: &breaking_candidate_slots(gate, &cp, &breaking),
+                        breaking_slots: &breaking_candidate_slots(gate, cp, &breaking),
                     })
                 });
         if seed_trace_enabled() {
@@ -1639,6 +2015,55 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         }
         via_holder_open = holder_open;
     }
+    ControlFlow::Continue(via_holder_open)
+}
+
+/// Arguments for deciding whether a failing atom pin holds the merge.
+struct EnforceRevDepPinArgs<'a> {
+    built_slot_op: bool,
+    built_conflict: bool,
+    failing: &'a [(String, bool)],
+    verbatim_head: &'a str,
+    constraint: String,
+    cp: &'a (String, String),
+    atom: &'a portage_dep::Atom,
+    atom_str: &'a str,
+    consumer: &'a InstalledPackage,
+    via_holder_open: bool,
+    seen: &'a mut HashSet<SeenPin>,
+    report: &'a mut Vec<RevDepPin>,
+    report_only: bool,
+    hard_want: &'a HashMap<(String, String), Vec<String>>,
+    root: &'a Path,
+    gate: CategoryGate<'a>,
+    dep_key: &'a str,
+    enforced: &'a mut Vec<RevDepPin>,
+    dropped: &'a mut Vec<RevDepPin>,
+}
+
+/// Build the pin and file it as enforced or dropped.
+fn enforce_rev_dep_pin(args: EnforceRevDepPinArgs<'_>) -> ControlFlow<()> {
+    let EnforceRevDepPinArgs {
+        built_slot_op,
+        built_conflict,
+        failing,
+        verbatim_head,
+        constraint,
+        cp,
+        atom,
+        atom_str,
+        consumer,
+        via_holder_open,
+        seen,
+        report,
+        report_only,
+        hard_want,
+        root,
+        gate,
+        dep_key,
+        enforced,
+        dropped,
+    } = args;
     // Verbatim for built bindings via slot-change reinstalls, else stripped.
     let pin_atom = if built_slot_op
         && (built_conflict
@@ -1675,13 +2100,13 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
     } else {
         atom.slot.as_deref()
     };
-    let hard = hard_want.get(&cp).map_or(&EMPTY_WANT, |v| v);
+    let hard = hard_want.get(cp).map_or(&EMPTY_WANT, |v| v);
     let holds = failing.iter().any(|(slot, _)| {
         let mut slots = std::collections::HashSet::new();
         slots.insert(slot.clone());
         rev_dep_pin_holdable(RevDepPinHoldableArgs {
             root,
-            cp: &cp,
+            cp,
             pin: &pin.atom,
             pin_slot,
             upgraded_slots: &slots,

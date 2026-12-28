@@ -2,6 +2,17 @@
 
 use crate::ebuild_phases::*;
 
+/// The post-phase misc commands Portage runs after a successful `preinst` or
+/// `postinst` (`_post_phase_cmds`).
+/// Portage: doebuild.py, _post_phase_cmds
+fn post_phase_misc_command(phase: &str) -> Option<&'static str> {
+    match phase {
+        "preinst" => Some("preinst_sfperms preinst_suid_scan preinst_qa_check"),
+        "postinst" => Some("postinst_qa_check"),
+        _ => None,
+    }
+}
+
 /// Builds the `ExecutionParameters` for a brush phase shell, redirecting
 /// its stdout+stderr per `log`: appended to the file for `Capture`
 /// (parallel builds run through `bash` instead; this brush path is only
@@ -72,6 +83,21 @@ pub(crate) struct RunSinglePhaseArgs<'a> {
 /// Portage: dbapi/vartree.py, dblink.treewalk.
 /// Safe to call even when the ebuild defines neither hook function.
 pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, String> {
+    run_single_phase_inner(args, false)
+}
+
+/// Runs one phase through the merge's post-phase misc commands. Portage
+/// runs `_post_phase_cmds` from the `EbuildPhase` scheduler for merge hooks,
+/// not for a direct `ebuild <file> preinst|postinst` invocation.
+/// Portage: _emerge/EbuildPhase.py, _post_phase_cmds
+pub(crate) fn run_merge_hook_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, String> {
+    run_single_phase_inner(args, true)
+}
+
+fn run_single_phase_inner(
+    args: RunSinglePhaseArgs<'_>,
+    post_phase_misc: bool,
+) -> Result<i32, String> {
     let RunSinglePhaseArgs {
         ebuild_path,
         phase,
@@ -85,8 +111,13 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
     } = args;
     let runtime = shared_runtime()?;
     runtime.block_on(async {
-        let env = compute_environment(ebuild_path, portage_tmpdir)?;
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path,
+            portage_tmpdir,
+            phase,
+        })?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         // Every caller of this entry point is a source-merge hook or a
         // direct `ebuild <file> <phase>` run (both `EMERGE_FROM=ebuild`):
         // default `MERGE_TYPE=source` unless the caller threaded one.
@@ -129,7 +160,7 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
         // `A`/`AA` come from `apply_eapi_phase_env` (Portage's
         // `doebuild_environment` computes them for every non-`depend`
         // phase, including these standalone hooks).
-        run_one_phase(RunOnePhaseArgs {
+        let args = RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -138,9 +169,34 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
             config_root,
             shell,
             log_file,
-        })
-        .await
+        };
+        if post_phase_misc {
+            run_phase_and_checks(args).await
+        } else {
+            run_one_phase(args).await
+        }
     })
+}
+
+/// Runs one phase and, when it succeeds, the checks that belong after it.
+async fn run_phase_and_checks(args: RunOnePhaseArgs<'_>) -> Result<i32, String> {
+    let status = run_one_phase(args).await?;
+    let Some(dyn_command) = post_phase_misc_command(args.phase).filter(|_| status == 0) else {
+        return Ok(status);
+    };
+    run_misc_functions(RunMiscFunctionsArgs {
+        env: args.env,
+        root: args.root,
+        ebuild_phase_value: args.phase,
+        dyn_command,
+        extra_env: args.extra_env,
+        debug: args.debug,
+        config_root: args.config_root,
+        shell: args.shell,
+        log_file: args.log_file,
+        drop_ebuild_phase: true,
+    })
+    .await
 }
 
 /// Arguments of [`run_clean`].
@@ -258,6 +314,7 @@ pub(crate) fn run_instprep(args: RunInstprepArgs<'_>) -> Result<i32, String> {
     runtime.block_on(async {
         let env = compute_environment(ebuild_path, portage_tmpdir)?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         let mut extra_env = build_env.to_vec();
         if let Some(saved) = saved_env_bz2 {
             if seed {
@@ -362,8 +419,13 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
     } = args;
     let runtime = shared_runtime()?;
     runtime.block_on(async {
-        let env = compute_environment(ebuild_path, portage_tmpdir)?;
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path,
+            portage_tmpdir,
+            phase,
+        })?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         if seed {
             seed_saved_environment(&env, saved_env_bz2)?;
         }
@@ -422,7 +484,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
         if let PhaseLog::Tee(path) | PhaseLog::Capture(path) = log_file {
             extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
         }
-        run_one_phase(RunOnePhaseArgs {
+        let args = RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -431,7 +493,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
             config_root,
             shell,
             log_file,
-        })
-        .await
+        };
+        run_phase_and_checks(args).await
     })
 }

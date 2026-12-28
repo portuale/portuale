@@ -68,3 +68,7 @@ USE-flip suggestions for autounmask.
 
 ## 3.0.84 MASKED_USE
 - `flag_is_settable` probes with the candidate's `eapi`/`masked_use`, so a masked flag is rejected as non-settable and `suggested_use_flip` refuses atoms needing it (including one that also names the controlling flag, since each flag is probed alone). `viable_parent_flip_targets` treats conditional masks as untouchable.
+
+## fn constraints_broken_by
+- One test for three users: `suggested_use_flip` (offers nothing), the `Change USE:` row (appends Portage's `, this change violates use flag constraints defined by`, depgraph.py:7137, backlog #1269) and the masked row's note (backlog #1251).
+- `needed_use_changes` is `suggested_use_flip` without this test.

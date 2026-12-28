@@ -302,11 +302,18 @@ pub(crate) fn plan_resolve(args: PlanResolveArgs<'_, '_>) -> Result<ResolvePlan,
     // mode to gate the slot-operator-rebuild scan. `--ignore-world`
     // empties the seeds; explicit `@world`/`@selected` args still expand.
     // Portage: depgraph.py, _complete_graph
+    let selected_of = |root: &Path, config_root: &Path| {
+        let sets = package_sets(root, config_root, repos, config);
+        protected_selected(&sets, root).map_err(|e| {
+            eprintln!("emerge: {e}");
+            ExitCode::from(1)
+        })
+    };
     let complete_seed_atoms: Vec<String> = {
         if ignore_world {
             Vec::new()
         } else {
-            let mut v = expand_selected(root, config_root).unwrap_or_default();
+            let mut v = selected_of(root, config_root)?;
             v.extend(config.profile_packages.iter().cloned());
             v.extend(config.system_packages.iter().cloned());
             v.sort();
@@ -314,11 +321,13 @@ pub(crate) fn plan_resolve(args: PlanResolveArgs<'_, '_>) -> Result<ResolvePlan,
             v
         }
     };
-    // The complete walk pulls in each root's own required sets.
+    // The complete walk pulls in each root's own sets.
     let running_seed_atoms: Vec<String> = match &root_deps_running_root {
         Some(running) if running != root && !ignore_world => {
-            let mut v = expand_selected(running, config_root).unwrap_or_default();
-            v.extend(config.system_packages.iter().cloned());
+            let mut v = selected_of(running, running)?;
+            let own = running_config.as_ref().unwrap_or(config);
+            v.extend(own.profile_packages.iter().cloned());
+            v.extend(own.system_packages.iter().cloned());
             v
         }
         _ => Vec::new(),

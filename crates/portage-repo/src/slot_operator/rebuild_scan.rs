@@ -110,15 +110,187 @@ pub(crate) fn slot_operator_rebuild_scan(
         tree_pin_refuses,
         dropped,
     } = args;
+    let SlotEntryMoves {
+        new_slot,
+        real_move,
+        new_slot_fresh,
+        moved,
+        kept,
+        in_graph,
+        installed,
+    } = collect_entry_moves(root, entries, update, top_level_cps);
+    // cp -> every installed (version, main slot).
+    let mut installed_by_cp: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    for p in installed.iter() {
+        installed_by_cp
+            .entry((p.category.clone(), p.package.clone()))
+            .or_default()
+            .push((p.version.clone(), p.slot.clone()));
+    }
+    // cp -> the version a genuine version move installs this run (the first
+    // entry wins, like `merge_bound_index`). A same-version `Reinstall` is the
+    // rebuild the scan itself schedules, not a replacement: Portage's
+    // `_eliminate_rebuilds` drops the `--changed-slot` shape's edge entirely.
+    let merge_bound = collect_merge_bound(entries);
+    let mut scheduled: BTreeSet<(String, String)> = already.clone();
+    let mut slots: RebuildSlots = RebuildSlots::default();
+    let mut abi_rebuilds: Vec<(String, String)> = Vec::new();
+    let mut refused: Vec<StalePinRefusal> = Vec::new();
+    // Every cp this pass actually walked (any outcome). Only consumers
+    // the walk reached can fire through build-time keys; `RDEPEND` /
+    // `PDEPEND` / `IDEPEND` keep the wider `reachable` gate.
+    let walked: HashSet<(String, String)> = entries
+        .iter()
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    // The post-walk vdb scan stays behind the `reachable` gate for the
+    // same-slot arm; the new-slot arm additionally accepts walked
+    // consumers, and the `_slot_change_probe` half below is never gated.
+    let mut probe_parents = collect_probe_parents(CollectProbeParentsArgs {
+        effective,
+        root,
+        entries,
+        reachable,
+        walked: &walked,
+        in_graph: &in_graph,
+        already,
+        with_bdeps,
+        excluded,
+    });
+    // Arguments also veto a provider candidate they do not match.
+    add_argument_probe_parents(&mut probe_parents, top_level_atoms);
+    // The requested cps the `--update` greedy expansion actually pins.
+    let greedy_cps: HashSet<(String, String)> = if update {
+        greedy_pinned_cps(gate, top_level_atoms, &installed_by_cp)
+    } else {
+        HashSet::new()
+    };
+    // Per-(provider, bound-slot) memo for the revision check below.
+    let mut revision_memo: HashMap<((String, String), String), bool> = HashMap::new();
+    // The new-slot arm reads available candidates too, so it can fire with
+    // both maps empty; pre-check `want_update` here so plain resolves skip
+    // the vdb loop as before.
+    let want_probe = update || !top_level_cps.is_empty();
+    let scan_ctx = ConsumerScanCtx {
+        root,
+        entries,
+        reachable,
+        scope,
+        walked_installed,
+        walked: &walked,
+        already,
+        undone,
+        dropped,
+        with_bdeps,
+        update,
+        top_level_atoms,
+        top_level_cps,
+        config,
+        gate,
+        new_slot: &new_slot,
+        real_move: &real_move,
+        kept: &kept,
+        new_slot_fresh: &new_slot_fresh,
+        greedy_cps: &greedy_cps,
+        installed_by_cp: &installed_by_cp,
+        probe_parents: &probe_parents,
+        merge_bound: &merge_bound,
+        in_graph: &in_graph,
+    };
+    let stale_ctx = StalePinCtx {
+        root,
+        entries,
+        reachable,
+        scope,
+        walked_installed,
+        walked: &walked,
+        update,
+        with_bdeps,
+        usepkg,
+        tree_pin_refuses,
+        config,
+        gate,
+        new_slot: &new_slot,
+        new_slot_fresh: &new_slot_fresh,
+        moved: &moved,
+        installed_by_cp: &installed_by_cp,
+        probe_parents: &probe_parents,
+        installed: &installed,
+        provided: std::cell::OnceCell::new(),
+    };
+    // Under `--emptytree` no installed consumer is scanned.
+    // Portage: depgraph.py, _slot_operator_update_probe
+    if !empty && (!new_slot.is_empty() || !new_slot_fresh.is_empty() || want_probe) {
+        for pkg in installed.iter() {
+            scan_consumer(ConsumerScanArgs {
+                ctx: &scan_ctx,
+                pkg,
+                stale_ctx: &stale_ctx,
+                revision_memo: &mut revision_memo,
+                scheduled: &mut scheduled,
+                slots: &mut slots,
+                abi_rebuilds: &mut abi_rebuilds,
+                refused: &mut refused,
+            });
+        }
+    }
+
+    // The slot-move-without-revbump arm below runs even when the vdb scan
+    // above is gated off; see the helper's doc comment.
+    let mut masked: BTreeSet<BinaryMask> = BTreeSet::new();
+    let before_probe = scheduled.clone();
+    slot_operator_slot_change_probe(SlotOperatorSlotChangeProbeArgs {
+        root,
+        entries,
+        undone,
+        scheduled: &mut scheduled,
+        excluded,
+        masked: &mut masked,
+        config,
+        gate,
+    });
+
+    for cp in scheduled.difference(&before_probe) {
+        slots.any_slot(cp);
+    }
+    abi_rebuilds.sort();
+    abi_rebuilds.dedup();
+    SlotOpRebuildScan {
+        slots: slots.into_map(),
+        scheduled,
+        abi_rebuilds,
+        masked,
+        refused,
+    }
+}
+
+/// The pass's provider moves and kept providers.
+struct SlotEntryMoves {
+    new_slot: HashMap<(String, String), ProviderMove>,
+    real_move: HashMap<(String, String), ProviderMove>,
+    new_slot_fresh: HashMap<(String, String), ProviderMove>,
+    moved: HashSet<(String, String)>,
+    kept: HashSet<(String, String)>,
+    in_graph: HashSet<(String, String)>,
+    installed: std::sync::Arc<Vec<InstalledPackage>>,
+}
+
+/// Collect the provider moves recorded by the graph entries.
+fn collect_entry_moves(
+    root: &Path,
+    entries: &[GraphEntry],
+    update: bool,
+    top_level_cps: &HashSet<(String, String)>,
+) -> SlotEntryMoves {
     // cp -> (new version, new slot, new sub-slot) for every entry that
     // replaces an installed version in that slot.
-    let mut new_slot: HashMap<(String, String), (String, String, String)> = HashMap::new();
+    let mut new_slot: HashMap<(String, String), ProviderMove> = HashMap::new();
     // cp -> the genuine move of a provider whose `new_slot` entry models a
     // missed update instead.
-    let mut real_move: HashMap<(String, String), (String, String, String)> = HashMap::new();
+    let mut real_move: HashMap<(String, String), ProviderMove> = HashMap::new();
     // cp -> (new version, new slot, new sub-slot) for every entry merged
     // into a fresh slot (no installed instance there).
-    let mut new_slot_fresh: HashMap<(String, String), (String, String, String)> = HashMap::new();
+    let mut new_slot_fresh: HashMap<(String, String), ProviderMove> = HashMap::new();
     // Every provider this run moves to another version: an upgrade or a
     // downgrade entry, or a fresh slot. A same-version reinstall keeps the
     // sub-slot, so it moves nothing (the unsatisfied-oneshot oracle: a
@@ -193,18 +365,19 @@ pub(crate) fn slot_operator_rebuild_scan(
             moved.insert((e.category.clone(), e.package.clone()));
         }
     }
-    // cp -> every installed (version, main slot).
-    let mut installed_by_cp: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
-    for p in installed.iter() {
-        installed_by_cp
-            .entry((p.category.clone(), p.package.clone()))
-            .or_default()
-            .push((p.version.clone(), p.slot.clone()));
+    SlotEntryMoves {
+        new_slot,
+        real_move,
+        new_slot_fresh,
+        moved,
+        kept,
+        in_graph,
+        installed,
     }
-    // cp -> the version a genuine version move installs this run (the first
-    // entry wins, like `merge_bound_index`). A same-version `Reinstall` is the
-    // rebuild the scan itself schedules, not a replacement: Portage's
-    // `_eliminate_rebuilds` drops the `--changed-slot` shape's edge entirely.
+}
+
+/// Collect the version each genuine version move installs this run.
+fn collect_merge_bound(entries: &[GraphEntry]) -> HashMap<(String, String), String> {
     let mut merge_bound: HashMap<(String, String), String> = HashMap::new();
     for e in entries {
         if matches!(
@@ -217,261 +390,364 @@ pub(crate) fn slot_operator_rebuild_scan(
                 .or_insert_with(|| version.clone());
         }
     }
-    let mut scheduled: BTreeSet<(String, String)> = already.clone();
-    let mut slots: RebuildSlots = RebuildSlots::default();
-    let mut abi_rebuilds: Vec<(String, String)> = Vec::new();
-    let mut refused: Vec<StalePinRefusal> = Vec::new();
-    // Every cp this pass actually walked (any outcome). Only consumers
-    // the walk reached can fire through build-time keys; `RDEPEND` /
-    // `PDEPEND` / `IDEPEND` keep the wider `reachable` gate.
-    let walked: HashSet<(String, String)> = entries
-        .iter()
-        .map(|e| (e.category.clone(), e.package.clone()))
-        .collect();
-    // The post-walk vdb scan stays behind the `reachable` gate for the
-    // same-slot arm; the new-slot arm additionally accepts walked
-    // consumers, and the `_slot_change_probe` half below is never gated.
-    let mut probe_parents = collect_probe_parents(CollectProbeParentsArgs {
-        effective,
-        root,
-        entries,
-        reachable,
-        walked: &walked,
-        in_graph: &in_graph,
-        already,
-        with_bdeps,
-        excluded,
-    });
-    // Arguments also veto a provider candidate they do not match.
-    add_argument_probe_parents(&mut probe_parents, top_level_atoms);
-    // The requested cps the `--update` greedy expansion actually pins.
-    let greedy_cps: HashSet<(String, String)> = if update {
-        greedy_pinned_cps(gate, top_level_atoms, &installed_by_cp)
-    } else {
-        HashSet::new()
-    };
-    // Per-(provider, bound-slot) memo for the revision check below.
-    let mut revision_memo: HashMap<((String, String), String), bool> = HashMap::new();
-    // The new-slot arm reads available candidates too, so it can fire with
-    // both maps empty; pre-check `want_update` here so plain resolves skip
-    // the vdb loop as before.
-    let want_probe = update || !top_level_cps.is_empty();
-    let stale_ctx = StalePinCtx {
-        root,
+    merge_bound
+}
+
+/// Shared immutable inputs of one installed-consumer scan pass.
+#[derive(Clone, Copy)]
+struct ConsumerScanCtx<'a> {
+    root: &'a Path,
+    entries: &'a [GraphEntry],
+    reachable: &'a HashSet<(String, String)>,
+    scope: Option<&'a HashSet<(String, String)>>,
+    walked_installed: &'a HashSet<(String, String)>,
+    walked: &'a HashSet<(String, String)>,
+    already: &'a BTreeSet<(String, String)>,
+    undone: &'a BTreeSet<(String, String)>,
+    dropped: &'a HashSet<(String, String)>,
+    with_bdeps: bool,
+    update: bool,
+    top_level_atoms: &'a HashSet<String>,
+    top_level_cps: &'a HashSet<(String, String)>,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+    new_slot: &'a HashMap<(String, String), ProviderMove>,
+    real_move: &'a HashMap<(String, String), ProviderMove>,
+    kept: &'a HashSet<(String, String)>,
+    new_slot_fresh: &'a HashMap<(String, String), ProviderMove>,
+    greedy_cps: &'a HashSet<(String, String)>,
+    installed_by_cp: &'a HashMap<(String, String), Vec<(String, String)>>,
+    probe_parents: &'a HashMap<(String, String), Vec<ProbeParent>>,
+    merge_bound: &'a HashMap<(String, String), String>,
+    in_graph: &'a HashSet<(String, String)>,
+}
+
+/// Arguments of one installed-consumer scan step.
+struct ConsumerScanArgs<'a, 'b> {
+    ctx: &'a ConsumerScanCtx<'b>,
+    pkg: &'a InstalledPackage,
+    stale_ctx: &'a StalePinCtx<'b>,
+    revision_memo: &'a mut HashMap<((String, String), String), bool>,
+    scheduled: &'a mut BTreeSet<(String, String)>,
+    slots: &'a mut RebuildSlots,
+    abi_rebuilds: &'a mut Vec<(String, String)>,
+    refused: &'a mut Vec<StalePinRefusal>,
+}
+
+/// What the scopes and dependency keys of one consumer are.
+struct ConsumerPlan {
+    cp: (String, String),
+    merge_bound_consumer: bool,
+    merging_consumer: bool,
+    same_slot_scope: bool,
+    new_slot_scope: bool,
+    stale_scope: bool,
+    consumer_cpv: String,
+    dep_keys: &'static [&'static str],
+}
+
+/// Compute whether an installed consumer is in any scan arm and its keys.
+fn consumer_scope_plan(ctx: &ConsumerScanCtx<'_>, pkg: &InstalledPackage) -> Option<ConsumerPlan> {
+    let ConsumerScanCtx {
         entries,
         reachable,
         scope,
         walked_installed,
-        walked: &walked,
-        update,
+        walked,
+        already,
+        undone,
+        dropped,
         with_bdeps,
-        usepkg,
-        tree_pin_refuses,
-        config,
-        gate,
-        new_slot: &new_slot,
-        new_slot_fresh: &new_slot_fresh,
-        moved: &moved,
-        installed_by_cp: &installed_by_cp,
-        probe_parents: &probe_parents,
-        installed: &installed,
-        provided: std::cell::OnceCell::new(),
+        update,
+        new_slot,
+        merge_bound,
+        in_graph,
+        ..
+    } = *ctx;
+    let cp = (pkg.category.clone(), pkg.package.clone());
+    if undone.contains(&cp) {
+        return None;
+    }
+    // A consumer merge-bound for an upgrade in this same run is not
+    // scheduled (its own walk re-binds the live atom). Its pair is
+    // still listed, under the replacement; Portage lists it only if
+    // the consumer is also in its force-reinstall set.
+    // Portage: depgraph.py, _compute_abi_rebuild_info (`:931-1145`)
+    let merge_bound_consumer = merge_bound.contains_key(&cp) && !already.contains(&cp);
+    // Any other merge-bound consumer (its own reinstall: `--changed-slot`
+    // and friends) keeps the old skip: its rebuild is its own row and
+    // `_eliminate_rebuilds` drops the edge.
+    if !merge_bound_consumer && in_graph.contains(&cp) && !already.contains(&cp) {
+        return None;
+    }
+    // A consumer this pass already installs with a new build (its own
+    // reinstall row) is merging, not left with a stale binding.
+    let merging_consumer = entries.iter().any(|e| {
+        e.category == cp.0
+            && e.package == cp.1
+            && merge_bound_version(&e.outcome).is_some()
+            && e.slot.as_deref().is_none_or(|slot| slot == pkg.slot)
+    });
+    // Same-slot arm scope: reachability, an installed consumer the walk recursed
+    // into, or a consumer this run upgrades (a graph node; it adds only the
+    // display pair).
+    // Portage: depgraph.py, _add_pkg (recurse under --deep)
+    let same_slot_scope = !new_slot.is_empty()
+        && (scope.unwrap_or(reachable).contains(&cp)
+            || walked_installed.contains(&cp)
+            || merge_bound_consumer);
+    // New-slot arm scope: reachability or walked this pass.
+    let new_slot_scope = scope.unwrap_or(reachable).contains(&cp) || walked.contains(&cp);
+    // Stale-pin arm scope: under --update every installed consumer the run does
+    // not merge, except one the pass already walked (its own entry governs) and
+    // one only a replaced package reached (`dropped`: no graph node);
+    // otherwise only one outside the walk.
+    // Portage: depgraph.py, _slot_operator_trigger_reinstalls (graph nodes only)
+    let in_scope = scope.unwrap_or(reachable).contains(&cp) || walked_installed.contains(&cp);
+    let stale_scope = if update {
+        in_scope || (!walked.contains(&cp) && !dropped.contains(&cp))
+    } else {
+        !in_scope
     };
-    // Under `--emptytree` no installed consumer is scanned.
-    // Portage: depgraph.py, _slot_operator_update_probe
-    if !empty && (!new_slot.is_empty() || !new_slot_fresh.is_empty() || want_probe) {
-        for pkg in installed.iter() {
-            let cp = (pkg.category.clone(), pkg.package.clone());
-            if undone.contains(&cp) {
-                continue;
-            }
-            // A consumer merge-bound for an upgrade in this same run is not
-            // scheduled (its own walk re-binds the live atom). Its pair is
-            // still listed, under the replacement; Portage lists it only if
-            // the consumer is also in its force-reinstall set.
-            // Portage: depgraph.py, _compute_abi_rebuild_info (`:931-1145`)
-            let merge_bound_consumer = merge_bound.contains_key(&cp) && !already.contains(&cp);
-            // Any other merge-bound consumer (its own reinstall: `--changed-slot`
-            // and friends) keeps the old skip: its rebuild is its own row and
-            // `_eliminate_rebuilds` drops the edge.
-            if !merge_bound_consumer && in_graph.contains(&cp) && !already.contains(&cp) {
-                continue;
-            }
-            // Same-slot arm scope: reachability, an installed consumer the walk recursed
-            // into, or a consumer this run upgrades (a graph node; it adds only the
-            // display pair).
-            // Portage: depgraph.py, _add_pkg (recurse under --deep)
-            let same_slot_scope = !new_slot.is_empty()
-                && (scope.unwrap_or(reachable).contains(&cp)
-                    || walked_installed.contains(&cp)
-                    || merge_bound_consumer);
-            // New-slot arm scope: reachability or walked this pass.
-            let new_slot_scope = scope.unwrap_or(reachable).contains(&cp) || walked.contains(&cp);
-            // Stale-pin arm scope: under --update every installed consumer the run does
-            // not merge, except one the pass already walked (its own entry governs) and
-            // one only a replaced package reached (`dropped`: no graph node);
-            // otherwise only one outside the walk.
-            // Portage: depgraph.py, _slot_operator_trigger_reinstalls (graph nodes only)
-            let in_scope =
-                scope.unwrap_or(reachable).contains(&cp) || walked_installed.contains(&cp);
-            let stale_scope = if update {
-                in_scope || (!walked.contains(&cp) && !dropped.contains(&cp))
-            } else {
-                !in_scope
-            };
-            if !same_slot_scope && !new_slot_scope && !stale_scope {
-                continue;
-            }
-            // The block names the merge-bound replacement, not the installed
-            // version the recorded atom lives in -- also when that consumer is
-            // already in the replace set (a merge-bound cp can be both; the
-            // display still names the replacement).
-            // Portage: depgraph.py, _compute_abi_rebuild_info (`:931-1145`)
-            let consumer_cpv = merge_bound.get(&cp).map_or_else(
-                || pkg.cpv(),
-                |version| format!("{}/{}-{version}", pkg.category, pkg.package),
-            );
-            // A built package's DEPEND/BDEPEND only count when bdeps is on.
-            let dep_keys: &[&str] = match with_bdeps && walked.contains(&cp) {
-                true => &["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND", "IDEPEND"],
-                false => &["RDEPEND", "PDEPEND", "IDEPEND"],
-            };
-            // (display `provider_cpv`, provider cp, fresh candidate
-            // `"cat/pkg-ver:slot/sub"`, and whether the edge came from the
-            // same-slot arm).
-            let mut edges: Vec<(String, (String, String), String, bool)> = dep_keys
-                .iter()
-                .flat_map(|key| {
-                    read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key)
-                        .split_whitespace()
-                        .map(String::from)
-                        .collect::<Vec<_>>()
-                })
-                .filter_map(|tok| parse_dep_atom(&tok, "rebuild_scan_tokens"))
-                .filter_map(|atom| {
-                    slot_op_edge_for_atom(
-                        atom,
-                        SlotOpEdgeCtx {
-                            same_slot_scope,
-                            new_slot_scope,
-                            new_slot: &new_slot,
-                            real_move: &real_move,
-                            kept: &kept,
-                            new_slot_fresh: &new_slot_fresh,
-                            update,
-                            greedy_cps: &greedy_cps,
-                            installed_by_cp: &installed_by_cp,
-                            revision_memo: &mut revision_memo,
-                            config,
-                            root,
-                            top_level_atoms,
-                            top_level_cps,
-                            pkg,
-                            dep_keys,
-                            probe_parents: &probe_parents,
-                            scheduled: &scheduled,
-                            cp: &cp,
-                            gate,
-                        },
-                    )
-                })
-                .collect();
-            edges.sort();
-            edges.dedup();
-            // A fresh candidate that violates another parent's atom refuses
-            // the whole replacement. The same-slot arm and the stale-pin arm
-            // contribute `(provider, consumer)` display pairs; the consumer
-            // itself is scheduled on all arms alike.
-            let mut survived = false;
-            let mut provider_joins: Vec<(String, String)> = Vec::new();
-            for (display, provider_cp, cand, same_slot) in edges {
-                if probe_refused(&probe_parents, &scheduled, &provider_cp, &cand, &cp) {
-                    continue;
-                }
-                // The replacement consumer's own atoms must accept the
-                // candidate, or the probe finds no new child for it.
-                // Portage: depgraph.py, _slot_operator_update_probe (replacement_parent atoms)
-                if !replacement_accepts(ReplacementAcceptsArgs {
-                    root,
+    if !same_slot_scope && !new_slot_scope && !stale_scope {
+        return None;
+    }
+    // The block names the merge-bound replacement, not the installed
+    // version the recorded atom lives in -- also when that consumer is
+    // already in the replace set (a merge-bound cp can be both; the
+    // display still names the replacement).
+    // Portage: depgraph.py, _compute_abi_rebuild_info (`:931-1145`)
+    let consumer_cpv = merge_bound.get(&cp).map_or_else(
+        || pkg.cpv(),
+        |version| format!("{}/{}-{version}", pkg.category, pkg.package),
+    );
+    // A built package's DEPEND/BDEPEND only count when bdeps is on.
+    let dep_keys: &'static [&'static str] = match with_bdeps && walked.contains(&cp) {
+        true => &["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND", "IDEPEND"],
+        false => &["RDEPEND", "PDEPEND", "IDEPEND"],
+    };
+    Some(ConsumerPlan {
+        cp,
+        merge_bound_consumer,
+        merging_consumer,
+        same_slot_scope,
+        new_slot_scope,
+        stale_scope,
+        consumer_cpv,
+        dep_keys,
+    })
+}
+
+/// Collect the accepted slot-operator edges of one consumer.
+fn collect_consumer_edges(
+    ctx: &ConsumerScanCtx<'_>,
+    pkg: &InstalledPackage,
+    plan: &ConsumerPlan,
+    scheduled: &BTreeSet<(String, String)>,
+    revision_memo: &mut HashMap<((String, String), String), bool>,
+) -> Vec<(String, (String, String), String, bool)> {
+    let ConsumerScanCtx {
+        root,
+        new_slot,
+        real_move,
+        kept,
+        new_slot_fresh,
+        update,
+        greedy_cps,
+        installed_by_cp,
+        config,
+        top_level_atoms,
+        top_level_cps,
+        probe_parents,
+        gate,
+        ..
+    } = *ctx;
+    let cp = &plan.cp;
+    let same_slot_scope = plan.same_slot_scope;
+    let new_slot_scope = plan.new_slot_scope;
+    let dep_keys = plan.dep_keys;
+    // (display `provider_cpv`, provider cp, fresh candidate
+    // `"cat/pkg-ver:slot/sub"`, and whether the edge came from the
+    // same-slot arm).
+    let edges: Vec<(String, (String, String), String, bool)> = dep_keys
+        .iter()
+        .flat_map(|key| {
+            read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key)
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .filter_map(|tok| parse_dep_atom(&tok, "rebuild_scan_tokens"))
+        .filter_map(|atom| {
+            slot_op_edge_for_atom(
+                atom,
+                SlotOpEdgeCtx {
+                    same_slot_scope,
+                    new_slot_scope,
+                    new_slot,
+                    real_move,
+                    kept,
+                    new_slot_fresh,
+                    update,
+                    greedy_cps,
+                    installed_by_cp,
+                    revision_memo,
                     config,
+                    root,
+                    top_level_atoms,
+                    top_level_cps,
                     pkg,
                     dep_keys,
-                    provider_cp: &provider_cp,
-                    cand: &cand,
+                    probe_parents,
+                    scheduled,
+                    cp,
                     gate,
-                    entries,
-                }) {
-                    continue;
-                }
-                survived = true;
-                if same_slot {
-                    abi_rebuilds.push((display, consumer_cpv.clone()));
-                    provider_joins.push(provider_cp);
-                }
-            }
-            // A merge-bound consumer is already merging, so it contributes the display
-            // pair only. The pair is re-emitted every pass: only the settling pass's pair
-            // names the parent, and scheduling stays scoped while naming does not.
-            if !survived || merge_bound_consumer {
-                if (stale_scope || scheduled.contains(&cp)) && !merge_bound_consumer {
-                    stale_pin_for_consumer(
-                        &stale_ctx,
-                        pkg,
-                        &cp,
-                        &mut StalePinOut {
-                            scheduled: &mut scheduled,
-                            slots: &mut slots,
-                            abi_rebuilds: &mut abi_rebuilds,
-                            refused: &mut refused,
-                        },
-                    );
-                }
-                continue;
-            }
-            // The installed child joins the replace set with its parent.
-            // Portage: depgraph.py, _slot_operator_update_backtrack (`child.installed`)
-            for provider in &provider_joins {
-                slots.any_slot(provider);
-            }
-            scheduled.extend(provider_joins);
-            // A slot atom needs an ebuild in that slot; without one the bare
-            // seed keeps the installed package.
-            if has_ebuild_in_slot(gate, pkg) {
-                slots.add(&cp, &pkg.slot);
-            } else {
-                slots.any_slot(&cp);
-            }
-            scheduled.insert(cp);
-        }
-    }
+                },
+            )
+        })
+        .collect();
+    edges
+}
 
-    // The slot-move-without-revbump arm below runs even when the vdb scan
-    // above is gated off; see the helper's doc comment.
-    let mut masked: BTreeSet<BinaryMask> = BTreeSet::new();
-    let before_probe = scheduled.clone();
-    slot_operator_slot_change_probe(SlotOperatorSlotChangeProbeArgs {
-        root,
-        entries,
-        undone,
-        scheduled: &mut scheduled,
-        excluded,
-        masked: &mut masked,
-        config,
-        gate,
-    });
+/// Arguments for accepting one consumer's candidate edges.
+struct AcceptEdgesArgs<'a, 'b> {
+    ctx: &'a ConsumerScanCtx<'b>,
+    pkg: &'a InstalledPackage,
+    dep_keys: &'static [&'static str],
+    cp: &'a (String, String),
+    consumer_cpv: String,
+    edges: Vec<(String, (String, String), String, bool)>,
+    scheduled: &'a BTreeSet<(String, String)>,
+    abi_rebuilds: &'a mut Vec<(String, String)>,
+}
 
-    for cp in scheduled.difference(&before_probe) {
-        slots.any_slot(cp);
-    }
-    abi_rebuilds.sort();
-    abi_rebuilds.dedup();
-    SlotOpRebuildScan {
-        slots: slots.into_map(),
+/// Filter a consumer's edges through the probe and replacement gates.
+fn accept_consumer_edges(args: AcceptEdgesArgs<'_, '_>) -> (bool, Vec<(String, String)>) {
+    let AcceptEdgesArgs {
+        ctx,
+        pkg,
+        dep_keys,
+        cp,
+        consumer_cpv,
+        edges,
         scheduled,
         abi_rebuilds,
-        masked,
-        refused,
+    } = args;
+    let ConsumerScanCtx {
+        root,
+        entries,
+        config,
+        gate,
+        probe_parents,
+        ..
+    } = *ctx;
+    // A fresh candidate that violates another parent's atom refuses
+    // the whole replacement. The same-slot arm and the stale-pin arm
+    // contribute `(provider, consumer)` display pairs; the consumer
+    // itself is scheduled on all arms alike.
+    let mut survived = false;
+    let mut provider_joins: Vec<(String, String)> = Vec::new();
+    for (display, provider_cp, cand, same_slot) in edges {
+        if probe_refused(probe_parents, scheduled, &provider_cp, &cand, cp) {
+            continue;
+        }
+        // The replacement consumer's own atoms must accept the
+        // candidate, or the probe finds no new child for it.
+        // Portage: depgraph.py, _slot_operator_update_probe (replacement_parent atoms)
+        if !replacement_accepts(ReplacementAcceptsArgs {
+            root,
+            config,
+            pkg,
+            dep_keys,
+            provider_cp: &provider_cp,
+            cand: &cand,
+            gate,
+            entries,
+        }) {
+            continue;
+        }
+        survived = true;
+        if same_slot {
+            abi_rebuilds.push((display, consumer_cpv.clone()));
+            provider_joins.push(provider_cp);
+        }
     }
+    (survived, provider_joins)
+}
+
+/// Scan one installed consumer for the three rebuild arms.
+fn scan_consumer(args: ConsumerScanArgs<'_, '_>) {
+    let ConsumerScanArgs {
+        ctx,
+        pkg,
+        stale_ctx,
+        revision_memo,
+        scheduled,
+        slots,
+        abi_rebuilds,
+        refused,
+    } = args;
+    let ConsumerScanCtx { gate, .. } = *ctx;
+    let Some(plan) = consumer_scope_plan(ctx, pkg) else {
+        return;
+    };
+    let mut edges = collect_consumer_edges(ctx, pkg, &plan, scheduled, revision_memo);
+    edges.sort();
+    edges.dedup();
+    let ConsumerPlan {
+        cp,
+        merge_bound_consumer,
+        merging_consumer,
+        same_slot_scope: _,
+        new_slot_scope: _,
+        stale_scope,
+        consumer_cpv,
+        dep_keys,
+    } = plan;
+    let (survived, provider_joins) = accept_consumer_edges(AcceptEdgesArgs {
+        ctx,
+        pkg,
+        dep_keys,
+        cp: &cp,
+        consumer_cpv,
+        edges,
+        scheduled,
+        abi_rebuilds: &mut *abi_rebuilds,
+    });
+    // A merge-bound consumer is already merging, so it contributes the display
+    // pair only. The pair is re-emitted every pass: only the settling pass's pair
+    // names the parent, and scheduling stays scoped while naming does not.
+    if !survived || merge_bound_consumer {
+        if (stale_scope || scheduled.contains(&cp)) && !merge_bound_consumer {
+            stale_pin_for_consumer(
+                stale_ctx,
+                pkg,
+                &cp,
+                merging_consumer,
+                &mut StalePinOut {
+                    scheduled: &mut *scheduled,
+                    slots: &mut *slots,
+                    abi_rebuilds: &mut *abi_rebuilds,
+                    refused: &mut *refused,
+                },
+            );
+        }
+        return;
+    }
+    // The installed child joins the replace set with its parent.
+    // Portage: depgraph.py, _slot_operator_update_backtrack (`child.installed`)
+    for provider in &provider_joins {
+        slots.any_slot(provider);
+    }
+    scheduled.extend(provider_joins);
+    // A slot atom needs an ebuild in that slot; without one the bare
+    // seed keeps the installed package.
+    if has_ebuild_in_slot(gate, pkg) {
+        slots.add(&cp, &pkg.slot);
+    } else {
+        slots.any_slot(&cp);
+    }
+    scheduled.insert(cp);
 }
 
 /// Whether the repos carry an ebuild for `pkg` in its installed slot.
@@ -872,6 +1148,7 @@ fn stale_pin_for_consumer(
     ctx: &StalePinCtx<'_>,
     pkg: &InstalledPackage,
     cp: &(String, String),
+    merging: bool,
     out: &mut StalePinOut<'_>,
 ) {
     // Without --update only a consumer outside the walk fires; re-emitting
@@ -918,26 +1195,32 @@ fn stale_pin_for_consumer(
         })
     {
         let edge = &edges[0];
-        out.refused.push(StalePinRefusal {
-            consumer: pkg.cpv(),
-            atom: edge.atom.clone(),
-            provider: format!(
-                "{}/{}-{}",
-                edge.provider_cp.0, edge.provider_cp.1, edge.final_version
-            ),
-            no_ebuild: true,
-            tree_pin: false,
-        });
+        if !merging {
+            out.refused.push(StalePinRefusal {
+                consumer: pkg.cpv(),
+                atom: edge.atom.clone(),
+                provider: format!(
+                    "{}/{}-{}",
+                    edge.provider_cp.0, edge.provider_cp.1, edge.final_version
+                ),
+                no_ebuild: true,
+                tree_pin: false,
+            });
+        }
         return;
     }
     if let Some(refusal) = ctx.held_back(pkg, &keyed, &texts, &use_flags) {
-        out.refused.push(refusal);
+        if !merging {
+            out.refused.push(refusal);
+        }
         return;
     }
     if ctx.tree_pin_refuses
         && let Some(refusal) = ctx.tree_held_back(pkg, &stale_keys, &edges)
     {
-        out.refused.push(refusal);
+        if !merging {
+            out.refused.push(refusal);
+        }
         return;
     }
     let surviving: Vec<&StaleEdge> = edges
@@ -992,6 +1275,8 @@ fn replacement_names_provider(args: ReplacementNamesProviderArgs<'_>) -> bool {
                 package,
                 eapi: meta.get("EAPI").map(String::as_str).unwrap_or(""),
                 masked_use: meta.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+                restrict: meta.get("RESTRICT").map(String::as_str).unwrap_or(""),
+                properties: meta.get("PROPERTIES").map(String::as_str).unwrap_or(""),
             });
             dep_keys
                 .iter()

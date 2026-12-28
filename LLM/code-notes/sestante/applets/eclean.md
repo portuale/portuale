@@ -44,7 +44,7 @@ reports the rewritten index stale), the old header kept, written through
 removes the temporary. `Packages.gz` is left as is, like `emaint binhost`.
 
 ## Deliberate differences
-- DISTDIR comes from the config (`distdir_from_config`) below `--root`, not from the environment.
+- DISTDIR and PKGDIR come from the shared `common::configured_dir` (decision D2 #1396): host paths when `ROOT` comes from the environment, joined below an explicit `--root`; settings include the calling environment's `DISTDIR`/`PKGDIR` and are read under `common::config_root`.
 - Output is ` [ N KiB ] name` rows and a total line like `qpkg -c`; no colour, `-C` is accepted and ignored.
 - `-D` is accepted as a synonym of `-d` (the brief named it); the original knows `-d/--deep`.
 

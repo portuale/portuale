@@ -30,9 +30,13 @@ Assembling the final result.
 - Backlog #278: Portage `get_cycles` iterates digraph insertion order.
 - #977 S2: the sort is where `Phase::Order` is stored (`topological_merge_order` is the merge order's only producer; `crates/portuale` renders the already-sorted entries). `run_pass` resets the phase to `Resolve` at the next pass start.
 
-## fn build_cycle_display (buildpkgonly check)
+## fn buildpkgonly_deps_unsatisfied
+- Backlog #1246: the check follows Portage's `_resolve` `hasallzeros(ignore_priority=DepPrioritySatisfiedRange.ignore_medium)` over the entries' edges (`resolved_dep_targets`): an edge to another merge-bound entry is ignored when an installed package satisfies its atom (`dep_edge_satisfied_by_installed`), when the edge is optional, or when it is not a build-time edge (except an unsatisfied runtime slot-operator edge). A dependency satisfied by an installed older version no longer refuses an upgrade whose dependency also merges; a dependency not installed at all still refuses. Shared with the PubGrub bridge (`solver_bridge/outcome.rs`). Pinned by pmtest `test_1246_buildpkgonly_installed_satisfies.py`.
 - Portage `depgraph.py:5706-5717` (see `GraphResult::buildpkgonly_deps_unsatisfied`). Backlog #72 B3.
 - Backlog #143 S1: Portage's hard blocker edge defeats the all-zeros check the same way (upstream pg1 A/B: the three rows print, then the two `!!!` lines, rc 1). After the S1 gate the only uninstalls that can exist under `buildpkgonly` are strong-buildtime ones, exactly Portage's abort shape.
+
+## fn build_cycle_display (buildpkgonly check)
+- Calls `buildpkgonly_deps_unsatisfied`; the call site itself is unchanged.
 
 ## fn build_cycle_display (hard cycles)
 - `topological_merge_order` already left such a cycle in discovery order (it can't linearize one).
@@ -88,7 +92,7 @@ Assembling the final result.
 - `BuildResidualSlotConflictsArgs`, `BacktrackMissedUpdatesArgs`, `constraint_withheld_updates` and the entry-USE refresh use `ctx.gate()`.
 
 ## fn success-path ignored-user-patches rows (#509)
-- For every merging cp, the filter-dropped binaries Portage accumulates in `ignored_binaries["user_patches"]`, minus `_eliminate_ignored_binaries`. Recomputed here from the settled merge list (Portage's displayed-list filter) because selection's retains are pure and memoized.
+- `ignored_binaries` is computed from the settled merge list: see `binary_gate.md`.
 
 ## fn assemble_result: slot_conflict_solutions (#597)
 - Portage's `_show_slot_collision_notice` builds the handler for the displayed pass (`depgraph.py:1740-1742`) whether or not the loop built one. The search runs here over the final records (merge-vs-merge plus residual installed-instance conflicts) and the printer decides from the result whether to explain.
@@ -127,5 +131,11 @@ candidate lookup by version found nothing. Portage tests the installed
 package's own cpv, slot and repository, so `installed_masking_candidate`
 stands in for the missing ebuild. A second gap: `show_autounmask` ends the run
 before `final_gates`, so the block is also printed there
-(`show_installed_masked`), after the set errors, as Portage's
+(`show_mask_notices`), after the set errors, as Portage's
 `display_problems` orders it (autounmask, set errors, installed masked).
+
+## fn assemble_result (runtime-order note)
+- #1228: no "merged before their runtime dependencies" note when a hard cycle ends the run; nothing merges.
+
+## fn collect_autounmask_and_conflicts (USE-line refresh from every asked change)
+- The refresh reads `pass.autounmask_use_changes` after coalescing, not `params.autounmask_use_config` alone: a first flip lives only in the former, so `a` -> `l[x]`, `c` -> `l[z]` showed `USE="x -z"` while asking for `z x` (backlog #1417).

@@ -711,7 +711,6 @@ mod tests {
         let prof = c.join("var/db/repos/gentoo/profiles");
         fs::create_dir_all(prof.join("base")).unwrap();
         fs::create_dir_all(prof.join("top")).unwrap();
-        fs::write(prof.join("base/parent"), "").unwrap();
         fs::write(prof.join("top/parent"), "../base\n").unwrap();
         fs::write(
             prof.join("base/packages"),

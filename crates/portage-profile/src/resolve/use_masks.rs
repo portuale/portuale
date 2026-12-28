@@ -6,6 +6,8 @@ use crate::resolve::*;
 pub(crate) fn fold_profile_use_masks(
     chain: &[PathBuf],
     user_node: Option<&UserProfileNode>,
+    all_repos: &[(String, PathBuf)],
+    config_root: &Path,
     config: &mut Config,
 ) -> Result<(), Error> {
     // use.mask/use.force: every level's file stacked with `-atom` removal,
@@ -29,11 +31,19 @@ pub(crate) fn fold_profile_use_masks(
     config.use_force = stack_mask_lines(&useforce_sources).into_iter().collect();
     config.use_mask = stack_mask_lines(&usemask_sources).into_iter().collect();
 
-    // PORTAGE_ARCHLIST: same chain, same stacking. See `archlist`.
+    // PORTAGE_ARCHLIST: Portage stacks each repo's `profiles/arch.list`
+    // and then the user config's `arch.list`. Profile-node files are also
+    // read for fixture trees that place one there. Stacked with removals.
     let mut archlist_sources: Vec<Vec<String>> = Vec::new();
     for level in chain {
         archlist_sources.push(read_config_lines(&level.join("arch.list"))?);
     }
+    for (_, location) in all_repos {
+        archlist_sources.push(read_config_lines(&location.join("profiles/arch.list"))?);
+    }
+    archlist_sources.push(read_config_lines(
+        &config_root.join("etc/portage/arch.list"),
+    )?);
     config.archlist = stack_mask_lines(&archlist_sources).into_iter().collect();
     Ok(())
 }

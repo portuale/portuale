@@ -539,18 +539,20 @@ fn binary_masked_rows_report_changed_deps_rejections() {
         source: CandidateSource::Binary,
         binary_deps: HashMap::from([("RDEPEND".to_string(), "dev-libs/bcdepold".to_string())]),
         user_patches: String::new(),
+        chost: String::new(),
         binary_use: Some(HashSet::new()),
         eapi: "8".to_string(),
         repo_name: "testrepo".to_string(),
         ..candidate("1.0", &["amd64"])
     };
-    let no_gate = || BinaryRespectUseGate {
+    let no_gate = || BinaryGate {
         respect_use: false,
         newuse: false,
         changed_use: false,
         user_patches: false,
         ebuilds: &[],
         changed_deps: None,
+        ebuild_required: None,
     };
     // Gate off: the visible binary is selectable, so no rows.
     assert!(
@@ -567,7 +569,7 @@ fn binary_masked_rows_report_changed_deps_rejections() {
         binaries: std::slice::from_ref(&binary),
         atom_str: "dev-libs/bcdeppkg",
         config: &config,
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             changed_deps: Some(BinaryChangedDepsGate {
                 root: &root,
                 with_bdeps: false,
@@ -602,6 +604,7 @@ fn binary_masked_rows_prefer_respect_use_over_changed_deps() {
         source: CandidateSource::Binary,
         binary_deps: HashMap::from([("RDEPEND".to_string(), "dev-libs/bcdepold".to_string())]),
         user_patches: String::new(),
+        chost: String::new(),
         binary_use: Some(HashSet::new()),
         eapi: "8".to_string(),
         iuse: "x".to_string(),
@@ -612,7 +615,7 @@ fn binary_masked_rows_prefer_respect_use_over_changed_deps() {
         binaries: std::slice::from_ref(&binary),
         atom_str: "dev-libs/bcdeppkg",
         config: &config,
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: true,
             newuse: false,
             changed_use: false,
@@ -623,6 +626,7 @@ fn binary_masked_rows_prefer_respect_use_over_changed_deps() {
                 with_bdeps: false,
                 gate: crate::test_gate(&repos),
             }),
+            ebuild_required: None,
         },
     })
     .expect("twice-rejected binary reports");

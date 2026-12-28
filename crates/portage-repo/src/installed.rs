@@ -525,6 +525,8 @@ pub fn candidate_use_flags_display(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     let mut seen: HashSet<String> = HashSet::new();
     let mut display: Vec<(String, bool)> = iuse
@@ -604,6 +606,8 @@ pub fn candidate_effective_use_flags(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     let mut sorted: Vec<String> = use_flags.iter().cloned().collect();
     sorted.sort_by_key(|f| alnum_sort_key(f));
@@ -769,6 +773,13 @@ pub struct InstalledPackage {
 }
 
 impl InstalledPackage {
+    /// Whether this is a version of `cp` (`category/package`).
+    pub fn is_cp(&self, cp: &str) -> bool {
+        cp.strip_prefix(self.category.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            == Some(self.package.as_str())
+    }
+
     /// `category/package-version`.
     pub fn cpv(&self) -> String {
         format!("{}/{}-{}", self.category, self.package, self.version)
@@ -847,6 +858,20 @@ pub fn prewarm_installed(root: &Path, repos: &[RepoConfig]) {
     });
 }
 
+/// Warns about a VDB entry whose directory name is not a valid
+/// `category/package-version`, naming its path like Portage's
+/// `invalidentry`.
+/// Portage: dbapi/__init__.py, vardbapi.invalidentry
+fn warn_invalid_db_entry(root: &Path, category: &str, name: &str) {
+    eprintln!(
+        "!!! Invalid db entry: {}",
+        portage_vdb::vdb_dir_path(root)
+            .join(category)
+            .join(name)
+            .display()
+    );
+}
+
 pub(crate) fn all_installed_packages_uncached(root: &Path) -> Vec<InstalledPackage> {
     let mut out = Vec::new();
     // `-MERGING-` entries already skipped.
@@ -858,6 +883,7 @@ pub(crate) fn all_installed_packages_uncached(root: &Path) -> Vec<InstalledPacka
         let dirname = key.pf;
         {
             let Some((name, version)) = split_pf(&dirname) else {
+                warn_invalid_db_entry(root, &category, &dirname);
                 continue;
             };
             // Through the shared `vdb_aux_get` seam, so a validated snapshot serves

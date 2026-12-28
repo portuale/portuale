@@ -35,3 +35,6 @@ Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded r
 
 ## fn repo_root_for
 - Portage's own mechanism for locating a repo from one of its own ebuild files: walks up from `pkg_dir` looking for a `profiles/ repo_name` file, returning the *ancestor directory itself* (the real repo root, suitable for `portage_repo::read_md5_cache`) -- `None` for a standalone ebuild file outside any repo checkout. Shared by `fetch_sources` below and `ebuild_package.rs`'s own `Packages`-index metadata lookup (moved here rather than duplicated, since both need exactly the same walk).
+
+## fn private_exec_dir
+2026-12-28 security review: `portuale-rt.<pid>` and `portuale-bin.<pid>` were removed and made again with `create_dir_all` in the shared `/tmp`. Another user who made the directory between the two calls owned the helpers that phases run as root. `tempfile` makes a new directory (0700, random name) or fails. The same change: the passphrase file of `qmanifest` (it was readable until the chmod), the keyrings of `gemato` and `emaint sync`, the scratch of `eix-update`, the downloaded `Packages` files, and the `vdb mount --rw` scratch, which is now beside the database.

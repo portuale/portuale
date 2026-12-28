@@ -99,7 +99,7 @@ pub(crate) fn dispatch_standalone_actions(
     }
 
     // `--config <atom>`: run `pkg_config` for one installed package.
-    // Needs nothing from the resolved `config`; ignores `--pretend`.
+    // Needs nothing from the resolved `config`.
     // Portage: _emerge/actions.py, action_config
     dispatch_queries(DispatchQueriesArgs {
         config_action,
@@ -251,16 +251,21 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
     // Portage: _emerge/actions.py, action_search
     if search_action {
         return Some(run_search(RunSearchArgs {
+            context: SearchContext {
+                repos,
+                root,
+                config,
+                color,
+            },
             terms: atom_args,
-            repos,
-            root,
             categories,
             searchdesc,
             verbose: !quiet,
-            fuzzy: fuzzy_search,
-            regex_auto: regex_search_auto,
-            search_similarity,
-            color,
+            matching: SearchMatching {
+                fuzzy: fuzzy_search,
+                regex_auto: regex_search_auto,
+                similarity: search_similarity,
+            },
         }));
     }
 
@@ -444,6 +449,7 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
             config,
             repos,
             preserve_order: false,
+            clean_world: !deselect_n,
             pretend,
             json,
             ask,
@@ -559,6 +565,7 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             config,
             repos,
             preserve_order: false,
+            clean_world: !deselect_n,
             pretend,
             json,
             ask,

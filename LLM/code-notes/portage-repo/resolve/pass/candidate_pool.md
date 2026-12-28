@@ -10,3 +10,4 @@ Re-derives the source (ebuild, PKGDIR or binhost binary) of the resolved version
 
 ## gate threading (#571)
 - The re-derived ebuild pool uses `ctx.repo_candidates`; the `BinaryDepsChangedArgs` site uses `ctx.gate()`.
+- 2026-12-27: the binary half was a hand copy of `collect_binary_candidates` (`resolve/pretend.rs`), and every new filter had to be written twice. It now calls that function, with the pass's masked negatives as `extra_constraints`; the notes above describe that shared function.

@@ -46,6 +46,10 @@ mod order;
 mod rebuild;
 mod reorder;
 mod sets;
+pub use sets::{
+    ExpandedSet, SetError, SetMembers, SetResolver, defined_set_names,
+    defined_set_names_with_default, is_valid_set_atom, world_read_error,
+};
 /// Test-only helpers: run [`analyse`] on the shared fixture config root with
 /// a private ROOT that holds the world file and the installed packages.
 #[cfg(test)]
@@ -102,7 +106,6 @@ use portage_repo::{Candidate, EffectiveUseFlagsArgs, RepoConfig};
 use portage_use_reduce::{
     AltPreference, MatchMode, UseReduceFlatDisjunctiveArgs, use_reduce_flat_disjunctive,
 };
-use sets::SetResolver;
 use std::sync::Arc;
 
 /// What the workers share: the tree, what is installed, and verdicts
@@ -240,6 +243,8 @@ impl<'a> Memos<'a> {
                         package,
                         eapi: &c.eapi,
                         masked_use: &c.masked_use,
+                        restrict: &c.restrict,
+                        properties: &c.properties,
                     })
                     .as_ref()
                     .clone(),
@@ -420,6 +425,8 @@ impl<'a> Memos<'a> {
             package,
             eapi: &best.eapi,
             masked_use: &best.masked_use,
+            restrict: &best.restrict,
+            properties: &best.properties,
         });
         let mut out = BTreeMap::new();
         for key in keys {
@@ -1104,6 +1111,8 @@ fn planned_use(
             package,
             eapi: &best.eapi,
             masked_use: &best.masked_use,
+            restrict: &best.restrict,
+            properties: &best.properties,
         });
         out.insert(slot.node(), flags.iter().cloned().collect());
     }
@@ -1287,14 +1296,17 @@ pub struct SeedSets {
 /// `@system`, `@profile` and `@selected`, each on its own.
 ///
 /// # Errors
-/// The repositories or the configuration cannot be read.
+/// The repositories, the configuration or a set cannot be read.
 pub fn seed_sets(opts: &Options) -> Result<SeedSets, String> {
     let repos = portage_repo::find_repos_quiet(&opts.config_root).map_err(|e| e.to_string())?;
     let config = load_config(&opts.config_root, &opts.root, &repos)?;
-    let mut selected = BTreeSet::new();
-    SetResolver::new(&opts.root, &opts.config_root, &repos, &config)
-        .expand("selected", &mut selected);
-    selected.retain(|a| portage_dep::parse_atom(a).is_some());
+    let selected = SetResolver::new(&opts.root, &opts.config_root, &repos, &config)
+        .expand_set("selected")
+        .map_err(|e| e.to_string())?
+        .atoms
+        .into_iter()
+        .filter(|a| portage_dep::parse_atom(a).is_some())
+        .collect();
     Ok(SeedSets {
         system: system_atoms(&config),
         profile: profile_atoms(&config),
@@ -1331,7 +1343,8 @@ fn world_atoms(
 ) -> Result<BTreeSet<String>, String> {
     let (root, config_root) = (&opts.root, &opts.config_root);
     let mut atoms = BTreeSet::new();
-    let mut sets = SetResolver::new(root, config_root, repos, config);
+    let sets = SetResolver::new(root, config_root, repos, config);
+    let expand = |name: &str| sets.expand_set(name).map_err(|e| e.to_string());
     let world = ["@world".to_string()];
     let targets = if opts.targets.is_empty() {
         &world[..]
@@ -1341,14 +1354,14 @@ fn world_atoms(
     for target in targets {
         match target.as_str() {
             "@world" => {
-                sets.expand("selected", &mut atoms);
+                atoms.extend(expand("selected")?.atoms);
                 atoms.extend(system_atoms(config));
                 atoms.extend(profile_atoms(config));
             }
             "@system" => atoms.extend(system_atoms(config)),
             "@profile" => atoms.extend(profile_atoms(config)),
             other => match other.strip_prefix('@') {
-                Some(name) => sets.expand(name, &mut atoms),
+                Some(name) => atoms.extend(expand(name)?.atoms),
                 None => {
                     atoms.insert(other.to_string());
                 }
@@ -1356,7 +1369,7 @@ fn world_atoms(
         }
     }
     for name in &opts.extra_sets {
-        sets.expand(name, &mut atoms);
+        atoms.extend(expand(name)?.atoms);
     }
     atoms.retain(|a| portage_dep::parse_atom(a).is_some());
     Ok(atoms)
@@ -1807,15 +1820,15 @@ mod tests {
                 &["dev-libs/w741user", "dev-libs/w741pull"],
             ),
             (
-                "outside the walk the tree is not read for the hold-back",
+                "a pin the tree lets go is rebuilt outside the walk too",
                 &[
                     ("dev-libs/w741core-2", "0/2", ""),
                     ("dev-libs/w741user-1", "0", "dev-libs/w741core"),
                 ],
                 &[("dev-libs/w741core-1", "0/1"), ("dev-libs/w741user-1", "0")],
                 ("w741user-1", "=dev-libs/w741core-1* dev-libs/w741core:0/1="),
-                &[],
-                Some(("=dev-libs/w741core-1*", Some("dev-libs/w741core-2"))),
+                &["dev-libs/w741user:0"],
+                None,
                 &["dev-libs/w741core"],
             ),
             (
@@ -2127,12 +2140,17 @@ mod tests {
     }
 
     /// A consumer whose tree accepts the new provider has a route, so its
-    /// recorded pin holds nothing: the refusal stays as it was.
+    /// recorded pin holds nothing: it is built again.
     #[test]
     fn a_consumer_with_a_route_does_not_hold_the_provider() {
         let world = pinned_outside_world(&["dev-libs/w827prov"], "dev-libs/w827prov", &[]);
         assert!(world.holds.is_empty(), "{:?}", world.holds);
-        assert_eq!(world.refused.len(), 1, "{:?}", world.refused);
+        assert!(world.refused.is_empty(), "{:?}", world.refused);
+        assert!(
+            world.rebuilds.contains("dev-libs/w827user:0"),
+            "{:?}",
+            world.rebuilds
+        );
     }
 
     /// Charter property 1 (PMS `dependencies.tex`, `sec:slot-dep`): a stale

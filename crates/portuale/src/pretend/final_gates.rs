@@ -2,6 +2,7 @@
 
 use crate::pretend::*;
 use portage_profile::Config;
+use portage_repo::BinaryRejection;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
 
@@ -121,21 +122,22 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         }
     }
 
-    // The ignored-user-patches block: binaries the
-    // `--binpkg-respect-user-patches` filter dropped for cps that merge.
-    // Portage's `display()` prints it after the ABI rebuilds and before
-    // the changed-deps report; suppressed under `--quiet` and under an
-    // explicit `--binpkg-respect-user-patches=y|n`.
-    // Portage: depgraph.py, _show_ignored_binaries_user_patches
-    if !opts.quiet
-        && opts.binpkg_respect_user_patches.is_none()
-        && let Some(block) = portage_repo::render_ignored_user_patch_binaries(
-            &result.ignored_user_patch_binaries,
-            root,
-            opts.verbose > 0,
-        )
-    {
-        eprint!("{block}");
+    // Binaries that could have saved a build. An option given for a check says
+    // the user knows about it.
+    if !opts.quiet {
+        let unexplained = result
+            .ignored_binaries
+            .iter()
+            .filter(|binary| match binary.reason {
+                BinaryRejection::UseMismatch(_) => opts.binpkg_respect_use.is_none(),
+                BinaryRejection::ChangedDeps => opts.binpkg_changed_deps_override.is_none(),
+                BinaryRejection::UserPatches(_) => opts.binpkg_respect_user_patches.is_none(),
+                BinaryRejection::NoEbuild { .. } => false,
+            });
+        eprint!(
+            "{}",
+            portage_repo::render_ignored_binaries(unexplained, opts.verbose > 0)
+        );
     }
 
     // Packages merged before one of their runtime dependencies to break a
@@ -145,6 +147,26 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         && let Some(text) = ignored_runtime_deps_warning(&result.ignored_runtime_deps)
     {
         eprint!("{text}");
+    }
+
+    // `--exclude` keeps an installed package whose ebuild moved slot in place:
+    // say so, since the user asked for the exclusion.
+    if !opts.quiet {
+        let moves = portage_repo::excluded_slot_moves(portage_repo::ExcludedSlotMovesArgs {
+            root,
+            repos,
+            config,
+            excluded: &opts.excluded,
+        });
+        if !moves.is_empty() {
+            eprintln!();
+            eprintln!("WARNING: --exclude keeps installed packages at their old slot:");
+            for (cpv, slot, sub_slot, tree_slot, tree_sub_slot) in moves {
+                eprintln!(
+                    "  {cpv}: installed at {slot}/{sub_slot}, but its ebuild moved to {tree_slot}/{tree_sub_slot}"
+                );
+            }
+        }
     }
 
     // The `--changed-deps-report` WARN block, ported verbatim (plain text like
@@ -188,7 +210,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         eprintln!("      information about this option.");
     }
 
-    show_installed_masked(result, config, color);
+    show_mask_notices(result, color);
 
     // `--buildpkgonly` with unmerged dependencies fails after the merge list.
     // See `GraphResult::buildpkgonly_deps_unsatisfied`.
@@ -257,39 +279,26 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
     None
 }
 
-/// The `!!! The following installed packages are masked:` block, printed
-/// after the merge list and after any `--autounmask` prompt.
-pub(crate) fn show_installed_masked(result: &GraphResult, config: &Config, color: &Colorizer) {
-    // Installed packages the resolve kept although `package.mask` hides them.
-    // Portage prints the block after the merge list: header, one line per
-    // package, the masking file and comment once per distinct comment, a
-    // blank line, then the MASKED PACKAGES pointer.
-    // Portage: depgraph.py, display_problems; show_masked_packages
-    if !result.installed_masked.is_empty() {
-        eprintln!(
-            "\n{} The following installed packages are masked:",
-            color.c("BAD", "!!!")
-        );
-        let mut shown_comments: Vec<Vec<String>> = Vec::new();
-        for m in &result.installed_masked {
-            eprintln!(
-                "- {}/{}-{}::{} (masked by: package.mask)",
-                m.category, m.package, m.version, m.repo_name
-            );
-            if let Some((path, comment)) = m
-                .mask_entry
-                .as_deref()
-                .and_then(|entry| portage_profile::masking_file_comment(config, entry))
-                && !shown_comments.contains(&comment)
-            {
-                eprintln!("{}:", path.display());
-                for line in &comment {
-                    eprintln!("{line}");
-                }
-                eprintln!();
-                shown_comments.push(comment);
-            }
+/// The updates a license holds back and the installed packages the
+/// configuration masks, printed after the merge list and after any
+/// `--autounmask` prompt.
+// Portage: depgraph.py, display_problems
+pub(crate) fn show_mask_notices(result: &GraphResult, color: &Colorizer) {
+    for (title, masked) in [
+        (
+            "The following updates are masked by LICENSE changes:",
+            &result.mask_notices.license_updates,
+        ),
+        (
+            "The following installed packages are masked:",
+            &result.mask_notices.installed,
+        ),
+    ] {
+        if masked.is_empty() {
+            continue;
         }
+        eprintln!("\n{} {title}", color.c("BAD", "!!!"));
+        eprint!("{}", masked.render());
         eprintln!("For more information, see the MASKED PACKAGES section in the emerge");
         eprintln!("man page or refer to the Gentoo Handbook.");
         eprintln!();
@@ -424,6 +433,7 @@ pub(crate) struct FailureGatesArgs<'a> {
     pub(crate) repos: &'a [RepoConfig],
     pub(crate) root: &'a Path,
     pub(crate) config: &'a Config,
+    pub(crate) blocker_parents: BlockerParents<'a>,
 }
 
 /// Whether the plan holds a blocker nothing resolves. An orphan row is
@@ -436,7 +446,31 @@ pub(crate) fn has_unsolvable_blockers(result: &GraphResult) -> bool {
         || !result.orphan_blockers.is_empty()
 }
 
-/// Unsolvable blockers, unresolved slot conflicts with backtracking off, and an unresolved --prune.
+/// Whether a recorded slot conflict fails the run. It depends on the data and
+/// never on what was printed. With backtracking off, a run that installs
+/// nothing, or that ignores dependencies, goes on.
+// Portage: depgraph.py, _accept_blocker_conflicts
+pub(crate) fn slot_conflict_refuses(opts: &EmergeOpts<'_>, result: &GraphResult) -> bool {
+    let tolerated = opts.backtrack_max == 0 && (opts.buildpkgonly || opts.fetchonly || opts.nodeps);
+    !result.slot_conflicts.is_empty() && !tolerated
+}
+
+/// Whether the plan changes the root `--quickpkg-direct` takes its packages
+/// from. The files of an installed package are read while the run goes on, so
+/// that root has to stay as it is.
+// Portage: depgraph.py, _resolve (`_quickpkg_direct_deps_unsatisfied`)
+pub(crate) fn changes_quickpkg_source(result: &GraphResult) -> bool {
+    let running = portage_repo::running_root_from_env();
+    let running = running.canonicalize().unwrap_or(running);
+    portage_repo::quickpkg_direct_root().is_some_and(|source| source == running)
+        && result.entries.iter().any(|entry| {
+            entry.targets_running_root
+                && !matches!(entry.outcome, PretendOutcome::AlreadyInstalled { .. })
+        })
+}
+
+/// Unsolvable blockers, unresolved slot conflicts with backtracking off, a
+/// changing `--quickpkg-direct` source, and an unresolved --prune.
 pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     let FailureGatesArgs {
         opts,
@@ -446,17 +480,11 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         repos,
         root,
         config,
+        blocker_parents,
     } = args;
-    let &EmergeOpts {
-        pretend,
-        backtrack_max,
-        buildpkgonly,
-        nodeps,
-        ..
-    } = opts;
+    let pretend = opts.pretend;
     // A blocked installed package the resolver could neither replace nor
-    // unmerge fails the run (exit 1). The per-parent detail is a documented
-    // cut; the sentence, the docs link and the exit code are what matters.
+    // unmerge fails the run (exit 1).
     // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
     // A run that would act on the plan is refused whether or not the list
     // printed. An aborted resolve is left to `final_gates`, which names why.
@@ -469,8 +497,10 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         ] {
             eprintln!(" {} {line}", color.c("BAD", "*"));
         }
+        eprintln!();
+        eprint!("{}", blocker_parents.render());
         eprintln!(
-            "\nFor more information about {}, please refer to the following",
+            "For more information about {}, please refer to the following",
             color.c("BAD", "Blocked Packages")
         );
         eprintln!("section of the Gentoo Linux x86 Handbook (architecture is irrelevant):\n");
@@ -479,14 +509,17 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         return Some(ExitCode::from(1));
     }
 
-    // A recorded slot conflict fails the whole action (rc 1), gated on the data
-    // -- never on "the notice was printed", so `-q`/`--json`/`--columns` cannot
-    // change the rc. Escapes: `--autounmask-only` (returns 0 earlier), and
-    // backtracking disabled plus `--buildpkgonly`/`--nodeps`.
-    // Portage: _emerge/actions.py, action_build; depgraph.py, _accept_blocker_conflicts
-    let backtracking_disabled = backtrack_max == 0;
-    let slot_conflict_tolerated = backtracking_disabled && (buildpkgonly || nodeps);
-    if !result.slot_conflicts.is_empty() && !slot_conflict_tolerated {
+    if slot_conflict_refuses(opts, result) {
+        pretend_end_news_notice(pretend, repos, root, config, color);
+        return Some(ExitCode::from(1));
+    }
+    if changes_quickpkg_source(result) {
+        let source = portage_repo::running_root_from_env();
+        eprintln!(
+            "\n!!! --quickpkg-direct takes packages from '{}', and this plan would change it.",
+            source.display()
+        );
+        eprintln!("!!! Merge the packages listed for that root first, then try again.\n");
         pretend_end_news_notice(pretend, repos, root, config, color);
         return Some(ExitCode::from(1));
     }

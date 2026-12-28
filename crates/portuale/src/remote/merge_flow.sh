@@ -94,10 +94,13 @@ while read -r line; do
       rm -f "$tmp"
       # A later name of a hard-linked image file links to what this merge
       # already wrote for it; a failed link (another filesystem) copies.
+      # Each candidate is kept only while its inode is still the written one:
+      # another image path may replace it through a directory symlink.
       links=""
       if [ "$(stat -c %h "$src")" -gt 1 ]; then links="$UNIT/links.$(stat -c %d-%i "$src")"; fi
       if [ -n "$links" ] && [ -f "$links" ]; then
-        while IFS= read -r first; do
+        while IFS=$'\t' read -r first first_id; do
+          [ "$(stat -c %d-%i "$first" 2>/dev/null)" = "$first_id" ] || continue
           ln "$first" "$tmp" 2>/dev/null && break
         done < "$links"
       fi
@@ -106,10 +109,15 @@ while read -r line; do
         [ "$ROOTUID" = 0 ] && chown --reference "$src" "$tmp" || true
         chmod --reference "$src" "$tmp" || { rm -f "$tmp"; mfail copy "chmod $apath"; }
       fi
+      # Another name of the old file must not stay a set-id copy of it.
+      if [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(stat -c %h "$dest")" -gt 1 ] && \
+         { [ -u "$dest" ] || [ -g "$dest" ]; } && [ ! "$tmp" -ef "$dest" ]; then
+        chmod ug-s "$dest" || { rm -f "$tmp"; mfail copy "clear set-id of $apath"; }
+      fi
       # `mv` refuses two names of one file.
       if [ "$tmp" -ef "$dest" ]; then rm -f "$tmp"
       else mv -f "$tmp" "$dest" || { rm -f "$tmp"; mfail copy "$apath"; }; fi
-      if [ -n "$links" ]; then printf '%s\n' "$dest" >> "$links"; fi
+      if [ -n "$links" ]; then printf '%s\t%s\n' "$dest" "$(stat -c %d-%i "$dest")" >> "$links"; fi
       echo "obj $apath $md5 $mtime" >> "$NEWCONTENTS"
       ;;
     sym)
@@ -191,9 +199,15 @@ if [ -n "$OLD_PF" ]; then
     # vdb ebuild -- a symlink won't do, the CLI canonicalizes.
     OLDEBUILD="$UNIT/old-ebuild/$CAT/$PKG/$OLD_PF.ebuild"
     if mkdir -p "${OLDEBUILD%/*}" && cp "$OLDVDB/$OLD_PF.ebuild" "$OLDEBUILD" && \
-        ROOT="$ROOT" PORTAGE_TMPDIR="$WORKDIR" \
-        CONFIG_PROTECT="$PROTECT" CONFIG_PROTECT_MASK="$MASK" \
-        "$PORTUALE_BIN" ebuild "$OLDEBUILD" unmerge; then
+        (
+          if [ -d "$UNIT/old-hooks/$OLD_PF" ]; then
+            hook_env "$UNIT/old-hooks/$OLD_PF"
+            export PORTAGE_CONFIGROOT="$UNIT/old-hooks/$OLD_PF"
+          fi
+          ROOT="$ROOT" PORTAGE_TMPDIR="$WORKDIR" \
+          CONFIG_PROTECT="$PROTECT" CONFIG_PROTECT_MASK="$MASK" \
+          "$PORTUALE_BIN" ebuild "$OLDEBUILD" unmerge
+        ); then
       echo "MERGE_PRERM=ok $OLD_PF"
       echo "MERGE_REMOVE=ok $OLD_PF"
       echo "MERGE_POSTRM=ok $OLD_PF"

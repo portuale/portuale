@@ -28,11 +28,5 @@ The merge-order digraph and the serialize frontier.
 ## impl SerializeFrontier::remove
 - Account for `node` leaving the graph. `children`/`parents` are its adjacency as it stands (only the adjacency and the masks matter here, so call before or after flipping `alive`). Each removed edge decrements the parent's per-level counts wherever the edge had survived; a count hitting zero pushes the parent's index (lazily validated on pop). A removed node's own counts are poisoned so `is_leaf` stays false for it, mirroring Portage's `surv.pop`.
 
-## impl SerializeFrontier::add_edge
-- Account for `digraph.add(node, parent, priority)`: an edge from `parent` to `node` whose priority list just grew to `priorities`. Adding a priority only makes an edge survive more levels, so the parent's counts only increase; a parent leaving a level's ready set is handled lazily on pop. Not exercised by the selection loop (which never adds edges); pinned by unit test for parity with Portage's mutation surface.
-
-## fn frontier_enabled
-- Ports Portage's `PORTAGE_SERIALIZE_FRONTIER_DISABLE`: fall back to the plain `leaf_nodes()`/`is_leaf()` scans (frontier never built). An escape hatch for debugging and for A/B perf comparison, same as upstream.
-
 ## fn leaves_via / is_leaf_via
-- `Digraph::leaf_nodes` / `Digraph::is_leaf` through the frontier when built, plain scan otherwise. The two agree by construction (same order, same filter); the equivalence unit tests pin it.
+- `Digraph::leaf_nodes` / `Digraph::is_leaf` through the frontier. Portage's debugging switch `PORTAGE_SERIALIZE_FRONTIER_DISABLE` (frontier never built) was ported and dropped on 2026-12-28: nobody used it and it doubled every leaf query. The two agree by construction (same order, same filter); the equivalence unit tests pin it.

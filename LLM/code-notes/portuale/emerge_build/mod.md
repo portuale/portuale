@@ -19,6 +19,24 @@
 ## fn ebuild_path
 - Ports Portage's `doebuild()` `<repo>/<category>/<package>/<package>-<version>.ebuild` path convention.
 
+## fn verify_source_manifests (#1400)
+- GLEP 74 plan-wide gate run before the first merge: every source entry that
+  would merge (`entry_version` present) has its package directory checked
+  against its thick Manifest. Thin repositories, `use-manifests = false` and
+  entries whose resolved `FEATURES` carry `digest` are skipped (the build
+  funnel refreshes those first, like Portage's `_generate_digests` before
+  `_check_manifests`). Grounding: Portage `_emerge/Scheduler.py::_check_manifests`
+  verifies all ebuild manifests up front; portuale used to find a tampered
+  later package only when its build started, after earlier packages had
+  merged and entered world (atlas `g26_pretend` `manifest_later`).
+- Unlisted package-directory files (`TreeDigestError::Unlisted`) are
+  filtered out here and left to the build's own tree check: Portage's
+  `_check_manifests` only verifies listed EBUILD/AUX/MISC digests, and an
+  unlisted top-level `metadata.xml` is caught after `>>> Emerging` and
+  before `>>> Installing`.
+- Returns every failing package's non-`Unlisted` `TreeDigestError` lines
+  joined; callers turn it into the merge error before anything installs.
+
 ## fn entry_matches_any
 - Ports Portage's `--buildpkg-exclude` `InternalPackageSet.findAtomForPackage` check; each atom is an ordinary package atom matched against the entry's resolved cpv (+ slot).
 

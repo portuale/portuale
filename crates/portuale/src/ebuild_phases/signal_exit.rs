@@ -3,7 +3,7 @@
 //! Phases live in their own session, so a terminal `^C` reaches portuale only.
 //! While an [`ExitOnSignalGuard`] is alive a watcher thread waits for the
 //! signal (the handler itself only stores the number), prints Portage's
-//! message, `SIGTERM`s every phase `spawn_trackable` has running and, once
+//! message, `SIGTERM`s every phase `spawn_trackable_pid` has running and, once
 //! they are gone, exits with `128 + signal`.
 //!
 //! A merge holds a [`MergeCriticalSection`] while it puts a package on disk.

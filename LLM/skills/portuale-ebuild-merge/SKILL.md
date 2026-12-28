@@ -74,8 +74,8 @@ From there:
 
 `CONTENTS` parsing is shared, not per-site: one parser in `portage-vdb` with
 Portage's `_contents_re` rules, where `sym` uses a **greedy** match so the
-split is at the *last* ` -> ` (`vartree.py:1951-1958`). That greedy split looks
-wrong and is correct; a unit test pins it.
+split is at the *last* ` -> ` (`vartree.py:1951-1958`). It looks wrong
+and is correct; a unit test pins it.
 
 ## The config chain that feeds a phase
 
@@ -125,6 +125,8 @@ child. Three details are unit-pinned because each one silently breaks parity:
   before the image is installed.
 - A digest failure renames the partial file rather than re-downloading
   immediately.
+- **`CATEGORY`, `PF` and an index `PATH` are untrusted**, used before the
+  signature check: go through `binpkg_name` and `parse_packages_index`.
 - The pretend pass fetches remote binaries before any merge and reuses the
   fetched file if verification succeeds; a verification failure aborts before
   anything merges, leaving no VDB entry and no payload.
@@ -139,8 +141,7 @@ child. Three details are unit-pinned because each one silently breaks parity:
 - **Merge and unmerge need privilege**: `geteuid() == 0`, or the caller owns
   `$ROOT` and it is not world-writable (`crates/portuale/src/privileges.rs`).
   Pretend and the read-only queries are exempt, as are non-merge `ebuild` phases.
-  Gate a root-only test on `geteuid() == 0` and also run it under `sudo`
-  (`portuale-host-environment`).
+  Run a root-only test also under `sudo` (`portuale-host-environment`).
 - **Preserved libraries are self-clearing.** After a merge or unmerge, a preserved
   `.so` no consumer still needs is pruned (`find_unused_preserved_libs`); the
   `@preserved-rebuild` set and the `!!! existing preserved libs:` notice tell
@@ -180,6 +181,5 @@ child. Three details are unit-pinned because each one silently breaks parity:
 
 ## History
 
-The plans, reviews and captures this rule came from are archived: see
-[`LLM/ARCHIVE.md`](../../ARCHIVE.md); `git log` and the backlog entries in
-`LLM/backlog-tasks.md` hold the per-item story.
+Archived plans and captures: [`LLM/ARCHIVE.md`](../../ARCHIVE.md); per item:
+`git log` and `LLM/backlog-tasks.md`.

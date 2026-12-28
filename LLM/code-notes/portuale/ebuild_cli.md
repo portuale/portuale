@@ -4,7 +4,7 @@ The pure part of `ebuild`: parsing, `Route`, and the refusals made before any co
 ## module
 - The old all-or-nothing dispatch (`ebuild.rs`, before #863) printed `ebuild: dry run -- ...` and exited 0 as soon as ONE command of a list was not real, so `compile clean` ran nothing. Now the whole list is validated first and every command is real or refused by name.
 - Refusal order (plan D9): option (`--version`, unrecognized), missing args, unknown command, refused command (`rpm`, `depend`, `cleanrm`), `config` exclusivity, `--skip-manifest` with `digest`/`manifest`; then, in `ebuild::run`, the unsupported-EAPI refusal, then the gates, then the commands.
-- `rpm`: needs `rpmbuild` and a spec file; `package` is the binary path. `depend`: Portage's own `bin/ebuild` cannot run it (`doebuild.py:1134-1138` raises `TypeError`); `emerge --regen` writes metadata. `cleanrm`: Portage cleans `._unmerge_` scratch, which portuale's prerm/postrm/unmerge never create.
+- `rpm`: needs `rpmbuild` and a spec file; `package` is the binary path. `depend`: Portage's own `bin/ebuild` cannot run it (`doebuild.py:1134-1138` raises `TypeError`); `emerge --regen` writes metadata. `cleanrm`: portuale refuses it and offers `clean`; Portage's cleanrm clears the `._unmerge_` scratch directory that prerm/postrm/unmerge use (portuale now creates it too, backlog #1360).
 - `--version`: Portage prints its version; portuale's ebuild has none to report, so it is refused (rc 1).
 
 ## fn gate_applies

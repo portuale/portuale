@@ -72,6 +72,7 @@ pub(crate) fn merge_setup(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| portage_repo::portage_tmpdir_from_config(config));
     let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
+    merge_options.noconfmem |= opts.noconfmem;
     // The compiler/make flags for every build phase's environment, from the
     // resolved config. `FEATURES` stays out (portuale models it separately).
     merge_options.build_env = crate::emerge_build::run_wide_phase_env(config);
@@ -98,6 +99,9 @@ pub(crate) fn merge_setup(
     // `UNINSTALL_IGNORE` from the resolved scalar, for the replace loop
     // (before `set_resolved_features`, which folds packdebug over it).
     merge_options.apply_uninstall_ignore(config);
+    merge_options.apply_collision_ignore(config);
+    merge_options.apply_package_empty_abort(config);
+    merge_options.apply_distdir(config);
     merge_options.set_resolved_features(&config_features_string(config));
     // `CONFIG_PROTECT` from the resolved fold (calling env included), not the
     // raw process env. See `MergeOptions::apply_config_protect`.
@@ -126,7 +130,6 @@ pub(crate) struct ShowNothingToMergeArgs<'a> {
     pub(crate) mergecount: usize,
     pub(crate) deferred: bool,
     pub(crate) root: &'a Path,
-    pub(crate) config_root: &'a Path,
     pub(crate) selected_set_args: &'a [String],
     pub(crate) entries: &'a Vec<GraphEntry>,
     pub(crate) system_atoms: &'a Vec<String>,
@@ -136,17 +139,26 @@ pub(crate) struct ShowNothingToMergeArgs<'a> {
 
 /// An empty plan: Portage's "Nothing to merge" notices and exit.
 pub(crate) fn show_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode> {
-    // An empty plan can still record favorites: a remote run sends them.
+    if !nothing_to_merge(args.opts.pretend, args.show_merge_list, args.mergecount) {
+        return None;
+    }
+    // An empty plan can still record favorites and ship pending moves.
     let client = crate::remote::peek_remote_exec()
         .map(|ctx| crate::remote::ClientWorld::new(ctx, args.root, None))
         .transpose();
-    let client = match client {
+    let mut client = match client {
         Ok(client) => client,
         Err(e) => {
             eprintln!("emerge: {e}");
             return Some(ExitCode::from(1));
         }
     };
+    if let Some(client) = client.as_mut()
+        && let Err(e) = client.ship_pending_moves()
+    {
+        eprintln!("emerge: {e}");
+        return Some(ExitCode::from(1));
+    }
     let code = record_nothing_to_merge(args)?;
     if let Some(mut client) = client
         && let Err(e) = client.send()
@@ -165,7 +177,6 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
         mergecount,
         deferred,
         root,
-        config_root,
         selected_set_args,
         entries,
         system_atoms,
@@ -194,16 +205,15 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
             // the additions list prints first with a keep-or-drop prompt.
             // Portage: depgraph.py, saveNomergeFavorites
             if !buildpkgonly {
-                // Only gate-passing sets record (non-candidate sets skip).
-                let record_sets: &[String] = if usersets_world_candidate(config_root) {
-                    selected_set_args
-                } else {
-                    &[]
-                };
                 let fav_refs: Vec<&str> = atom_args.to_vec();
                 let mut additions = match read_world_atoms(root) {
                     Ok(current) => {
-                        world_file_additions(&current, &fav_refs, entries, system_atoms, repos)
+                        let facts = WorldFacts {
+                            root,
+                            system_atoms,
+                            repos,
+                        };
+                        world_file_additions(&current, &fav_refs, entries, facts)
                     }
                     Err(e) => {
                         eprintln!("emerge: {e}");
@@ -214,7 +224,7 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
                     Ok(names) => {
                         let current: Vec<String> =
                             names.into_iter().map(|n| format!("@{n}")).collect();
-                        additions.extend(world_sets_additions(&current, record_sets));
+                        additions.extend(world_sets_additions(&current, selected_set_args));
                     }
                     Err(e) => {
                         eprintln!("emerge: {e}");
@@ -253,7 +263,7 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
                     eprintln!("emerge: {e}");
                     return Some(ExitCode::from(1));
                 }
-                if let Err(e) = update_world_sets_file(root, record_sets, oneshot, onlydeps) {
+                if let Err(e) = update_world_sets_file(root, selected_set_args, oneshot, onlydeps) {
                     eprintln!("emerge: {e}");
                     return Some(ExitCode::from(1));
                 }

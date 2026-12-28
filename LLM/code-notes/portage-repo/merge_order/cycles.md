@@ -37,3 +37,6 @@ Cycle search and the circular-dependency report.
 
 ## fn gather_bounded
 - Ports Portage's `_serialize_tasks`' `gather_deps` (the closure of a node under `ig`, `None` when it escapes the mergeable set; "Recursively gather a group of nodes that RDEPEND on eachother. This ensures that they are merged as a group and get their RDEPENDs satisfied as soon as possible.") on flat arrays. #694: it also returns `None` once the closure is larger than the best one found, so `None` means "escapes" or "cannot improve"; `find_smallest_cycle` therefore compares equal sizes by `(cp, version, index)` instead of sorting the candidates. The old test-only `gather_deps` and `Digraph::child_nodes` were removed; their tests now run against this function.
+
+## fn harvest_cycle
+- #1239: among equal leaves of a runtime cycle a new package goes before the replacement of an installed one, so a working package keeps working until its new dependencies are there. Portage has this rule for `sys-apps/portage` only (`replacement_portage` in `_serialize_tasks`).

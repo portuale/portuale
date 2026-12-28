@@ -229,7 +229,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
                 entries,
                 root,
                 owner_index: index,
-                include_mask: !quiet,
+                quiet,
                 columns,
                 color,
                 circular,
@@ -247,7 +247,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
                 entries,
                 root,
                 owner_index: index,
-                include_mask: !quiet,
+                quiet,
                 columns,
                 color,
                 circular,
@@ -264,7 +264,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
                 entries,
                 root,
                 owner_index: index,
-                include_mask: !quiet,
+                quiet,
                 columns,
                 color,
                 circular,
@@ -290,7 +290,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
                 entries,
                 root,
                 owner_index: index,
-                include_mask: !quiet,
+                quiet,
                 columns,
                 color,
                 circular,
@@ -304,6 +304,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
                 index,
                 blocker_lines,
                 quiet,
+                columns,
                 color,
             });
         }
@@ -392,6 +393,7 @@ pub(crate) struct PrintAlreadyInstalledBlockersArgs<'a> {
     pub(crate) index: usize,
     pub(crate) blocker_lines: &'a mut Vec<String>,
     pub(crate) quiet: bool,
+    pub(crate) columns: bool,
     pub(crate) color: &'a Colorizer,
 }
 
@@ -404,6 +406,7 @@ pub(crate) fn print_already_installed_blockers(args: PrintAlreadyInstalledBlocke
         index,
         blocker_lines,
         quiet,
+        columns,
         color,
     } = args;
     // Nothing on stdout: an already-satisfied package is simply
@@ -429,7 +432,7 @@ pub(crate) fn print_already_installed_blockers(args: PrintAlreadyInstalledBlocke
                 entry.package,
                 entry_display_version(entry)
             ),
-            !quiet,
+            RowLayout::new(quiet, columns),
             "",
             color,
             b,
@@ -780,6 +783,8 @@ impl EntryLineCtx<'_> {
             } else {
                 format!(" {}", self.root_col(root_annotation))
             };
+            // Portage: output.py, _set_root_columns (`self.verboseadd = None`)
+            let use_str = if quiet { "" } else { use_str.as_str() };
             let marker = format!(
                 "{}{}",
                 bootstrap_suffix(entry),
@@ -796,6 +801,7 @@ impl EntryLineCtx<'_> {
                     version: &disp_ver,
                     oldbest: &oldbest,
                     columnwidth,
+                    quiet,
                     color,
                     binary,
                     system,

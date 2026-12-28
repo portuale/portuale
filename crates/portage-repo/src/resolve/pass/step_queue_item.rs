@@ -195,6 +195,7 @@ pub(crate) fn step_queue_item(args: StepQueueItemArgs<'_>) -> Result<ControlFlow
         depth,
         union_constraints,
         atom: &atom,
+        buildtime_hard,
     })
     else {
         return Ok(ControlFlow::Break(()));

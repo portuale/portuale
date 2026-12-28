@@ -5,8 +5,9 @@
 //! Portage: bin/ebuild (stale_env_warning), package/ebuild/doebuild.py
 //! (spawnebuild, the WORKDIR block)
 
-use super::feature_token_present;
+use super::{Environment, feature_token_present};
 
+use md5::{Digest as _, Md5};
 use std::path::Path;
 
 /// `bin/ebuild`'s `build_dir_phases`: only invocations naming one of these
@@ -128,6 +129,128 @@ pub(crate) fn stale_env_lines(pf: &str) -> Vec<String> {
          with a fresh environment."
     );
     crate::emerge_build::wrap_words(&msg, 70)
+}
+
+/// The file in `${T}` recording the ebuild digest and `USE` of the
+/// build whose stamps were kept.
+const BUILD_INPUTS_MARKER: &str = ".portuale-build-inputs";
+
+/// Build state `__dyn_clean` keeps under `keepwork` / `keeptemp`, plus
+/// `.installed` from a direct `ebuild` build.
+const KEPT_BUILD_STATE: &[&str] = &[
+    ".ebuild_changed",
+    ".pretended",
+    ".setuped",
+    ".unpacked",
+    ".prepared",
+    ".configured",
+    ".compiled",
+    ".tested",
+    ".installed",
+    ".packaged",
+    ".instprepped",
+    ".die_hooks",
+    ".exit_status",
+    ".src_patches",
+];
+
+/// The marker content for one build: the ebuild digest and the resolved
+/// `USE`, separated by a newline.
+pub(crate) fn build_inputs_value(ebuild_bytes: &[u8], use_flags: &str) -> String {
+    format!(
+        "{}\n{}\n",
+        portage_util::hex_lower(&Md5::digest(ebuild_bytes)),
+        use_flags
+    )
+}
+
+/// Arguments of [`reset_stale_kept_state`].
+pub(crate) struct ResetStaleKeptStateArgs<'a> {
+    pub(crate) env: &'a Environment,
+    pub(crate) ebuild_path: &'a Path,
+    pub(crate) use_flags: &'a str,
+    pub(crate) extra_env: &'a [(String, String)],
+    pub(crate) root: &'a Path,
+    pub(crate) config_root: &'a Path,
+}
+
+/// Drops the kept build state when the ebuild or `USE` changed since the
+/// marker was written, returning the marker text to write. Missing markers
+/// beside existing kept state are stale too.
+pub(crate) fn reset_stale_kept_state(
+    args: ResetStaleKeptStateArgs<'_>,
+) -> Result<Option<String>, String> {
+    let ResetStaleKeptStateArgs {
+        env,
+        ebuild_path,
+        use_flags,
+        extra_env,
+        root,
+        config_root,
+    } = args;
+    let bytes =
+        std::fs::read(ebuild_path).map_err(|e| format!("{}: {e}", ebuild_path.display()))?;
+    let effective_use = if extra_env.iter().any(|(k, _)| k == "USE") {
+        use_flags.to_string()
+    } else {
+        super::phase_standalone_base_env(env, config_root, root, "install", extra_env).0
+    };
+    let current = build_inputs_value(&bytes, &effective_use);
+    let marker = env.t().join(BUILD_INPUTS_MARKER);
+    let previous = std::fs::read_to_string(&marker).ok();
+    if previous.as_deref() == Some(current.as_str()) {
+        return Ok(None);
+    }
+    let builddir = env.portage_builddir();
+    let has_kept_state = KEPT_BUILD_STATE
+        .iter()
+        .any(|name| builddir.join(name).exists());
+    if previous.is_some() || has_kept_state {
+        invalidate_kept_state(env)?;
+    }
+    Ok(Some(current))
+}
+
+/// Removes every marker and directory a kept build state carries. `T` holds
+/// the marker that calls the rest stale, so it goes last: after a failure
+/// the next run finds it and tries again.
+///
+/// # Errors
+/// Something could not be removed, and would pass for part of the new build.
+fn invalidate_kept_state(env: &Environment) -> Result<(), String> {
+    let builddir = env.portage_builddir();
+    for path in [env.d(), env.build_info(), env.workdir()] {
+        remove_kept_path(&path)?;
+    }
+    for name in KEPT_BUILD_STATE {
+        remove_kept_path(&builddir.join(name))?;
+    }
+    remove_kept_path(&env.t())
+}
+
+fn remove_kept_path(path: &Path) -> Result<(), String> {
+    let removed = std::fs::symlink_metadata(path).and_then(|meta| {
+        if meta.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    });
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Writes the inputs marker after the build directory exists.
+pub(crate) fn write_build_inputs_marker(env: &Environment, value: &str) -> Result<(), String> {
+    let path = env.t().join(BUILD_INPUTS_MARKER);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(&path, value).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -283,6 +406,110 @@ mod tests {
             ]
         );
         assert!(!workdir.exists(), "the stale tree is wiped for recreation");
+    }
+
+    #[test]
+    fn build_inputs_value_tracks_ebuild_and_use() {
+        let base = build_inputs_value(b"EAPI=8\n", "foo");
+        assert_eq!(base, build_inputs_value(b"EAPI=8\n", "foo"));
+        assert_ne!(base, build_inputs_value(b"EAPI=8\n# v2\n", "foo"));
+        assert_ne!(base, build_inputs_value(b"EAPI=8\n", "foo bar"));
+    }
+
+    #[test]
+    fn changed_inputs_drop_the_kept_build_state() {
+        let dir = TempDir::new("stamp-skip-build-inputs");
+        let ebuild = dir.join("repo/dev-libs/pkg/pkg-1.ebuild");
+        std::fs::create_dir_all(ebuild.parent().unwrap()).unwrap();
+        std::fs::write(&ebuild, "EAPI=8\n").unwrap();
+        let env = crate::ebuild_phases::compute_environment(&ebuild, &dir).unwrap();
+        let builddir = env.portage_builddir();
+        for path in [env.d(), env.build_info(), env.t(), env.workdir()] {
+            std::fs::create_dir_all(&path).unwrap();
+        }
+        std::fs::write(env.d().join("image-file"), "x").unwrap();
+        std::fs::write(env.build_info().join("USE"), "foo\n").unwrap();
+        std::fs::write(env.t().join("environment"), "old").unwrap();
+        std::fs::write(env.workdir().join("obj"), "v1").unwrap();
+        for stamp in [".compiled", ".installed", ".unpacked"] {
+            std::fs::write(builddir.join(stamp), []).unwrap();
+        }
+        let marker = env.t().join(BUILD_INPUTS_MARKER);
+        std::fs::write(&marker, build_inputs_value(b"EAPI=8\n", "foo")).unwrap();
+
+        let reset = |use_flags: &str| {
+            reset_stale_kept_state(ResetStaleKeptStateArgs {
+                env: &env,
+                ebuild_path: &ebuild,
+                use_flags,
+                extra_env: &[("USE".to_string(), use_flags.to_string())],
+                root: Path::new("/"),
+                config_root: Path::new("/nonexistent"),
+            })
+        };
+        assert_eq!(reset("foo").unwrap(), None);
+        assert!(builddir.join(".compiled").exists());
+        assert!(env.t().join("environment").exists());
+
+        let value = reset("foo bar").unwrap().expect("changed USE resets");
+        assert_eq!(value, build_inputs_value(b"EAPI=8\n", "foo bar"));
+        for stamp in [".compiled", ".installed", ".unpacked"] {
+            assert!(!builddir.join(stamp).exists(), "{stamp} must be dropped");
+        }
+        for path in [env.d(), env.build_info(), env.t(), env.workdir()] {
+            assert!(!path.exists(), "{} must be dropped", path.display());
+        }
+
+        std::fs::write(builddir.join(".compiled"), []).unwrap();
+        std::fs::create_dir_all(env.t()).unwrap();
+        std::fs::write(&marker, build_inputs_value(b"EAPI=8\n", "foo")).unwrap();
+        std::fs::write(&ebuild, "EAPI=8\n# edited\n").unwrap();
+        let value = reset("foo").unwrap().expect("edited ebuild resets");
+        assert_eq!(value, build_inputs_value(b"EAPI=8\n# edited\n", "foo"));
+        assert!(!builddir.join(".compiled").exists());
+    }
+
+    #[test]
+    fn failed_kept_state_removal_is_an_error_and_keeps_the_stale_tree() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("stamp-skip-kept-removal-error");
+        let ebuild = dir.join("repo/dev-libs/pkg/pkg-1.ebuild");
+        std::fs::create_dir_all(ebuild.parent().unwrap()).unwrap();
+        std::fs::write(&ebuild, "EAPI=8\n").unwrap();
+        let env = crate::ebuild_phases::compute_environment(&ebuild, &dir).unwrap();
+        for path in [env.d(), env.build_info(), env.t()] {
+            std::fs::create_dir_all(&path).unwrap();
+        }
+        std::fs::create_dir_all(env.workdir()).unwrap();
+        std::fs::write(env.workdir().join("stale.txt"), "old\n").unwrap();
+        std::fs::write(
+            env.t().join(BUILD_INPUTS_MARKER),
+            build_inputs_value(b"EAPI=8\n", "foo"),
+        )
+        .unwrap();
+        // Permissions do not stop root.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let reset = || {
+            reset_stale_kept_state(ResetStaleKeptStateArgs {
+                env: &env,
+                ebuild_path: &ebuild,
+                use_flags: "foo bar",
+                extra_env: &[("USE".to_string(), "foo bar".to_string())],
+                root: Path::new("/"),
+                config_root: Path::new("/nonexistent"),
+            })
+        };
+        let result = reset();
+        std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            result.is_err(),
+            "a failed kept-state removal must not look like a clean reset: {result:?}"
+        );
+        assert!(matches!(reset(), Ok(Some(_))), "the next run tries again");
+        assert!(!env.workdir().exists(), "and drops the stale tree");
     }
 
     /// Pin `path`'s atime+mtime to `secs` (UTC epoch): coarse filesystems

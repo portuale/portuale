@@ -60,6 +60,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     // Matching sets: kept.
     let ebuild = ebuild_at("match", "foo");
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -73,6 +74,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     // Ebuild gained newflag: the IUSE difference rejects (regression pin).
     let ebuild = ebuild_at("newflag", "foo newflag");
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -84,6 +86,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     }));
     // Same under --newuse with respect-use off.
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -95,6 +98,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     }));
     // changed-use counts only enabled differences: kept.
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -106,6 +110,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     }));
     // No gate: nothing compared.
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -118,6 +123,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     // No ebuild: Portage compares the profile selection over the binary's own
     // IUSE; foo is still selected, so the binary is kept.
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: None,
         category: "dev-libs",
@@ -130,6 +136,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     // Profile dropped foo while baked USE has it: rejected with no ebuild either.
     config.conf_use_tokens.clear();
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: None,
         category: "dev-libs",
@@ -144,6 +151,7 @@ fn binpkg_respect_use_checks_the_ebuild_at_the_same_version() {
     let ebuild = ebuild_at("flip", "foo");
     config.conf_use_tokens.clear();
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -183,6 +191,7 @@ fn binpkg_respect_use_memo_hits_on_repeat_and_separates_its_inputs() {
     };
     let call = |config: &portage_profile::Config, binary_iuse: &str, baked: &[&str]| {
         binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            asked_use: &[],
             candidate: &binary(binary_iuse, baked),
             ebuild_at_version: Some(&ebuild),
             category: "dev-libs",
@@ -228,6 +237,7 @@ fn binpkg_respect_use_memo_hits_on_repeat_and_separates_its_inputs() {
     };
     let keep = ebuild_at_same_iuse("keep", "foo");
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary("foo", &["foo"]),
         ebuild_at_version: Some(&keep),
         category: "dev-libs",
@@ -240,6 +250,7 @@ fn binpkg_respect_use_memo_hits_on_repeat_and_separates_its_inputs() {
     assert_eq!(binpkg_respect_use_ok_uncached_calls(), after_first + 3);
     let reject = ebuild_at_same_iuse("reject", "foo newflag");
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary("foo", &["foo"]),
         ebuild_at_version: Some(&reject),
         category: "dev-libs",
@@ -254,6 +265,7 @@ fn binpkg_respect_use_memo_hits_on_repeat_and_separates_its_inputs() {
     let mut other_build = binary("foo", &["foo"]);
     other_build.build_id = Some("2".to_string());
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &other_build,
         ebuild_at_version: Some(&keep),
         category: "dev-libs",
@@ -265,6 +277,7 @@ fn binpkg_respect_use_memo_hits_on_repeat_and_separates_its_inputs() {
     }));
     assert_eq!(binpkg_respect_use_ok_uncached_calls(), after_first + 5);
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &other_build,
         ebuild_at_version: Some(&keep),
         category: "dev-libs",
@@ -322,6 +335,7 @@ fn binpkg_respect_use_subtracts_forced_and_masked_flags_like_portage() {
     // Masked flag: presence subtracted, states agree (disabled both sides).
     let ebuild = ebuild_at("masked", "foo mflag");
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -332,6 +346,7 @@ fn binpkg_respect_use_subtracts_forced_and_masked_flags_like_portage() {
         respect_use: false
     }));
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -346,6 +361,7 @@ fn binpkg_respect_use_subtracts_forced_and_masked_flags_like_portage() {
     // term rejects.
     let ebuild = ebuild_at("forced", "foo fflag");
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary(),
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -361,6 +377,7 @@ fn binpkg_respect_use_subtracts_forced_and_masked_flags_like_portage() {
     masked_binary.iuse = "foo mflag".to_string();
     masked_binary.binary_use = Some(HashSet::from(["foo".to_string()]));
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &masked_binary,
         ebuild_at_version: None,
         category: "dev-libs",
@@ -405,6 +422,7 @@ fn binpkg_respect_use_forgives_a_profile_masked_flag_the_ebuild_iuse_dropped() {
 
     // Portage forgives `removed` despite the IUSE difference: kept under both gates.
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary,
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -415,6 +433,7 @@ fn binpkg_respect_use_forgives_a_profile_masked_flag_the_ebuild_iuse_dropped() {
         respect_use: false
     }));
     assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary,
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -429,6 +448,7 @@ fn binpkg_respect_use_forgives_a_profile_masked_flag_the_ebuild_iuse_dropped() {
     let mut config_unmasked = config.clone();
     config_unmasked.use_mask_force_levels.clear();
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &binary,
         ebuild_at_version: Some(&ebuild),
         category: "dev-libs",
@@ -450,6 +470,7 @@ fn binpkg_respect_use_forgives_a_profile_masked_flag_the_ebuild_iuse_dropped() {
         (false, true, true),
     ] {
         assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            asked_use: &[],
             candidate: &enabled_binary,
             ebuild_at_version: Some(&ebuild),
             category: "dev-libs",
@@ -516,6 +537,7 @@ fn user_package_use_build_id_line_applies_only_to_the_equal_instance() {
     for (bid, baked) in [("1", &["x"][..]), ("2", &[][..])] {
         assert!(
             !binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+                asked_use: &[],
                 candidate: &build(bid, baked),
                 ebuild_at_version: None,
                 category: "dev-libs",
@@ -577,13 +599,14 @@ fn binary_masked_report_lists_respect_use_mismatches_as_masked() {
         atom_str: "dev-libs/t341-dep",
         config: &config,
         xinfo: "\"dev-libs/t341-dep\"",
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: true,
             newuse: false,
             changed_use: false,
             user_patches: false,
             ebuilds: &[],
             changed_deps: None,
+            ebuild_required: None,
         },
         binary_header: false,
     })
@@ -633,6 +656,7 @@ fn binpkg_respect_use_verdict_is_per_build_not_per_build_id() {
     config.conf_use_tokens = vec![];
     let ok = |c: &Candidate| {
         binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            asked_use: &[],
             candidate: c,
             ebuild_at_version: Some(&ebuild),
             category: "dev-libs",
@@ -668,6 +692,7 @@ fn binpkg_respect_use_uses_binary_masked_use_for_a_binonly_candidate() {
     };
     for respect_use in [true, false] {
         assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            asked_use: &[],
             candidate: &mk("10-pre"),
             ebuild_at_version: None,
             category: "dev-vcs",
@@ -679,6 +704,7 @@ fn binpkg_respect_use_uses_binary_masked_use_for_a_binonly_candidate() {
         }));
     }
     assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        asked_use: &[],
         candidate: &mk("9"),
         ebuild_at_version: None,
         category: "dev-vcs",
@@ -688,4 +714,42 @@ fn binpkg_respect_use_uses_binary_masked_use_for_a_binonly_candidate() {
         changed_use: false,
         respect_use: true,
     }));
+}
+
+#[test]
+fn a_binary_may_differ_in_the_use_a_dependency_asks_for() {
+    let mut binary = candidate("1.0", &["amd64"]);
+    binary.source = CandidateSource::Binary;
+    binary.iuse = "foo bar".to_string();
+    binary.binary_use = Some(HashSet::from(["foo".to_string()]));
+    let ok = |config: &portage_profile::Config, atom: &str| {
+        let atom = portage_dep::parse_atom(atom).unwrap();
+        binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            candidate: &binary,
+            ebuild_at_version: None,
+            category: "dev-libs",
+            package: "asked-use",
+            config,
+            newuse: false,
+            changed_use: false,
+            respect_use: true,
+            asked_use: &asked_use_tokens(&atom),
+        })
+    };
+    // Configured: foo off, bar off.
+    let mut config = test_config();
+    assert!(!ok(&config, "dev-libs/asked-use"));
+    assert!(ok(&config, "dev-libs/asked-use[foo]"));
+    assert!(!ok(&config, "dev-libs/asked-use[bar]"));
+    // bar on: the binary still differs in a flag nobody asks about.
+    config.conf_use_tokens = vec!["bar".to_string()];
+    assert!(!ok(&config, "dev-libs/asked-use[foo]"));
+    assert!(ok(&config, "dev-libs/asked-use[foo,-bar]"));
+    // The profile masks foo: no dependency can turn it on.
+    let mut masked = test_config();
+    masked.use_mask_force_levels = vec![portage_profile::UseMaskForceLevel {
+        use_mask: vec!["foo".to_string()],
+        ..Default::default()
+    }];
+    assert!(!ok(&masked, "dev-libs/asked-use[foo]"));
 }

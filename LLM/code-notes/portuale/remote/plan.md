@@ -21,11 +21,11 @@ The remote entry points: resolve, plan, and run each unit.
 - Vdb shadow for the pre-ship pre-check (plan §7). Server ledger base (plan §8). Strict-mode provenance gate (plan §8).
 - Portage `preinst_mask()` (`bin/misc-functions.sh`): backlog #170. `ConfigPlacement::Client` resolves the pulled client `/etc/portage`; `ConfigPlacement::Server` the server's own (both are `config` here: the resolve already ran under the `PORTAGE_CONFIGROOT` override for the placed root).
 - Backlog #171: the local `refresh_features` rule. Backlog #171 review: the scrubbed vdb env records the client's configured compressor (e.g. `lbzip2`), not always the `make.globals` default.
-- S8.2 install: after the read-only stages (the shadow, the ledger gate and the resolve above); never with an empty plan. `--pretend` never reaches here: `mrg` routes it to `run_remote_resolve`, which resolves with the placed client config but does not publish the remote exec, and `pretend::run` never reaches `take_remote_exec` under `--pretend` (it sits in the non-pretend merge path).
+- S8.2 install: after the read-only stages (the shadow, the ledger gate and the resolve above); never with an empty plan. `--pretend` never reaches here: `mrg` routes it to `run_remote_resolve`, which publishes the remote exec and resolves with the placed client config; `pretend_remote_tail` runs the read-only gates and never reaches `take_remote_exec` or the merge plan.
 
 ## fn run_remote_plan (loop)
 - #72 B3: a removal was once not remotely merged (execution a non-goal).
-- #1075: an `[uninstall]` row is unmerged on the client at its place in the list (`run_unmerge_stage`, same `ebuild <vdb ebuild> unmerge` call as the merge driver's replaced-instance unmerge). It stays undone when a package it follows (`required_by`) failed or was dropped, like the local #1073 rule (`uninstall_waits_on_gone`). A failed unmerge fails the run (or is listed under `--keep-going`) and drops no dependent. With server-side vdb placement there is no client vdb to unmerge from: #1087 refuses such a plan in `run_readonly_gates` (before any ship, also under `--pretend`) with a message naming the package and the two ways out (`--remote-vdb=client:` or unmerge on the server). Unmerging from the server vdb would need a new protocol (ship CONTENTS), so the refusal was taken; the old "left installed (stateless)" report was silent in effect and is gone. Before the fix `check_binary_plan` counted the row as merge-bound and refused the whole plan (exit 2) instead of skipping it.
+- #1075: an `[uninstall]` row is unmerged on the client at its place in the list (`run_unmerge_stage`, same shared `unmerge_one_installed` helper as a remote removal). It stays undone when a package it follows (`required_by`) failed or was dropped, like the local #1073 rule (`uninstall_waits_on_gone`). A failed unmerge fails the run (or is listed under `--keep-going`) and drops no dependent. With server-side vdb placement there is no client vdb to unmerge from: #1087 refuses such a plan in `run_readonly_gates` (before any ship, also under `--pretend`) with a message naming the package and the two ways out (`--remote-vdb=client:` or unmerge on the server). Unmerging from the server vdb would need a new protocol (ship CONTENTS), so the refusal was taken; the old "left installed (stateless)" report was silent in effect and is gone. Before the fix `check_binary_plan` counted the row as merge-bound and refused the whole plan (exit 2) instead of skipping it.
 
 ## fn run_remote
 - Slice-1 entry point; slice 2+ entry point with `--remote-binpkg`. Backlog #322: an explicit `--remote-binpkg` bundles the phase runtime into the unit.
@@ -65,8 +65,15 @@ The remote entry points: resolve, plan, and run each unit.
 ## fn run_on_client_state
 - #1167: the shared half of a resolve run and a removal run (preflight, binary gates, config and installed-state placement, published exec, `pretend::run`).
 
+- `run_remote_plan` returns Err when a unit's `pkg_postinst` failed even with no other failures; the merge is kept, the world entry is not recorded, and `--keep-going` does not drop dependents.
+
 ## fn run_remote_cli (ledger listing branch)
 - Backlog #1169. Checked before the installed listing. Stricter than it: also refuses `--deselect`, `--pretend` and the update options (`not_with_list_ledger`). `mrg::run` sends `--pretend` here, not to `run_remote_resolve`, so the refusal is reached.
 
+- `--remote-list-installed` refuses target atoms, `--remote-binpkg`, actions (including `--deselect`), `--pretend`, `--update`, `--deep`, `--newuse` and `--oneshot` through `not_with_a_listing`, shared with the ledger listing; `mrg::run` routes `--pretend` here for both listings so the refusal is reached.
+
 ## fn run_list_ledger
 - Backlog #1169. One plain read over the transport; no preflight, placement pull or client binary.
+
+## run_remote_plan moves
+- `carry_out_moves` does it for both placements of the vdb (`remote/moves.md`).

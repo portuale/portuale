@@ -17,3 +17,6 @@ Collision, stale-entry, blocker and owner-lookup coverage for the merge path.
 
 ## fn find_owners_reads_contents_through_the_packages_db_seam
 - Reads through the `mrg_director::PackagesDb` seam (`VdbReader::contents_files`), which keys by a split `(package, version)` and strips the `CONTENTS` record's one leading `/`. Pins the two conversions the production path performs on a hand-built vdb entry: the directory name's `pf` splits back into that key, and the logical absolute collision path meets the stripped contents path while the returned owner key/values keep the old `category/pf` + absolute path shape exactly.
+
+## same-pf invalid-slot exclusion
+- `find_collisions` treats the installed same `pf` as owned even when its recorded `SLOT` is invalid (`!!` -> slot `0`) while the merge slot is `2`, matching Portage `treewalk`'s `slot_matches` append.

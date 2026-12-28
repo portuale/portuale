@@ -891,6 +891,33 @@ mod tests {
             .unwrap();
     }
 
+    /// Dropping the emerge removal rules also stops remote removals.
+    #[test]
+    fn file_dropping_emerge_removals_stops_mrg_removals() {
+        let narrowed = validator().with_rules(rules("file-drops-removals", "mrg\n"));
+        for words in [
+            [
+                "/usr/bin/mrg",
+                "--unmerge",
+                "--remote-hostname",
+                "h",
+                "dev-libs/a",
+            ]
+            .as_slice(),
+            &["/usr/bin/mrg", "--depclean", "--remote-hostname", "h"],
+        ] {
+            let refused = narrowed.validate(&request(words, None)).unwrap_err();
+            assert_eq!(refused.index, 0);
+            assert_eq!(refused.reason, "disabled by the allowlist file");
+        }
+        narrowed
+            .validate(&request(
+                &["/usr/bin/mrg", "--getbinpkgonly", "--remote-hostname", "h"],
+                None,
+            ))
+            .unwrap();
+    }
+
     /// An option the row lists is kept, including its short spelling.
     #[test]
     fn option_narrowing_keeps_a_listed_option() {

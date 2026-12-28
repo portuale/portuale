@@ -38,12 +38,18 @@ State lives on disk: bash writes `.<phase>ed` after the phase body
 (`commands.rs:297`). `package` is the install chain plus a packaging tail;
 `qmerge` requires `.installed`; `config`, `prerm`, `postinst` and friends run
 standalone and consult no stamp.
+Kept stamps count only for the same build: `${T}/.portuale-build-inputs` holds
+the ebuild's digest and the USE (`stamp_skip.rs`), and when it differs the
+stamps, `WORKDIR` and image are removed, or the run stops if they cannot be.
 
 Unverified: which scheduler call sets `skip_noop_src_phases` on the
 source-merge path; readers of `.instprepped`, `.packaged`, `.ebuild_changed`;
 that a failed body writes no stamp (inferred from write order); `depend`.
 
 ## 2. Backtracking search
+
+Line numbers of this section are those of the 2026-11-26 scan; on 2026-12-28
+the loop was split into named steps with the same transitions.
 
 Driver `backtrack_search` (`driver.rs:48`), loop `driver.rs:68-312`, node
 store `Backtracker` (`backtracker.rs:21`). Each iteration pops a node, runs a
@@ -183,8 +189,8 @@ reading both sides; the others come from the tracing agent and are unchecked.
    half; its engines only return markers, serialization is in `emerge_build`.
 10. `MergeUnit::replaces_same_slot` (`mrg-director/src/lib.rs:196`) is
     documented but always `None` and never read.
-11. SKILL.md:73-76 says one shared CONTENTS parser lives in `portage-vdb`;
-    `ebuild_unmerge.rs:36` still has its own `parse_contents`.
+11. (Solved.) `parse_contents` in `ebuild_unmerge.rs` is now a thin map over the
+    shared parser of `portage-vdb`.
 12. `ebuild_merge/mod.rs:2-3` gives the order as preinst, copy, vdb entry,
     postinst; the pending entry is created before preinst and published last.
 

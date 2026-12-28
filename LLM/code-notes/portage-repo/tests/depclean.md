@@ -42,3 +42,9 @@ Depclean and prune selection tests: cleanlist, removal order, nodeps split.
 
 ## fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition
 - Backlog numbers removed from the comment (original text): the Portage reference read `FakeVartree._apply_dynamic_deps` (bug #368725, Gentoo bugzilla). The same bug number sat in the doc comment of `depclean_kept_sees_a_no_revbump_rdepend_addition`.
+
+## fn depclean_cleanlist_takes_the_or_arm_whose_installed_runtime_deps_are_met (#1301)
+- World `dev-libs/p` has `|| ( virtual/v dev-libs/a )`; both are installed, `virtual/v` needs uninstalled `dev-libs/b`. Cleanlist is `virtual/v-1.0` only and `unresolved` is empty. Expected from Portage 327efffc9 on atlas fixture `g15_depclean` (2026-12-24).
+
+## fn depclean_cleanlist_slot_atom_falls_back_to_the_tree_ebuild_slot (#1272)
+- `dev-libs/b` RDEPENDs `dev-libs/a:1`; installed `dev-libs/a-1.0` records `SLOT=0` while its ebuild in the vdb-recorded repo says `SLOT=1`. Cleanlist is `dev-libs/c-1.0` only. With RDEPEND `dev-libs/a:2` (slot in neither vdb nor ebuild) `unresolved` names `(dev-libs/a:2, dev-libs/b-1.0)`. Expected from Portage 3.0.84 on atlas fixture `g10_slotfb_depclean` (2026-12-24) and `depgraph.py:_iter_match_pkgs_atom`.

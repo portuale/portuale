@@ -62,7 +62,7 @@ fn read_xpak_metadata_rejects_a_file_with_no_xpak_trailer() {
     )
     .unwrap();
     let err = read_xpak_metadata(&path).unwrap_err();
-    assert!(err.is_fatal(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("XPAKSTOP"), "{err}");
 }
 
@@ -78,7 +78,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
         ("pre/metadata.tar", GpkgEntry::Fifo),
     ]);
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("not a regular file"), "{err}");
 
     // A container with no `metadata.tar` member.
@@ -87,7 +87,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
         ("pre/image.tar", GpkgEntry::File(b"x")),
     ]);
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("no `metadata.tar` member"), "{err}");
 
     // A file that is not a tar at all: the skip class too.
@@ -95,7 +95,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
     let junk = scratch.path().join("junk.gpkg.tar");
     fs::write(&junk, vec![0xffu8; 2048]).unwrap();
     let err = read_gpkg_metadata(&junk).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
 
     // An xpak trailer pointing at a segment that is not an xpak.
     let scratch = ScratchDir::new("xpak-badpack").unwrap();
@@ -106,8 +106,85 @@ fn binpkg_error_classes_mirror_portages_caller() {
     bytes.extend_from_slice(b"STOP");
     fs::write(&path, &bytes).unwrap();
     let err = read_xpak_metadata(&path).unwrap_err();
-    assert!(err.is_fatal(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("XPAKPACK"), "{err}");
+}
+
+#[test]
+fn read_gpkg_metadata_rejects_a_missing_manifest() {
+    let (_guard, g) = build_gpkg(
+        "foo-1.0",
+        &[
+            ("gpkg-1", b""),
+            ("metadata.tar", b"x"),
+            ("image.tar", b"img"),
+        ],
+        None,
+    );
+    let err = read_gpkg_metadata(&g).unwrap_err();
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
+    assert!(err.message().contains("Manifest not found"), "{err}");
+}
+
+#[test]
+fn read_gpkg_metadata_rejects_a_truncated_container() {
+    let whole = fs::read(fixture("pkgdir/dev-libs/gpkgreadpkg-1.0.gpkg.tar")).unwrap();
+    let needle = b"gpkgreadpkg-1.0/Manifest";
+    let cut = whole
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("the fixture has a Manifest header");
+    let scratch = ScratchDir::new("gpkg-truncated").unwrap();
+    let path = scratch.path().join("half.gpkg.tar");
+    fs::write(&path, &whole[..cut]).unwrap();
+    let err = read_gpkg_metadata(&path).unwrap_err();
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
+}
+
+#[test]
+fn read_gpkg_metadata_verifies_metadata_but_not_the_image_member() {
+    let meta = build_inner_tar(&[inner_entry("metadata/SLOT", b"0\n")]);
+    let img: &[u8] = b"real image bytes";
+    let wrong_image = format!(
+        "DATA image.tar {} BLAKE2B {} SHA512 {}\n",
+        img.len(),
+        blake2b_hex(b"other bytes"),
+        sha512_hex(b"other bytes"),
+    );
+    let manifest = format!(
+        "{}{}{}",
+        data_line("gpkg-1", b""),
+        data_line("metadata.tar", &meta),
+        wrong_image,
+    );
+    let (_guard, g) = build_gpkg(
+        "foo-1.0",
+        &[("gpkg-1", b""), ("metadata.tar", &meta), ("image.tar", img)],
+        Some(&manifest),
+    );
+    // Portage's metadata_only check skips the image member: the scan
+    // accepts this package and the merge catches the image digest.
+    let metadata = read_gpkg_metadata(&g).expect("metadata-only ignores the image digest");
+    assert_eq!(metadata.get("SLOT").map(String::as_str), Some("0"));
+    let err = verify_gpkg_manifest(&g, &GpgVerify::default()).unwrap_err();
+    assert!(err.contains("mismatch"), "{err}");
+
+    let wrong_meta = format!(
+        "{}DATA metadata.tar {} BLAKE2B {} SHA512 {}\n{}",
+        data_line("gpkg-1", b""),
+        meta.len(),
+        blake2b_hex(b"other metadata"),
+        sha512_hex(b"other metadata"),
+        data_line("image.tar", img),
+    );
+    let (_guard, bad) = build_gpkg(
+        "foo-1.0",
+        &[("gpkg-1", b""), ("metadata.tar", &meta), ("image.tar", img)],
+        Some(&wrong_meta),
+    );
+    let err = read_gpkg_metadata(&bad).unwrap_err();
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
+    assert!(err.message().contains("mismatch"), "{err}");
 }
 
 /// Reads a genuine `.tbz2` built once by portuale's own
@@ -157,7 +234,7 @@ fn read_gpkg_metadata_refuses_inner_links_and_special_members() {
             build_gpkg_with_inner_entries("gen-1.0", &[inner_entry("metadata/SLOT", b"0\n"), bad]);
         verify_gpkg_manifest(&g, &GpgVerify::default()).expect("the crafted container verifies");
         let err = read_gpkg_metadata(&g).unwrap_err();
-        assert!(err.is_invalid(), "{err:?}");
+        assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
         assert!(
             err.message()
                 .contains("Metadata member is not a regular file: metadata/DESCRIPTION"),
@@ -177,7 +254,7 @@ fn read_gpkg_metadata_rejects_outside_names() {
         build_gpkg_with_inner_entries("gen-1.0", &[inner_entry("other/KEY", b"outside\n")]);
     verify_gpkg_manifest(&g, &GpgVerify::default()).expect("verifies");
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("outside metadata/"), "{err}");
 }
 

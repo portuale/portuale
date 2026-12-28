@@ -5,7 +5,7 @@
 /// nothing.
 ///
 /// Escapes follow Portage. `\$` is a literal `$`, an escaped newline
-/// disappears, and any other `\x` keeps both characters. `\\` is a
+/// disappears, a bare one becomes a space, and any other `\x` keeps both characters. `\\` is a
 /// literal `\`, plus Portage's bug-compatible copy of a following quote
 /// or `$`. Inside single quotes nothing expands. A malformed reference
 /// (`${` without a name or closing brace) empties the whole result.
@@ -86,6 +86,10 @@ pub fn varexpand(template: &str, lookup: impl Fn(&str) -> Option<String>) -> Str
                 if let Some(value) = lookup(&name) {
                     out.push_str(&value);
                 }
+            }
+            '\n' if !in_single => {
+                out.push(' ');
+                pos += 1;
             }
             _ => {
                 out.push(current);

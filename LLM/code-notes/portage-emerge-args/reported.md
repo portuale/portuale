@@ -78,8 +78,8 @@ The three tables that decide the caller's "recognized, but not yet implemented" 
 - Both implemented: Portage `main.py` `true_y_or_n` (`"True"`/`"y"`/`"n"`, bare inserts `"True"`), `depgraph.py:4186-4193` (blank an `--onlydeps` root's `RDEPEND`+`PDEPEND` on `=n`, its `IDEPEND` too unless ideps is `y`/`True`). See pretend.rs's parse loop + `ResolveRequest`'s `onlydeps*` fields.
 
 ## flag --rebuild-exclude, --rebuild-ignore, --rebuild-if
-- `--rebuild-exclude` / `--rebuild-ignore` implemented: filters for the `--rebuild-if-*` scan (pretend.rs + portage-repo's `rebuild_if_entries`).
-- `--rebuild-if-new-slot` / `-new-rev` / `-new-ver` / `-unbuilt` implemented: rebuild an installed package whose build-time dep is being merged this run (pretend.rs + portage-repo's `rebuild_if_entries`; `-new-slot` is the pre-existing `:=` slot-operator auto-rebuild).
+- `--rebuild-exclude` / `--rebuild-ignore` implemented: filters for the `--rebuild-if-*` scan (pretend.rs + portage-repo's `rebuild_if_restart_parents` / `rebuild_if_closure_parents`).
+- `--rebuild-if-new-slot` / `-new-rev` / `-new-ver` / `-unbuilt` implemented: rebuild an installed package whose build-time dep is being merged this run (pretend.rs + portage-repo's `rebuild_if_restart_parents` / `rebuild_if_closure_parents`; `-new-slot` is the pre-existing `:=` slot-operator auto-rebuild).
 
 ## flag --package-moves
 - Implemented: `=n` disables `profiles/updates/` move application (`portage_repo::set_package_moves_enabled`).

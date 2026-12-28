@@ -2,101 +2,113 @@
 
 use crate::*;
 
-pub(crate) struct MetadataKeyAcceptedArgs<'a> {
-    pub(crate) value_str: &'a str,
-    pub(crate) candidate: &'a Candidate,
-    pub(crate) category: &'a str,
-    pub(crate) package: &'a str,
-    pub(crate) candidate_str: &'a str,
-    pub(crate) config: &'a portage_profile::Config,
-    pub(crate) which: MetadataKey,
-    pub(crate) global_accept: &'a [String],
-    pub(crate) package_accept: &'a [(String, Vec<String>)],
-}
-
-/// Whether every token in `value_str` (a candidate's `PROPERTIES` /
-/// `RESTRICT` metadata) is accepted. Unlike `LICENSE` there is no
-/// any-of semantics: every flattened token individually needs accepting.
-/// Portage: config.py _getMissingProperties/_getMissingRestrict
-pub(crate) fn metadata_key_accepted(args: MetadataKeyAcceptedArgs<'_>) -> bool {
-    let MetadataKeyAcceptedArgs {
-        value_str,
-        candidate,
-        category,
-        package,
-        candidate_str,
-        config,
-        which,
-        global_accept,
-        package_accept,
-    } = args;
-    if value_str.trim().is_empty() {
-        return true;
-    }
-    // Memoised per (which, USE context + candidate IUSE/KEYWORDS,
-    // candidate, value, accept lists); thread-local, lock-free. The
-    // empty-value early return stays before the lookup (cheaper than
-    // hashing). `iuse`/`keywords` join the key because `candidate_str`
-    // doesn't encode them (a binary shares it with its ebuild).
-    type MkaCache = HashMap<(MetadataKey, u64, String, String, u64), bool>;
-    thread_local! {
-        static MKA_CACHE: RefCell<MkaCache> = RefCell::new(HashMap::new());
-    }
-    let use_context = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        use_context_fingerprint(config).hash(&mut h);
-        candidate.iuse.hash(&mut h);
-        candidate.keywords.hash(&mut h);
-        candidate.eapi.hash(&mut h);
-        candidate.masked_use.hash(&mut h);
-        h.finish()
-    };
-    let key = (
-        which,
-        use_context,
-        candidate_str.to_string(),
-        value_str.to_string(),
-        accept_lists_fingerprint(global_accept, package_accept),
-    );
-    if let Some(hit) = MKA_CACHE.with(|c| c.borrow().get(&key).copied()) {
-        return hit;
-    }
-    let result = metadata_key_accepted_uncached(MetadataKeyAcceptedUncachedArgs {
-        value_str,
-        candidate,
-        category,
-        package,
-        candidate_str,
-        config,
-        global_accept,
-        package_accept,
-    });
-    MKA_CACHE.with(|c| {
-        c.borrow_mut().insert(key, result);
-    });
-    result
-}
-
-/// Which accept-list pair a [`metadata_key_accepted`] call resolves
-/// (and the memo's identity for them).
+/// Which accept lists a [`metadata_key_accepted`] call reads.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum MetadataKey {
     Properties,
     Restrict,
 }
 
-/// A content fingerprint of the two accept-list arguments (the USE
-/// fingerprint doesn't cover them; without this, configs differing only
-/// in accept lists would collide).
-pub(crate) fn accept_lists_fingerprint(
-    global_accept: &[String],
-    package_accept: &[(String, Vec<String>)],
-) -> u64 {
+/// A key's accept lists: the global one, and the per-package entries.
+type AcceptLists<'a> = (&'a [String], &'a [(String, Vec<String>)]);
+
+impl MetadataKey {
+    pub(crate) fn value(self, candidate: &Candidate) -> &str {
+        match self {
+            Self::Properties => &candidate.properties,
+            Self::Restrict => &candidate.restrict,
+        }
+    }
+
+    fn accept_lists(self, config: &portage_profile::Config) -> AcceptLists<'_> {
+        match self {
+            Self::Properties => (&config.accept_properties, &config.package_properties),
+            Self::Restrict => (&config.accept_restrict, &config.package_accept_restrict),
+        }
+    }
+}
+
+pub(crate) struct MetadataKeyArgs<'a> {
+    pub(crate) candidate: &'a Candidate,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) candidate_str: &'a str,
+    pub(crate) config: &'a portage_profile::Config,
+    pub(crate) which: MetadataKey,
+}
+
+/// Whether the configuration accepts all of a candidate's `PROPERTIES` and
+/// `RESTRICT`.
+fn restrictions_accepted(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    candidate_str: &str,
+    config: &portage_profile::Config,
+) -> bool {
+    [MetadataKey::Properties, MetadataKey::Restrict]
+        .into_iter()
+        .all(|which| {
+            metadata_key_accepted(&MetadataKeyArgs {
+                candidate,
+                category,
+                package,
+                candidate_str,
+                config,
+                which,
+            })
+        })
+}
+
+/// Whether [`refused_tokens`] refuses nothing; memoised.
+pub(crate) fn metadata_key_accepted(args: &MetadataKeyArgs<'_>) -> bool {
+    use std::hash::{Hash, Hasher};
+    type MkaCache = HashMap<(MetadataKey, u64, String, String, u64), bool>;
+    thread_local! {
+        static MKA_CACHE: RefCell<MkaCache> = RefCell::new(HashMap::new());
+    }
+    let (candidate, config) = (args.candidate, args.config);
+    let value = args.which.value(candidate);
+    if value.trim().is_empty() {
+        return true;
+    }
+    // `candidate_str` does not hold these fields, and a binary shares it with
+    // its ebuild.
+    let use_context = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        use_context_fingerprint(config).hash(&mut h);
+        candidate.iuse.hash(&mut h);
+        candidate.keywords.hash(&mut h);
+        candidate.eapi.hash(&mut h);
+        candidate.masked_use.hash(&mut h);
+        candidate.recorded_use().hash(&mut h);
+        h.finish()
+    };
+    let key = (
+        args.which,
+        use_context,
+        args.candidate_str.to_string(),
+        value.to_string(),
+        accept_lists_fingerprint(args.which.accept_lists(config)),
+    );
+    if let Some(hit) = MKA_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return hit;
+    }
+    #[cfg(test)]
+    MKA_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
+    let result = refused_tokens(args).is_ok_and(|refused| refused.is_empty());
+    MKA_CACHE.with(|c| {
+        c.borrow_mut().insert(key, result);
+    });
+    result
+}
+
+/// A content fingerprint of a key's accept lists (the USE fingerprint does not
+/// cover them).
+fn accept_lists_fingerprint(lists: AcceptLists<'_>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    global_accept.hash(&mut h);
-    package_accept.hash(&mut h);
+    lists.hash(&mut h);
     h.finish()
 }
 
@@ -109,30 +121,25 @@ thread_local! {
 pub(crate) fn metadata_key_accepted_uncached_calls() -> u64 {
     MKA_UNCACHED_CALLS.with(std::cell::Cell::get)
 }
-pub(crate) struct MetadataKeyAcceptedUncachedArgs<'a> {
-    pub(crate) value_str: &'a str,
-    pub(crate) candidate: &'a Candidate,
-    pub(crate) category: &'a str,
-    pub(crate) package: &'a str,
-    pub(crate) candidate_str: &'a str,
-    pub(crate) config: &'a portage_profile::Config,
-    pub(crate) global_accept: &'a [String],
-    pub(crate) package_accept: &'a [(String, Vec<String>)],
-}
 
-pub(crate) fn metadata_key_accepted_uncached(args: MetadataKeyAcceptedUncachedArgs<'_>) -> bool {
-    let MetadataKeyAcceptedUncachedArgs {
-        value_str,
+/// The tokens of a candidate's `PROPERTIES` or `RESTRICT` that the
+/// configuration does not accept, in order. Unlike `LICENSE` there is no
+/// any-of group: every token needs accepting.
+///
+/// # Errors
+///
+/// When the value does not parse.
+// Portage: config.py _getMissingProperties/_getMissingRestrict
+pub(crate) fn refused_tokens(args: &MetadataKeyArgs<'_>) -> Result<Vec<String>, Error> {
+    let MetadataKeyArgs {
         candidate,
         category,
         package,
         candidate_str,
         config,
-        global_accept,
-        package_accept,
-    } = args;
-    #[cfg(test)]
-    MKA_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
+        which,
+    } = *args;
+    let value_str = which.value(candidate);
     let use_flags = use_flags_if_conditional(UseFlagsIfConditionalArgs {
         value_str,
         candidate,
@@ -141,27 +148,47 @@ pub(crate) fn metadata_key_accepted_uncached(args: MetadataKeyAcceptedUncachedAr
         candidate_str,
         config,
     });
-    let accept_tokens = resolve_accept_tokens(
-        global_accept,
-        package_accept,
-        candidate_str,
-        category,
-        package,
-    );
-    let Ok(all_mentioned) = all_mentioned_tokens(value_str) else {
-        return false;
-    };
-    let acceptable = resolve_acceptable_tokens(&accept_tokens, &all_mentioned);
-
+    let (global, per_package) = which.accept_lists(config);
+    let accept_tokens =
+        resolve_accept_tokens(global, per_package, candidate_str, category, package);
+    let acceptable = resolve_acceptable_tokens(&accept_tokens, &all_mentioned_tokens(value_str)?);
     let tokens: Vec<String> = value_str.split_whitespace().map(String::from).collect();
-    match portage_use_reduce::use_reduce_flat(
+    let mut refused = portage_use_reduce::use_reduce_flat(
         &tokens,
         &use_flags,
         portage_use_reduce::MatchMode::Normal,
-    ) {
-        Ok(flat) => flat.iter().all(|t| acceptable.contains(t)),
-        Err(_) => false,
+    )?;
+    let mut seen = HashSet::new();
+    refused.retain(|token| !acceptable.contains(token) && seen.insert(token.clone()));
+    Ok(refused)
+}
+
+/// Whether this machine takes a package built for `chost`. `ACCEPT_CHOSTS`
+/// lists the accepted ones as regular expressions, `CHOST` is its default. An
+/// ebuild, or a record without `CHOST`, is accepted.
+// Portage: config.py, _accept_chost
+pub(crate) fn chost_accepted(config: &portage_profile::Config, chost: &str) -> bool {
+    if chost.is_empty() {
+        return true;
     }
+    let setting = |key| {
+        portage_profile::env_over_config_scalar(config, key)
+            .filter(|value| !value.trim().is_empty())
+    };
+    let Some(accepted) = setting("ACCEPT_CHOSTS").or_else(|| setting("CHOST")) else {
+        return true;
+    };
+    let patterns: Vec<&str> = accepted.split_whitespace().collect();
+    patterns.contains(&chost)
+        || regex::Regex::new(&format!("^({})$", patterns.join("|")))
+            .is_ok_and(|accepts| accepts.is_match(chost))
+}
+
+/// Whether no setting can make this candidate usable: its EAPI is unknown, or
+/// it was built for a `CHOST` this machine does not take.
+// Portage: getmaskingstatus.py
+fn never_usable(candidate: &Candidate, config: &portage_profile::Config) -> bool {
+    !md5_dict::eapi_is_supported(&candidate.eapi) || !chost_accepted(config, &candidate.chost)
 }
 
 /// The config side of the `is_visible` memo key: the frozen visibility
@@ -237,6 +264,8 @@ pub fn is_visible(
         candidate.repo_location.hash(&mut h);
         candidate.eapi.hash(&mut h);
         candidate.masked_use.hash(&mut h);
+        candidate.chost.hash(&mut h);
+        candidate.recorded_use().hash(&mut h);
         // Sorted so iteration order never perturbs the key.
         let mut dep_keys: Vec<(&String, &String)> = candidate.binary_deps.iter().collect();
         dep_keys.sort_unstable();
@@ -271,12 +300,7 @@ pub(crate) fn is_visible_uncached(
 ) -> bool {
     #[cfg(test)]
     IV_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
-    // An EAPI Portage itself does not know masks the candidate outright,
-    // before every other check (its `getmaskingstatus` EAPI reason needs
-    // only the head value). Ebuild and binary alike: a binpkg whose index
-    // `EAPI` is unknown never merges.
-    // Portage: getmaskingstatus.py
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -304,31 +328,7 @@ pub(crate) fn is_visible_uncached(
         return false;
     }
 
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        return false;
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
+    if !restrictions_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
 
@@ -381,9 +381,7 @@ pub(crate) fn visible_with_relax(args: VisibleWithRelaxArgs<'_>) -> bool {
         relax_keywords,
         relax_masks,
     } = args;
-    // The EAPI mask is never relaxed (Portage offers no unmask for it).
-    // Portage: getmaskingstatus.py
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -413,31 +411,7 @@ pub(crate) fn visible_with_relax(args: VisibleWithRelaxArgs<'_>) -> bool {
         return false;
     }
 
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        return false;
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
+    if !restrictions_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
 
@@ -475,9 +449,7 @@ pub(crate) fn keyword_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // "Masked by KEYWORDS alone" never holds for an EAPI-masked candidate
-    // (its mask reason is the lone `EAPI <eapi>`).
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -505,31 +477,7 @@ pub(crate) fn keyword_masked_only(
         return false;
     }
 
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        return false;
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
+    if !restrictions_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
 
@@ -563,8 +511,7 @@ pub(crate) fn mask_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // Same EAPI-mask exclusivity as `keyword_masked_only` above.
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -606,30 +553,7 @@ pub(crate) fn mask_masked_only(
     if !license_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        return false;
-    }
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
+    if !restrictions_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
     // "Masked by X alone" also requires the candidate not be `invalid`.
@@ -663,8 +587,7 @@ pub(crate) fn license_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // Same EAPI-mask exclusivity as `keyword_masked_only` above.
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -706,31 +629,7 @@ pub(crate) fn license_masked_only(
         return false;
     }
 
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        return false;
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
+    if !restrictions_accepted(candidate, category, package, &candidate_str, config) {
         return false;
     }
 
@@ -803,7 +702,9 @@ pub(crate) fn suggested_license_candidate(
             let cs = c.match_str(category, package);
             (
                 c.version.clone(),
-                missing_licenses(c, category, package, &cs, config).join(" "),
+                missing_licenses(c, category, package, &cs, config)
+                    .unwrap_or_default()
+                    .join(" "),
             )
         })
 }

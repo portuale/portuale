@@ -4,41 +4,13 @@
 //! runner uses, then reads the result back through `lines.idx`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
+use portage_util::TempDir as TestDir;
 use portuale_agent::lines::FrozenLines;
 use portuale_agent::meta::{LINES_FILE, LINES_INDEX_FILE};
 use portuale_agent::{Emulator, Error};
 use portuale_agent_proto::{Attrs, Color, Line, StyleRun};
-
-/// A scratch directory removed when the test ends.
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "portuale-agent-emulator-{}-{name}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// Read every frozen row from the job directory, oldest first.
 fn frozen_lines(dir: &Path) -> Vec<Line> {

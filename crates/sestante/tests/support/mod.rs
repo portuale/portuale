@@ -1,16 +1,66 @@
 //! Shared helpers for the equery test files.
 #![allow(dead_code, clippy::too_many_arguments)]
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once, OnceLock};
 
-/// A scratch root under the target directory, removed first.
+thread_local! {
+    static SCRATCHES: RefCell<HashMap<String, portage_util::TempDir>> =
+        RefCell::new(HashMap::new());
+}
+
+static PROCESS_SCRATCHES: OnceLock<Mutex<Vec<portage_util::TempDir>>> = OnceLock::new();
+
+extern "C" fn cleanup_process_scratches() {
+    if let Some(dirs) = PROCESS_SCRATCHES.get()
+        && let Ok(mut dirs) = dirs.lock()
+    {
+        dirs.clear();
+    }
+}
+
+/// A scratch root shared by every test in this process, removed at process
+/// exit (one `atexit` registration, as `runtime_paths` does for its overlay).
+pub fn scratch_process(name: &str) -> PathBuf {
+    static ATEXIT: Once = Once::new();
+    let dir = portage_util::TempDir::new_in(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        &format!("sestante-{name}"),
+    );
+    let path = dir.path().to_path_buf();
+    PROCESS_SCRATCHES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap()
+        .push(dir);
+    ATEXIT.call_once(|| {
+        // SAFETY: the callback only drops the guarded temp directories.
+        let _ = unsafe { libc::atexit(cleanup_process_scratches) };
+    });
+    path
+}
+
+/// A scratch root under the target directory, removed when the test thread
+/// ends (libtest gives each test its own thread). A repeated name in the same
+/// test gets the same path, emptied first.
 pub fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sestante-{name}"));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
+    SCRATCHES.with(|scratches| {
+        let mut scratches = scratches.borrow_mut();
+        if let Some(dir) = scratches.get(name) {
+            let _ = fs::remove_dir_all(dir.path());
+            fs::create_dir_all(dir.path()).unwrap();
+            return dir.path().to_path_buf();
+        }
+        let parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let dir = portage_util::TempDir::new_in(parent, &format!("sestante-{name}"));
+        let path = dir.path().to_path_buf();
+        scratches.insert(name.to_string(), dir);
+        path
+    })
 }
 
 /// Writes an executable script. A child process does the writing: a file
@@ -47,6 +97,17 @@ impl Drop for GpgAgent {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
+        if let Ok(out) = std::process::Command::new("gpgconf")
+            .arg("--homedir")
+            .arg(&self.0)
+            .args(["--list-dirs", "socketdir"])
+            .output()
+        {
+            let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if dir.starts_with('/') {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
     }
 }
 

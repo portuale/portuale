@@ -6,6 +6,10 @@ Phase-environment unit tests (path vars, PATH composition, quoting, eclass locat
 
 ## fn phase_path_prefixes_helpers_onto_the_threaded_path
 - From #37 S4: a threaded `PATH` pair (the resolved env.d `PATH`) is the base behind the helper dir, deduplicated like Portage's `_doebuild_path`, and never replaces the helper-prefixed value verbatim.
+- Backlog #1338: a missing `/bin` is appended after the deduplicated base, hence the expected value ends `:/usr/bin:/bin`.
+
+## fn phase_path_appends_missing_basic_tool_directories
+- Backlog #1338: `PATH=/opt/bin` keeps `/opt/bin` ahead of the appended `/usr/bin:/bin`; `/opt/bin:/usr/bin:/bin` stays unchanged (no duplicate).
 
 ## fn phase_path_puts_the_xattr_wrapper_first_under_features_xattr
 - Expected value from Portage's `_doebuild_path` (lib/portage/package/ebuild/doebuild.py:344-346), #329: `<bin>/ebuild-helpers/xattr` goes in front of `<bin>/ebuild-helpers` when `xattr` is in `FEATURES`, and only then.

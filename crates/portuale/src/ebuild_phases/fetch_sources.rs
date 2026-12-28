@@ -233,6 +233,7 @@ pub(crate) fn fetch_options_for(args: FetchOptionsForArgs<'_>) -> FetchOptions {
         use_flags: use_flags.split_whitespace().map(String::from).collect(),
         all_uri: false,
         verify_digests: true,
+        checksum_filter: fetch::checksum_filter_from_config(fetch_config.as_ref()),
         fetch_commands: fetch_config.as_ref().map(fetch::fetch_commands_from_config),
         cpv: Some(format!("{}/{}", env.category, env.split.pf)),
         portage_ssh_opts: fetch_config

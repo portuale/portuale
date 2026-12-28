@@ -29,13 +29,24 @@ ROOT={root}
 WORKDIR={workdir}
 if [ -w "$ROOT" ]; then echo "ROOT_WRITABLE=yes"; else echo "ROOT_WRITABLE=no"; fi
 if [ -d "$ROOT/var/db/pkg" ]; then echo "VDB_DIR=yes"; else echo "VDB_DIR=no"; fi
-if [ -d "$WORKDIR" ]; then
-  if [ -w "$WORKDIR" ]; then echo "WORKDIR=writable"; else echo "WORKDIR=unwritable"; fi
-elif mkdir -p "$WORKDIR" 2>/dev/null; then
-  rmdir "$WORKDIR" 2>/dev/null
-  echo "WORKDIR=creatable"
-else
+# The run executes scripts from here, so nobody else may own or write it. It
+# stays once made: a removed one could be made again by somebody else.
+others_can_write() {{
+  local owner
+  for owner in $(stat -c %u -- "$1"; stat -L -c %u -- "$1"); do
+    [ "$owner" = 0 ] || [ "$owner" = "$(id -u)" ] || return 0
+  done
+  [ -n "$(find "$1/" -maxdepth 0 -perm -0002)" ]
+}}
+mkdir -p -m 755 -- "$WORKDIR" 2>/dev/null
+if [ ! -d "$WORKDIR" ]; then
   echo "WORKDIR=uncreatable"
+elif [ ! -w "$WORKDIR" ]; then
+  echo "WORKDIR=unwritable"
+elif others_can_write "$WORKDIR"; then
+  echo "WORKDIR=open to other users"
+else
+  echo "WORKDIR=writable"
 fi
 echo "CLIENT_TIME=$(date +%s)"
 "#,
@@ -112,7 +123,7 @@ pub(crate) struct PreflightOutcome {
 /// -- see docs/remote-merge.md §7). One check per gate, except the tool
 /// floor, which reports one check per missing tool and a single ok line
 /// when all 18 are present.
-fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
+pub(crate) fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
     let mut checks = Vec::new();
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
@@ -200,10 +211,10 @@ fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
         });
     }
     match values.get("WORKDIR").map(String::as_str) {
-        Some(state @ ("writable" | "creatable")) => checks.push(PreflightCheck {
+        Some("writable") => checks.push(PreflightCheck {
             name: "workdir-usable",
             ok: true,
-            detail: format!("client workdir is {state}"),
+            detail: "client workdir is writable".to_string(),
         }),
         Some(other) => {
             let detail = format!("client workdir is {other}");
@@ -245,16 +256,6 @@ fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
         failures,
         warnings,
     }
-}
-
-/// Evaluate the preflight gates: `(failures, warnings)`. Hard gates fail
-/// the run; a missing vdb only warns (the placement matrix owns the
-/// degrade -- see docs/remote-merge.md §7). Test-only shim over the
-/// structured grader; the report paths use [`evaluate_preflight`].
-#[cfg(test)]
-pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
-    let outcome = grade_preflight(values);
-    (outcome.failures, outcome.warnings)
 }
 
 /// Clock gate: `|server - client| <= max_skew` (`0` disables). Returns

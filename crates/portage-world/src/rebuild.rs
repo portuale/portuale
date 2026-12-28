@@ -171,6 +171,8 @@ fn tree_names_provider(args: TreeNamesProviderArgs<'_>) -> bool {
         package,
         eapi: &chosen.eapi,
         masked_use: &chosen.masked_use,
+        restrict: &chosen.restrict,
+        properties: &chosen.properties,
     })
     .iter()
     .cloned()
@@ -205,6 +207,8 @@ fn tree_reduced_atoms(args: TreeNamesProviderArgs<'_>, keys: &[&str]) -> Option<
         package: args.package,
         eapi: &args.chosen.eapi,
         masked_use: &args.chosen.masked_use,
+        restrict: &args.chosen.restrict,
+        properties: &args.chosen.properties,
     })
     .iter()
     .cloned()
@@ -515,15 +519,12 @@ impl Scan<'_> {
             memos: self.memos,
             config: self.config,
         };
-        // A pin recorded at build time does not refuse a consumer the walk
-        // reached whose tree ebuild accepts the new provider.
+        // A pin recorded at build time does not refuse a consumer whose tree
+        // ebuild accepts the new provider: building it again drops the pin.
         let hits = self.held_back(installed, &reduced);
-        if !hits.is_empty() {
-            let tree = if walked {
-                tree_reduced_atoms(tree_args, keys)
-            } else {
-                None
-            };
+        let pinned = !hits.is_empty();
+        if pinned {
+            let tree = tree_reduced_atoms(tree_args, keys);
             let hold = (!walked).then(|| self.hold_of(installed, &hits)).flatten();
             for hit in hits {
                 let waived = tree.as_ref().is_some_and(|atoms| {
@@ -547,7 +548,7 @@ impl Scan<'_> {
                 }
             }
         }
-        Ok(tree_names_provider(tree_args))
+        Ok(pinned || tree_names_provider(tree_args))
     }
 }
 
@@ -664,6 +665,8 @@ pub(crate) fn changed_use(
                 package,
                 eapi: &chosen.eapi,
                 masked_use: &chosen.masked_use,
+                restrict: &chosen.restrict,
+                properties: &chosen.properties,
             });
             let configured: BTreeSet<String> = configured
                 .iter()

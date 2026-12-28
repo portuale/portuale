@@ -292,6 +292,8 @@ impl Facts<'_> {
             package,
             eapi: &c.eapi,
             masked_use: &c.masked_use,
+            restrict: &c.restrict,
+            properties: &c.properties,
         })
         .iter()
         .cloned()

@@ -2,6 +2,7 @@
 Merging a binary package.
 
 ## fn merge_binpkg
+- Split (pure move) into `extract_binpkg_image`, `prepare_hook_setup` and `run_binpkg_pre_merge_hooks`, with `ExtractedBinpkg`/`HookSetup` holding the extracted metadata and hook inputs. The `merge` bracket and `merge_critical_section` guard remain in `merge_binpkg` around `merge_tree`/`merge_binpkg_finish`, in the same order.
 - Ports Portage's `_emerge/Binpkg` task, narrowed. `pkg_setup`/`pkg_preinst`/`pkg_postinst` run from the extracted `<pf>.ebuild` plus the `bunzip2`'d `environment.bz2` (see `ebuild_phases::run_phase_from_saved_env`), gated on `DEFINED_PHASES` (Portage's `_defined_phases`) so a binpkg defining neither -- the common case -- spawns no shell. A binpkg without a saved env (older, or built before portuale kept them) gets no hooks and no `instprep`: a documented degrade, not a fallback to re-sourcing the ebuild.
 - `always` (run even when the ebuild does not define the phase): Portage's `postinst` `EbuildPhase` always starts (`pkg_postinst` defined or not) so its post-hook `PORTAGE_UPDATE_ENV` block can run.
 - The `${T}/environment` comes from Portage's `_emerge/BinpkgEnvExtractor`, extracted once per package with every hook evolving that one file. Seed on the first hook that runs, `false` afterwards: a per-hook re-seed would wipe `pkg_setup`'s variable mutations before `pkg_preinst`/`pkg_postinst` (and the vdb env regeneration) see them (#30 finding `l3-binpkg-hook-env-reseed`).
@@ -21,10 +22,23 @@ Merging a binary package.
 - Portage's `_emerge/Binpkg._start_task`: "Store the md5sum in the vdb."
 - Portage's `dblink.treewalk()`: `preinst_mask` + `install_mask_dir` run before `_collision_protect` and before any file is copied -- so a masked path (e.g. `/usr/share/info` under `FEATURES=noinfo`) never reaches `${ROOT}` and never shows up in the vdb `CONTENTS`. The resolved `INSTALL_MASK` also lands in `build-info`, so `populate_vdb_tmp` copies it into the vdb entry.
 
+## fn merge_binpkg (elog target, #1150)
+- `merge_binpkg`'s post-merge `process_batch` builds an `ElogTarget` with `installed_cpv_slot` from the published vdb entry, so per-package `package.env` `PORTAGE_ELOG_*` values apply; its echo block is queued for the end-of-run flush (#1390).
+
 ## fn merge_binpkg_find_collisions
+- Backlog #1339 (wave W-3): passes `options.collision_ignore` into `find_collisions`, so the binpkg merge honours the same patterns as the source merge.
+- Backlog #1323 (wave W-3): `merge_binpkg` calls `package_empty_abort_message` right after the line-ending refusal and before `merge_binpkg_find_collisions`; backlog #1351 prints the non-abort `collision_message(..., false)` warning before `>>> Merging`, identical to `merge_after_install`.
 - `FEATURES=collision-protect` / `protect-owned`, Portage's blocker exclusion (`mypkglist = others_in_slot + blockers` -- the blocker term reads the binpkg's already-USE-reduced `*DEPEND` build-info files, `blockers_from_flat_deps`), and preserve-libs collision exclusion + `unregister_preserved_libs` all run, identical to the source `merge_after_install`.
+- #1322: `MergeBinpkgFindCollisionsOut` also carries `internal_collisions` from `find_collisions`; `merge_binpkg` aborts with `internal_collision_message` before `protect-owned`/`collision-protect`, identical to `merge_after_install` (Portage `vartree.py:4803-4840`).
+
+## fn pretend_binary_entry
+- Backlog #1384: on a successful `pretend` hook, `process_pretend_binary_elog` hands `${T}/logging` to the elog modules with the binpkg's `full_slot` identity, like Portage's `_run_pkg_pretend_one` `finally` (`elog_process` before `clean`); the binary mixed pass therefore keeps `pkg_pretend` `elog` lines too. Its `logdir` and `root_display` come from the merge root; `split-elog` from the resolved options. A failed pretend stays with `Ledger::flush_elog` (no duplicate save).
+
+## fn process_pretend_binary_elog
+- Builds an `ElogTarget` for the binpkg's `category/pf` and `${T}`, with `cpv_slot_from_slot` over the binpkg's full `SLOT`, and calls `process_batch`; queued for the end-of-run echo summary (#1390). A `pkg_pretend` failure still calls it before returning the error, matching Portage's `finally`.
 
 ## fn merge_binpkg_finish
+- Backlog #1386 (2026-12-26): after `env_update`/prune and before the elog/builddir removal, runs `ebuild_phases::run_success_hooks` from the extracted ebuild's environment when the binpkg has one (a binpkg without an extracted ebuild keeps the phase-free hook cut and runs no success hooks). This mirrors `dblink.merge`'s `success_hooks` after a binary `treewalk`; atlas `g23_hooks` is source-only, this is the parallel binary path.
 - Postinst is Portage's `treewalk()` order with Portage's `_postinst_failure` semantics ("It's stupid to bail out here"): non-zero exit is logged, never fatal. `PORTAGE_UPDATE_ENV` points at the vdb entry's own `environment.bz2` (just written, verbatim from the binpkg); `phase-functions.sh` regenerates it from the live merge-time environment (Portage `vartree.py:5334`), so the vdb env carries the resolved merge-time `FEATURES` and drops stale build-host locals (see `ebuild_phases::run_phase_from_saved_env`). The live entry's own path is `InstalledDb::entry_path` (N9), or a scratch copy on a database backend (see `merge_after_install`).
 - Prune is Portage's `treewalk()` orphan prune, identical to `merge_after_install` (no include feed since the new entry is renamed into place, backlog #224); the merged package must own files per Portage 3.0.84 1051's `needs_linkmap` gate.
 - Elog is Portage's `dblink.merge()` `_elog_process()`, before the builddir removal: the binary merge's hook output lives in this builddir's `${T}/logging`, and the unconditional `remove_dir_all` would take it with it (the same #42 ordering as `merge_after_install`). Empty (and silent) for a binpkg with no saved env.
@@ -58,3 +72,9 @@ Merging a binary package.
 - `pretend_binary_entry` runs only the `pretend` hook of an already-downloaded binpkg: same metadata read, same `${PORTAGE_BUILDDIR}` derivation and full `extract_binpkg` as `merge_binpkg` (the later merge removes the builddir first, so the pretend extraction never poisons it), then the `HookCtx` pretend hook with the caller's capture log. No vdb write, no image merge. Used by the mixed-plan pass; hookless binpkgs pretend trivially.
 - `MergeOptions::skip_pretend` (new, default `false`): when set, `merge_binpkg` skips its inline `pretend` hook (the up-front pass already replayed it). The mixed plan sets it on a cloned options after its pass; every other caller keeps `false`, so the standalone `merge_binpkg` tests still prove the inline order (`pretend,setup,preinst,postinst`).
 - `pretend_binary_entry` extracts metadata only (`extract_binpkg_metadata_only`, new in `binpkg/extract.rs`: no image, no manifest verification -- the merge-time verifier owns both, exactly as Portage's `unpack_metadata` reads metadata while `BinpkgVerifier` checks digests). Together with the `DEFINED_PHASES`/`EAPI` gate this is what lets a truncated binpkg without a pretend hook reach the merge-time verifier (with its `>>> Emerging binary` + digest block) instead of dying in the pass: pmtest `test_emerge_usepkgonly_fails_a_truncated_binpkg_at_merge_like_portage` pins it.
+
+## fn binpkg_name
+#1466. The build directory is cleared before `extract_binpkg` verifies the signature, so the names must be safe before they are true. `parse_candidate` admits no slash or leading dot; a slot or repository suffix is refused separately.
+
+## fn check_binpkg_holds
+#1468. Called with the plan's cpv before a binary entry's `pkg_pretend` and before its merge. A local `$PKGDIR` was already safe: `local_index.rs` compares the embedded `PF` with the file name. The signature does not cover the index, only the file.

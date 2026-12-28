@@ -38,10 +38,13 @@ pub(crate) fn collect_pass_blockers(
         });
     }
 
+    let (host, target): (Vec<_>, Vec<_>) = std::mem::take(&mut state.pending_blockers)
+        .into_iter()
+        .partition(|blocker| blocker.running);
     let conflicts = resolve_blockers_with_seeds(ResolveBlockersWithSeedsArgs {
         root: ctx.root,
-        pending: &state.pending_blockers,
-        entries: &state.entries,
+        pending: &target,
+        entries: &entries_of_root(ctx, &state.entries, false),
         blocker_retry_closure: &ctx.blocker_retry_closure,
         buildpkgonly: ctx.buildpkgonly,
         set_seed_atoms: &set_seed_atoms,
@@ -60,9 +63,20 @@ pub(crate) fn collect_pass_blockers(
     file_blocker_conflicts(
         &mut state.entries,
         ctx.root,
+        false,
         conflicts,
         &mut orphan_blockers,
     );
+    if let Some(running_root) = ctx.cross_root() {
+        let conflicts = running_root_conflicts(ctx, running_root, &host, &state.entries);
+        file_blocker_conflicts(
+            &mut state.entries,
+            running_root,
+            true,
+            conflicts,
+            &mut orphan_blockers,
+        );
+    }
     left_out.restore(&mut state.entries);
     fill_uninstall_displays(&mut state.entries, ctx.root, config);
 
@@ -109,4 +123,35 @@ pub(crate) fn collect_pass_blockers(
         }
     }
     orphan_blockers
+}
+
+/// The blockers that speak about the running root, when that is not the
+/// target. An upgrade there may solve one; removing a package from the running
+/// system to build something for another root is left to the user.
+fn running_root_conflicts(
+    ctx: &ResolveCtx<'_>,
+    running_root: &Path,
+    pending: &[PendingBlocker],
+    entries: &[GraphEntry],
+) -> Vec<FiledBlocker> {
+    let mut conflicts = resolve_blockers_with_seeds(ResolveBlockersWithSeedsArgs {
+        root: running_root,
+        pending,
+        entries: &entries_of_root(ctx, entries, true),
+        blocker_retry_closure: &HashSet::new(),
+        buildpkgonly: ctx.buildpkgonly,
+        set_seed_atoms: &[],
+        roots: None,
+    });
+    for filed in &mut conflicts {
+        let conflict = &mut filed.conflict;
+        if matches!(
+            conflict.satisfied_by,
+            Some(BlockerSatisfiedBy::Uninstall { .. })
+        ) {
+            conflict.satisfied_by = None;
+            conflict.unsolvable = true;
+        }
+    }
+    conflicts
 }

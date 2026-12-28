@@ -35,81 +35,17 @@ pub(crate) fn merge_after_install(
         });
     }
 
-    // The evaluated slot comes from `build-info/SLOT` (written by
-    // `__dyn_install`, so a computed `SLOT` is already evaluated),
-    // falling back to the resolved settings value and back into the
-    // inforoot; still empty aborts. A known settings `CHOST` or `SLOT`
-    // differing from the inforoot value gets a QA Notice; an empty
-    // `build_env` (standalone merges) stays quiet.
-    // Portage: vartree.py, treewalk
-    let settings = |var: &str| {
-        options
-            .build_env
-            .iter()
-            .rev()
-            .find(|(name, _)| name == var)
-            .map_or("", |(_, value)| value.as_str())
+    let PreinstInfo {
+        full_slot,
+        repository,
+        installed_instance_pf,
+        replacing_versions,
+        preinst_env,
+    } = match prepare_merge_preinst(env, root, options)? {
+        MergePreinst::Stop(outcome) => return Ok(outcome),
+        MergePreinst::Ready(info) => info,
     };
-    let built = |var: &str| {
-        std::fs::read_to_string(env.build_info().join(var))
-            .ok()
-            .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
-            .unwrap_or_default()
-    };
-    let check_built = |var: &str, actual: &str| {
-        let expected = settings(var);
-        if expected.is_empty() || actual == expected {
-            return Ok(());
-        }
-        record_preinst_qa_notice(
-            &env.t(),
-            options.log_file.as_deref(),
-            &format!("QA Notice: Expected {var}='{expected}', got '{actual}'"),
-        )
-    };
-    check_built("CHOST", &built("CHOST"))?;
-    let info_root_slot = built("SLOT");
-    let full_slot = if info_root_slot.is_empty() {
-        let settings_slot = settings("SLOT").to_string();
-        if settings_slot.is_empty() {
-            eprintln!("!!! SLOT is undefined");
-            return Ok(MergeOutcome {
-                status: 1,
-                postinst_failed: false,
-                world_lines: Vec::new(),
-            });
-        }
-        let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
-        settings_slot
-    } else {
-        check_built("SLOT", &info_root_slot)?;
-        info_root_slot
-    };
-    let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
-
-    // The installed instance is computed before the vdb write touches
-    // this category/pf's `CONTENTS`.
-    // The slot comparisons below use the main slot (`"0"` for `"0/6"`);
-    // the vdb write records the full `slot/sub_slot`. Passing the full
-    // slot here orphaned every sub-slotted package's files.
     let main_slot = full_slot.split('/').next().unwrap_or("0");
-    let installed_instance_pf =
-        installed_instance_pf(root, &env.category, &env.split.pn, main_slot);
-    // `REPLACING_VERSIONS` is set for `pkg_preinst` (and `postinst`),
-    // always threaded (empty on a fresh install), like `vartree.py`
-    // `treewalk` sets it unconditionally: the replace-var phase gate
-    // lives centrally in `apply_eapi_phase_env`.
-    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
-    let replacing_versions =
-        replacing_versions(&env.split.pn, installed_instance_pf.as_deref()).unwrap_or_default();
-    let mut preinst_env = options.build_env.clone();
-    preinst_env.push(("REPLACING_VERSIONS".to_string(), replacing_versions.clone()));
-    // `A` is re-supplied (the filtered `${T}/environment` drops it),
-    // like `postinst` below.
-    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
-    if let Some(a) = source_distfiles(env, &preinst_env) {
-        preinst_env.push(("A".to_string(), a));
-    }
 
     // The install mask runs before the collision check and before any
     // file is copied; masked paths never reach `${ROOT}` nor `CONTENTS`.
@@ -133,53 +69,26 @@ pub(crate) fn merge_after_install(
         return Err(lines.join("\n"));
     }
 
-    // The collision abort runs before `pkg_preinst`, and the
-    // preserve-libs registry is consulted unconditionally.
-    let plib_registry = read_plib_registry(root);
-    let plib_inodes = plib_inode_map(root, &plib_registry.preserved_libs());
-    // `mypkglist = others_in_slot + blockers`; standalone `ebuild
-    // <file> merge` has no depgraph, so blockers resolve self-contained.
-    let blocked =
-        blocked_installed_packages(root, &options.config_root, env, main_slot, &repository);
-    let (collisions, symlink_collisions, plib_collisions, image_files, image_symlinks) =
-        find_collisions(FindCollisionsArgs {
-            d: &env.d(),
-            root,
-            category: &env.category,
-            package: &env.split.pn,
-            slot: main_slot,
-            config_protect: &options.config_protect,
-            config_protect_mask: &options.config_protect_mask,
-            plib_inodes: &plib_inodes,
-            blocked: &blocked,
-        })?;
-    // Abort condition: a symlink-over-directory violation always aborts;
-    // otherwise `collision_protect` aborts on any collision while
-    // `protect_owned` aborts only when an owner was identified.
-    // `find_owners` runs only when `protect_owned` might need it.
-    // Portage: vartree.py, dblink.merge
-    //
-    // The listing opens here, before the abort: Portage's
-    // `_collision_protect` prints the line first thing, even when the
-    // merge then aborts. A disabled listing is a no-op (the emerge path).
-    // Portage: vartree.py, dblink._collision_protect
-    let mut listing = MergeListing::new(options.direct);
-    listing.collision_line(image_files + image_symlinks);
-    let protect_owned_abort = options.protect_owned
-        && !collisions.is_empty()
-        && !find_owners(root, &collisions).is_empty();
-    if !symlink_collisions.is_empty()
-        || (options.collision_protect && !collisions.is_empty())
-        || protect_owned_abort
-    {
-        let cpv = format!("{}/{}", env.category, env.split.pf);
-        return Err(collision_message(
-            root,
-            &cpv,
-            &collisions,
-            &symlink_collisions,
-        ));
+    // An empty package over an installed same-slot package with files aborts
+    // when `PORTAGE_PACKAGE_EMPTY_ABORT="1"`, before the collision check.
+    // Portage: vartree.py, dblink.treewalk
+    if let Some(message) = package_empty_abort_message(PackageEmptyAbortArgs {
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        main_slot,
+        image: &env.d(),
+        options,
+    })? {
+        return Err(message);
     }
+
+    let MergeTreeCheck {
+        mut listing,
+        plib_registry,
+        plib_collisions,
+    } = check_merge_tree(env, root, options, main_slot, &repository)?;
 
     // `>>> Merging` runs after the collision phase and before `preinst`.
     // Portage: vartree.py, dblink.treewalk
@@ -191,7 +100,7 @@ pub(crate) fn merge_after_install(
     // `run_single_phase` since neither hook is in the `install` chain.
     create_vdb_tmp(root, &env.category, &env.split.pf)?;
     let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
-    let preinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+    let preinst_status = ebuild_phases::run_merge_hook_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "preinst",
         root,
@@ -250,14 +159,15 @@ pub(crate) fn merge_after_install(
             new_pf: &env.split.pf,
             main_slot,
             new_image_paths: &new_image_paths,
-            preserve_libs: preserve_libs_for_merge(
-                options.preserve_libs,
+            preserve_libs: preserve_libs_for_merge(PreserveLibsForMergeArgs {
+                features_enabled: options.preserve_libs,
                 root,
-                &env.category,
-                &env.split.pn,
+                category: &env.category,
+                package: &env.split.pn,
+                new_pf: &env.split.pf,
                 main_slot,
-            ),
-        })
+            }),
+        })?
     {
         let (injected, surviving) =
             inject_preserved_libs_into_contents(&old_contents_text, &paths, &new_image_paths);
@@ -334,6 +244,217 @@ pub(crate) fn merge_after_install(
     Ok(outcome)
 }
 
+/// The preinst identity and environment resolved for a merge.
+struct PreinstInfo {
+    full_slot: String,
+    repository: String,
+    installed_instance_pf: Option<String>,
+    replacing_versions: String,
+    preinst_env: Vec<(String, String)>,
+}
+
+/// Whether the merge can continue or must stop with an outcome.
+enum MergePreinst {
+    Stop(MergeOutcome),
+    Ready(PreinstInfo),
+}
+
+/// Resolves SLOT, CHOST/SLOT notices, the installed instance and preinst env.
+fn prepare_merge_preinst(
+    env: &ebuild_phases::Environment,
+    root: &Path,
+    options: &MergeOptions,
+) -> Result<MergePreinst, String> {
+    // The evaluated slot comes from `build-info/SLOT` (written by
+    // `__dyn_install`, so a computed `SLOT` is already evaluated),
+    // falling back to the resolved settings value and back into the
+    // inforoot; still empty aborts. A known settings `CHOST` or `SLOT`
+    // differing from the inforoot value gets a QA Notice; an empty
+    // `build_env` (standalone merges) stays quiet.
+    // Portage: vartree.py, treewalk
+    let settings = |var: &str| {
+        options
+            .build_env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == var)
+            .map_or("", |(_, value)| value.as_str())
+    };
+    let built = |var: &str| {
+        std::fs::read_to_string(env.build_info().join(var))
+            .ok()
+            .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
+            .unwrap_or_default()
+    };
+    let check_built = |var: &str, actual: &str| {
+        let expected = settings(var);
+        if expected.is_empty() || actual == expected {
+            return;
+        }
+        crate::ebuild_phases::PhaseNotes {
+            t_dir: &env.t(),
+            phase: "preinst",
+            log: match options.log_file.as_deref() {
+                Some(path) => crate::ebuild_phases::PhaseLog::Capture(path),
+                None => crate::ebuild_phases::PhaseLog::Inherit,
+            },
+        }
+        .qa(&[format!(
+            "QA Notice: Expected {var}='{expected}', got '{actual}'"
+        )]);
+    };
+    check_built("CHOST", &built("CHOST"));
+    let info_root_slot = built("SLOT");
+    let full_slot = if info_root_slot.is_empty() {
+        let settings_slot = settings("SLOT").to_string();
+        if settings_slot.is_empty() {
+            eprintln!("!!! SLOT is undefined");
+            return Ok(MergePreinst::Stop(MergeOutcome {
+                status: 1,
+                postinst_failed: false,
+                world_lines: Vec::new(),
+            }));
+        }
+        let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
+        settings_slot
+    } else {
+        check_built("SLOT", &info_root_slot);
+        info_root_slot
+    };
+    let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
+
+    // The installed instance is computed before the vdb write touches
+    // this category/pf's `CONTENTS`.
+    // The slot comparisons below use the main slot (`"0"` for `"0/6"`);
+    // the vdb write records the full `slot/sub_slot`. Passing the full
+    // slot here orphaned every sub-slotted package's files.
+    let main_slot = full_slot.split('/').next().unwrap_or("0");
+    let installed_instance_pf = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        slot: main_slot,
+    });
+    // `REPLACING_VERSIONS` is set for `pkg_preinst` (and `postinst`),
+    // always threaded (empty on a fresh install), like `vartree.py`
+    // `treewalk` sets it unconditionally: the replace-var phase gate
+    // lives centrally in `apply_eapi_phase_env`.
+    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
+    let replacing_versions =
+        replacing_versions(&env.split.pn, installed_instance_pf.as_deref()).unwrap_or_default();
+    let mut preinst_env = options.build_env.clone();
+    preinst_env.push(("REPLACING_VERSIONS".to_string(), replacing_versions.clone()));
+    // `A` is re-supplied (the filtered `${T}/environment` drops it),
+    // like `postinst` below.
+    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
+    if let Some(a) = source_distfiles(env, &preinst_env) {
+        preinst_env.push(("A".to_string(), a));
+    }
+    Ok(MergePreinst::Ready(PreinstInfo {
+        full_slot,
+        repository,
+        installed_instance_pf,
+        replacing_versions,
+        preinst_env,
+    }))
+}
+
+/// What the pre-merge collision check hands back to the merge.
+struct MergeTreeCheck {
+    listing: MergeListing,
+    plib_registry: PlibRegistry,
+    plib_collisions: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Runs the collision checks and returns the listing and preserved-lib data.
+fn check_merge_tree(
+    env: &ebuild_phases::Environment,
+    root: &Path,
+    options: &MergeOptions,
+    main_slot: &str,
+    repository: &str,
+) -> Result<MergeTreeCheck, String> {
+    // The collision abort runs before `pkg_preinst`, and the
+    // preserve-libs registry is consulted unconditionally.
+    let plib_registry = read_plib_registry(root);
+    let plib_inodes = plib_inode_map(root, &plib_registry.preserved_libs());
+    // `mypkglist = others_in_slot + blockers`; standalone `ebuild
+    // <file> merge` has no depgraph, so blockers resolve self-contained.
+    let blocked =
+        blocked_installed_packages(root, &options.config_root, env, main_slot, repository);
+    let (
+        collisions,
+        symlink_collisions,
+        plib_collisions,
+        image_files,
+        image_symlinks,
+        internal_collisions,
+    ) = find_collisions(FindCollisionsArgs {
+        d: &env.d(),
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        slot: main_slot,
+        config_protect: &options.config_protect,
+        config_protect_mask: &options.config_protect_mask,
+        plib_inodes: &plib_inodes,
+        blocked: &blocked,
+        collision_ignore: &options.collision_ignore,
+    })?;
+    // Abort condition: a symlink-over-directory violation always aborts;
+    // otherwise `collision_protect` aborts on any collision while
+    // `protect_owned` aborts only when an owner was identified.
+    // `find_owners` runs only when `protect_owned` might need it.
+    // Portage: vartree.py, dblink.merge
+    //
+    // The listing opens here, before the abort: Portage's
+    // `_collision_protect` prints the line first thing, even when the
+    // merge then aborts. A disabled listing is a no-op (the emerge path).
+    // Portage: vartree.py, dblink._collision_protect
+    let mut listing = MergeListing::new(options.direct);
+    listing.collision_line(image_files + image_symlinks);
+    let cpv = format!("{}/{}", env.category, env.split.pf);
+    if !internal_collisions.is_empty() {
+        return Err(internal_collision_message(InternalCollisionMessageArgs {
+            cpv: &cpv,
+            root,
+            internal: &internal_collisions,
+        }));
+    }
+    let protect_owned_abort = options.protect_owned
+        && !collisions.is_empty()
+        && !find_owners(root, &collisions).is_empty();
+    if !symlink_collisions.is_empty()
+        || (options.collision_protect && !collisions.is_empty())
+        || protect_owned_abort
+    {
+        return Err(collision_message(
+            root,
+            &cpv,
+            &collisions,
+            &symlink_collisions,
+            true,
+        ));
+    }
+    // Collisions that do not abort are still reported, naming every path
+    // about to be overwritten, like Portage's "merged despite file
+    // collisions" warning.
+    // Portage: vartree.py, dblink.treewalk
+    if !collisions.is_empty() {
+        eprintln!(
+            "{}",
+            collision_message(root, &cpv, &collisions, &symlink_collisions, false)
+        );
+    }
+    Ok(MergeTreeCheck {
+        listing,
+        plib_registry,
+        plib_collisions,
+    })
+}
+
 /// The values [`merge_after_install_finish`] reads from its caller.
 pub(crate) struct MergeAfterInstallFinishArgs<'a> {
     pub(crate) root: &'a Path,
@@ -379,7 +500,7 @@ pub(crate) fn merge_after_install_finish(
     if let Some(a) = source_distfiles(env, &postinst_env) {
         postinst_env.push(("A".to_string(), a));
     }
-    let postinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+    let postinst_status = ebuild_phases::run_merge_hook_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "postinst",
         root,
@@ -428,6 +549,21 @@ pub(crate) fn merge_after_install_finish(
         }
     }
 
+    // `success_hooks` runs after the merge body (and even when postinst
+    // failed: treewalk still returns EX_OK) and before `elog_process`.
+    // Portage: vartree.py, dblink.merge (`success_hooks`)
+    if let Err(e) = ebuild_phases::run_success_hooks(ebuild_phases::RunSuccessHooksArgs {
+        env,
+        root,
+        debug: options.debug,
+        config_root: &options.config_root,
+        shell: options.shell,
+        build_env: &options.build_env,
+        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+    }) {
+        eprintln!("{e}");
+    }
+
     // `elog_process` runs here, after the merge body and before the
     // clean removes `${T}`; it must not be deferred to a batch after
     // the whole `emerge` returns. Skipped after a postinst failure:
@@ -457,38 +593,6 @@ pub(crate) fn merge_after_install_finish(
         postinst_failed: postinst_status != 0,
         world_lines,
     })
-}
-
-/// Logs a QA notice of the merge itself: into `${T}/logging/preinst`, where
-/// elog reads it, and into the build log, or onto the terminal without one.
-// Portage: vartree.py, dblink._eqawarn
-fn record_preinst_qa_notice(
-    t_dir: &Path,
-    log_file: Option<&Path>,
-    line: &str,
-) -> Result<(), String> {
-    use std::io::Write;
-    let append = |path: &Path, text: &str| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut f| writeln!(f, "{text}"))
-            .map_err(|e| format!("{}: {e}", path.display()))
-    };
-    let logging = t_dir.join("logging");
-    std::fs::create_dir_all(&logging).map_err(|e| format!("{}: {e}", logging.display()))?;
-    append(&logging.join("preinst"), &format!("QA {line}"))?;
-    // Coloured like the shell's own `eqawarn`.
-    let rendered = format!(
-        "{}{line}",
-        crate::color::Colorizer::new(true).c("QAWARN", " * ")
-    );
-    match log_file {
-        Some(path) => append(path, &rendered)?,
-        None => println!("{rendered}"),
-    }
-    Ok(())
 }
 
 /// The `FAILED postinst` elog of the merge finish: appends
@@ -529,7 +633,7 @@ pub(crate) fn record_postinst_failure(
     // Portage: output.py, EOutput.eerror; _emerge/EbuildPhase.py, _elog
     let rendered = format!(
         "{}{line}",
-        crate::color::Colorizer::new(true).c("ERR", " * ")
+        crate::color::Colorizer::new(crate::color::wanted_by_env()).c("ERR", " * ")
     );
     if let Some(path) = log_file {
         let mut log = std::fs::OpenOptions::new()
@@ -608,7 +712,12 @@ pub(crate) fn unmerge_replaced_same_slot(
                 continue;
             }
             let version = &name[package.len() + 1..];
-            if read_installed_slot(root, category, package, version).as_deref() == Some(main_slot) {
+            if is_replaced_instance(
+                &name,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                main_slot,
+            ) {
                 replaced.push(name);
             }
         }
@@ -658,29 +767,6 @@ pub(crate) fn unmerge_replaced_same_slot(
         })?;
         replace_listing.original_unmerged();
     }
-
-    // The superseded versions' `prerm`/`postrm` elog output reaches the
-    // modules, like `emerge -C` does.
-    let items: Vec<(String, PathBuf)> = replaced
-        .iter()
-        .map(|old_pf| {
-            (
-                format!("{category}/{old_pf}"),
-                portage_tmpdir
-                    .join("portage")
-                    .join(category)
-                    .join(old_pf)
-                    .join("temp"),
-            )
-        })
-        .collect();
-    crate::elog::process_batch(
-        crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &items, phases: Some(&["prerm", "postrm"]), color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge path's resolved list when set; else the raw env.
-        options
-            .features
-            .split_whitespace()
-            .any(|t| t == "split-elog") },
-    );
 
     Ok(replaced)
 }
@@ -734,6 +820,14 @@ pub(crate) struct UnmergeOneInstalledArgs<'a> {
 /// count as `others_in_slot`.
 /// Portage: vartree.py, dblink.unmerge, dblink.treewalk
 pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result<(), String> {
+    let cpv = format!("{}/{}", args.category, args.pf);
+    crate::emerge_build::unmerge_started(&cpv, args.is_replacement);
+    let result = unmerge_one_installed_impl(args);
+    crate::emerge_build::unmerge_finished(&cpv, result.is_ok());
+    result
+}
+
+fn unmerge_one_installed_impl(args: UnmergeOneInstalledArgs<'_>) -> Result<(), String> {
     let UnmergeOneInstalledArgs {
         root,
         category,
@@ -795,20 +889,12 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         }
     }
 
-    let version = pf.strip_prefix(&format!("{package}-")).unwrap_or(pf);
-    let run_phases: BTreeSet<String> =
-        if entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild")) {
-            unmerge_phases_to_run(UnmergePhasesToRunArgs {
-                root,
-                category,
-                package,
-                version,
-                pf,
-                options,
-            })
-        } else {
-            BTreeSet::new()
-        };
+    let has_ebuild = entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild"));
+    let run_phases: BTreeSet<String> = if has_ebuild {
+        unmerge_phases_to_run(root, category, pf, options)
+    } else {
+        BTreeSet::new()
+    };
     let run_hook = |phase: &str| -> Result<i32, String> {
         if !run_phases.contains(phase) {
             return Ok(0);
@@ -838,6 +924,8 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         .then(|| RetireWrites::for_root(root))
         .flatten();
     let mut unmerge_listing = MergeListing::new(unmerge_options.direct);
+    let has_contents =
+        read_entry_text(root, category, pf, "CONTENTS").is_some_and(|text| !text.trim().is_empty());
     let elog_lines = crate::ebuild_unmerge::unmerge_pkgfiles_into(
         crate::ebuild_unmerge::UnmergePkgfilesIntoArgs {
             root,
@@ -859,21 +947,58 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         // earlier run, which postrm would use instead of extracting
         // environment.bz2.
         // Portage: dbapi/vartree.py, dblink.unmerge
-        let t_env = portage_tmpdir
-            .join("portage")
+        let t_env = ebuild_phases::unmerge_build_prefix(portage_tmpdir)
             .join(category)
             .join(pf)
             .join("temp")
             .join("environment");
-        match std::fs::remove_file(&t_env) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", t_env.display())),
-        }
+        remove_temp_environment(&t_env)?;
     }
     let postrm_status = run_hook("postrm")?;
     if postrm_status != 0 {
         eprintln!("{category}/{pf}: FAILED postrm ({postrm_status}) -- unmerge continues");
+    }
+    // Hand this package's `prerm`/`postrm` elog to the modules before
+    // `cleanrm` runs the clean step and removes `${T}/logging`.
+    // Portage: dbapi/vartree.py, dblink.unmerge (`_elog_process` then `cleanrm`)
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            format!("{category}/{pf}"),
+            ebuild_phases::unmerge_build_prefix(portage_tmpdir)
+                .join(category)
+                .join(pf)
+                .join("temp"),
+            Some(installed_cpv_slot(root, category, pf)),
+        )],
+        phases: Some(&["prerm", "postrm"]),
+        split_elog: feature_enabled(options, "split-elog"),
+    });
+    // `cleanrm` runs after a successful unmerge while the entry's ebuild
+    // is still present; its `EBUILD_PHASE` sources the hook files without
+    // loading the saved environment or the ebuild.
+    // Portage: dbapi/vartree.py, dblink.unmerge (`cleanrm`)
+    if has_ebuild && postrm_status == 0 {
+        match run_vdb_saved_env_phase(RunVdbSavedEnvPhaseArgs {
+            root,
+            category,
+            package,
+            pf,
+            phase: "cleanrm",
+            scratch_dir,
+            portage_tmpdir,
+            options,
+            replaced_by_version,
+        }) {
+            Ok(0) => {}
+            Ok(code) => {
+                eprintln!("{category}/{pf}: FAILED cleanrm ({code}) -- unmerge continues");
+            }
+            Err(e) => {
+                eprintln!("{category}/{pf}: FAILED cleanrm: {e} -- unmerge continues");
+            }
+        }
     }
     if deferred_delete.is_none() {
         crate::ebuild_unmerge::retire_entry(root, category, pf, retire)?;
@@ -881,7 +1006,19 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     if let Some(merge) = merge {
         merge.finish();
     }
+    if has_contents && !is_replacement {
+        env_update::run_env_update(root)?;
+    }
     Ok(())
+}
+
+/// Remove `${T}/environment`, ignoring a file that is already absent.
+pub(crate) fn remove_temp_environment(dest_env: &Path) -> Result<(), String> {
+    match std::fs::remove_file(dest_env) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", dest_env.display())),
+    }
 }
 
 /// Arguments of [`run_vdb_saved_env_phase`].
@@ -926,7 +1063,7 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     let ebuild_name = format!("{pf}.ebuild");
     let saved_env_exists = entry_file_is_regular(root, category, pf, "environment.bz2");
     if !entry_file_is_regular(root, category, pf, &ebuild_name)
-        || (!saved_env_exists && !matches!(phase, "prerm" | "postrm"))
+        || (!saved_env_exists && !matches!(phase, "prerm" | "postrm" | "cleanrm"))
     {
         return Err(format!(
             "{}: no saved build environment (installed before portuale kept one?)",
@@ -954,15 +1091,41 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     std::fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
     let dst = src_dir.join(format!("{pf}.ebuild"));
     std::fs::copy(&ebuild, &dst).map_err(|e| format!("{}: {e}", ebuild.display()))?;
-    let dest_env = portage_tmpdir
-        .join("portage")
+    let build_prefix = if ebuild_phases::phase_uses_unmerge_builddir(phase) {
+        ebuild_phases::unmerge_build_prefix(portage_tmpdir)
+    } else {
+        portage_tmpdir.join("portage")
+    };
+    let dest_env = build_prefix
         .join(category)
         .join(pf)
         .join("temp")
         .join("environment");
+    if !saved_env_exists && phase == "prerm" {
+        // Without a saved environment the hook must source the vdb ebuild,
+        // not a leftover ${T}/environment from an earlier run.
+        // Portage: package/ebuild/prepare_build_dirs.py, prepare_build_dirs
+        remove_temp_environment(&dest_env)?;
+    }
     // PMS requires postrm to see what pkg_prerm set, so a postrm only
     // extracts the saved environment when prerm left no ${T}/environment.
-    let seed = saved_env_exists && !(phase == "postrm" && dest_env.exists());
+    // `cleanrm` never reads the saved environment or the ebuild.
+    // Portage: bin/ebuild.sh
+    let seed = saved_env_exists && phase != "cleanrm" && !(phase == "postrm" && dest_env.exists());
+    // A saved environment the decompressor rejects skips an unmerge hook
+    // rather than failing the removal; Portage logs the failed phase and
+    // still finishes the unmerge.
+    if seed && matches!(phase, "prerm" | "postrm") {
+        let bytes = std::fs::read(&env).unwrap_or_default();
+        if bytes.is_empty() || decode_saved_environment(&bytes).is_none() {
+            return Ok(2);
+        }
+    }
+    let repo_name = installed_repo_name(root, category, pf);
+    let log_file = match options.log_file.as_deref() {
+        Some(path) => ebuild_phases::PhaseLog::Capture(path),
+        None => ebuild_phases::PhaseLog::Foreground,
+    };
     crate::ebuild_phases::run_phase_from_saved_env(crate::ebuild_phases::RunPhaseFromSavedEnvArgs {
         ebuild_path: &dst,
         saved_env_bz2: &env,
@@ -973,16 +1136,15 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
         debug: options.debug,
         config_root: &options.config_root,
         shell: options.shell,
-        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+        log_file,
         update_env: None,
         refresh_features: None,
         replacing_versions: None,
         // No `MERGE_TYPE`/`EMERGE_FROM` on an unmerge hook either: both
         // stay unset and `ebuild.sh` re-creates them readonly-empty.
-        // `PORTAGE_REPO_NAME` likewise keeps today's behavior (no oracle).
         merge_type: None,
         replaced_by_version,
-        repo_name: None,
+        repo_name: repo_name.as_deref(),
         build_env: &[],
     })
 }

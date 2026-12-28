@@ -35,3 +35,6 @@ Installed packages pulled into the merge-order graph.
 
 ## fn usable_installed_by_cp
 - #680: an installed package bound to `cat/pkg:SLOT/SUB=` (VDB RDEPEND) stops working once the plan merges `cat/pkg:SLOT` at another sub-slot (`dev-perl/Locale-gettext` bound to `dev-lang/perl:0/5.42=` while the plan upgrades perl to 5.44). It must not mark an edge `satisfied`, or the scheduler relaxes `po4a`'s DEPEND on the module and builds `po4a` (#284) before the module's rebuild (#299). Used by `build_digraph` only; `alt_edges` and `dep_edge_satisfied_by_installed` keep the plain VDB view.
+
+## fn add_installed_dependency_closure
+2026-12-28, #1192: the libc atom the merge adds to RDEPEND is dropped from the order graph always; before, only while the ebuild was in the tree, so a tree sync could change the merge order. Taken back the same day: the strip only moved ties between unrelated rows (`virtual/libelf` before `automake`), served no user, and made 15 L0 cells differ from Portage. The edge is kept again when the ebuild is gone.

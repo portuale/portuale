@@ -80,7 +80,7 @@ GLEP 42 news.
 ## fn news_item_format
 - A `News-Item-Format:` header whose value `fnmatch`es `[12].*` (i.e. starts `1.` or `2.`); Portage's `NewsItem.parse` `fnmatch.fnmatch(news_format, "[12].*")` break-on-first-match. `None` carries "no valid format header" (Portage's `_formatRE` miss -> invalid).
 
-## fn news_item_valid
+## fn news_item_invalid_lines
 - Ports Portage's `NewsItem.isValid`: each `Display-If-Installed` atom passes the format-bound `isvalidatom` gate (`DisplayInstalledRestriction.isValid` -> `isvalidatom(atom, eapi=...)` -> `InvalidAtom` -> `self._valid = False`).
 - The `eapi="0"` (1.x) vs `eapi="5"` (2.x) split is *not* a `portage_dep` EAPI parametrization -- it is a narrow field gate, "does it parse at all" untouched: Portage EAPI 0 lacks slot deps (`slot_deps` is EAPI >= 1) and USE deps (`use_deps` is EAPI >= 2). No crate EAPI parameterization is added -- Part 3's non-goal is about ebuild-conditional EAPI logic, not this one-off legacy news-format rule.
 - Ports Portage's `DisplayProfileRestriction.isValid` (`news.py:398-404`): fails a 1.x item whose `Display-If-Profile:` value holds a `*` anywhere but a trailing `/*` (`_valid_profile_RE`, `^[^*]+(/\*)?$`); a 2.x value is always valid.

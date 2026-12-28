@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::common::Common;
+use crate::common::{Common, ConfiguredDir, configured_dir};
 
 /// One binary package of `$PKGDIR`.
 pub struct Bin {
@@ -26,19 +26,15 @@ impl Bin {
     }
 }
 
-/// `$PKGDIR`: `override_dir` (`-P`), else the configured one, below the
-/// root of `common`.
-pub fn pkgdir(common: &Common, override_dir: Option<&str>) -> PathBuf {
+/// `$PKGDIR`: `override_dir` (`-P`), else the configured directory.
+///
+/// # Errors
+/// The settings cannot be read.
+pub fn pkgdir(common: &Common, override_dir: Option<&str>) -> Result<PathBuf, String> {
     if let Some(v) = override_dir {
-        return PathBuf::from(v);
+        return Ok(PathBuf::from(v));
     }
-    let cfg = crate::applets::useflags::profile_config(&common.root);
-    let dir = if cfg.pkgdir.is_empty() {
-        "/var/cache/binpkgs"
-    } else {
-        cfg.pkgdir.as_str()
-    };
-    common.root.join(dir.trim_start_matches('/'))
+    configured_dir(common, ConfiguredDir::Pkg)
 }
 
 /// The packages of `dir`, from its `Packages` index and the files in it,

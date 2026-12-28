@@ -48,13 +48,54 @@ pub(crate) use monitor::{
     task_done, task_paths, task_phase, task_started, task_waiting,
 };
 
-/// Every command, one per line, in the order `--help` prints them.
-const COMMAND_NAMES: &str = "has_version best_version mass_best_version jobs metadata contents \
-owners is_protected filter_protected best_visible mass_best_visible all_best_visible match \
-expand_virtual vdb_path gentoo_mirrors repositories_configuration repos_config portdir \
-config_protect config_protect_mask portdir_overlay pkgdir distdir colormap envvar get_repos \
-master_repositories master_repos get_repo_path available_eclasses eclass_path license_path \
-list_preserved_libs pquery";
+/// The `--help` text, listing every command with its arguments.
+const USAGE: &str = "\
+usage: portuale portageq <command> [<eroot>] [<argument>...]
+
+commands:
+  has_version <eroot> <atom>
+  best_version <eroot> <atom>
+  mass_best_version <eroot> <category/package>+
+  jobs [--json]
+  metadata <eroot> <pkgtype> <category/package> <key>+
+  contents <eroot> <category/package>
+  owners <eroot> <filename>+
+  is_protected <eroot> <filename>
+  filter_protected <eroot>
+  best_visible <eroot> [pkgtype] <atom>
+  mass_best_visible <eroot> [pkgtype] <category/package>+
+  all_best_visible <eroot>
+  match <eroot> <atom>
+  expand_virtual <eroot> <atom>
+  vdb_path
+  gentoo_mirrors
+  repositories_configuration <eroot>
+  repos_config <eroot>
+  portdir
+  config_protect
+  config_protect_mask
+  portdir_overlay
+  pkgdir
+  distdir
+  colormap
+  envvar [-v] <variable>+
+  get_repos <eroot>
+  master_repositories <eroot> <repo_id>+
+  master_repos <eroot> <repo_id>+
+  get_repo_path <eroot> <repo_id>+
+  available_eclasses <eroot> <repo_id>+
+  eclass_path <eroot> <repo_id> <eclass>+
+  license_path <eroot> <repo_id> <license>+
+  list_preserved_libs <eroot>
+  pquery [options] [atom]+
+
+pquery options:
+  --no-filters          no visibility filters
+  --repo <name>         repository to use
+  --maintainer-email <emails>  comma-separated maintainer email regexes
+  --no-regex            exact matching for --maintainer-email
+  --orphaned            match only orphaned packages
+  -n, --no-version      collapse matching versions";
 
 /// One portageq command. `uses_eroot` commands take the root as their
 /// first argument and refuse one that is not a directory.
@@ -139,14 +180,8 @@ const COMMANDS: &[Row] = &[
     row("pquery", false, Some(pquery::pquery)),
 ];
 
-fn usage() -> String {
-    format!(
-        "usage: portuale portageq <command> [<eroot>] [<argument>...]\n\ncommands: {}",
-        COMMAND_NAMES
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
+fn usage() -> &'static str {
+    USAGE
 }
 
 /// Exit code for "the helper itself failed" (cannot open the database,
@@ -176,19 +211,16 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{}", usage());
         return ExitCode::from(EX_USAGE);
     };
-    match first {
-        "-h" | "--help" => {
-            println!("{}", usage());
-            return ExitCode::SUCCESS;
-        }
-        "--version" => {
-            println!(
-                "portuale {} (portageq-compatible)",
-                env!("CARGO_PKG_VERSION")
-            );
-            return ExitCode::SUCCESS;
-        }
-        _ => {}
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    if first == "--version" {
+        println!(
+            "portuale {} (portageq-compatible)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
     }
     let Some(row) = COMMANDS.iter().find(|r| r.name == first) else {
         // Portage's own fallback: a first word that is an atom runs pquery.
@@ -603,6 +635,7 @@ fn eqawarn(lines: &[String]) {
 // dep_expand (the fall-through path for strings the strict parse rejects)
 // ---------------------------------------------------------------------
 
+#[derive(Debug)]
 enum ExpandError {
     Invalid,
     Ambiguous(Vec<String>),
@@ -621,10 +654,33 @@ pub(crate) fn installed_categories_of(root: &Path, pn: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `raw` parses as an atom with wildcards and `::repo` allowed.
+fn parses_as_match_atom(raw: &str) -> bool {
+    let options = portage_dep::AtomOptions {
+        allow_wildcard: true,
+        allow_repo: Some(true),
+        ..portage_dep::AtomOptions::default()
+    };
+    portage_dep::parse_atom_with(raw, &options, "").is_ok()
+}
+
 /// What `vardb.match()` does to a string the strict `Atom()` parse rejected:
 /// a missing `=` prefix is allowed, and a bare name expands to its installed
 /// category; none installed leaves `null/<pn>`, which matches nothing.
 fn dep_expand(source: &Lookup, root: &Path, raw: &str) -> Result<String, ExpandError> {
+    dep_expand_with(raw, |pn| match source {
+        Lookup::Local => Ok(installed_categories_of(root, pn)),
+        Lookup::Parent(socket) => {
+            crate::vdb_ipc::query_categories(socket, root, pn).map_err(ExpandError::Internal)
+        }
+    })
+}
+
+/// [`dep_expand`] over a caller-supplied category lookup.
+fn dep_expand_with(
+    raw: &str,
+    categories: impl FnOnce(&str) -> Result<Vec<String>, ExpandError>,
+) -> Result<String, ExpandError> {
     let orig = raw.strip_prefix('*').unwrap_or(raw);
     if orig.is_empty() {
         return Err(ExpandError::Invalid);
@@ -649,12 +705,7 @@ fn dep_expand(source: &Lookup, root: &Path, raw: &str) -> Result<String, ExpandE
         return Ok(candidate);
     }
     let pn = atom.package;
-    let cats = match source {
-        Lookup::Local => installed_categories_of(root, &pn),
-        Lookup::Parent(socket) => {
-            crate::vdb_ipc::query_categories(socket, root, &pn).map_err(ExpandError::Internal)?
-        }
-    };
+    let cats = categories(&pn)?;
     match cats.as_slice() {
         [] => Ok(orig_dep.replacen(&pn, &format!("null/{pn}"), 1)),
         [one] => Ok(orig_dep.replacen(&pn, &format!("{one}/{pn}"), 1)),
@@ -1247,6 +1298,19 @@ mod tests {
     fn envvar_does_not_check_its_first_argument_as_a_directory() {
         let (_, _, err) = res(&portageq(Backend::Files, &["envvar", "PKGDIR"], &[]));
         assert!(!err.contains("Not a directory"), "{err}");
+    }
+
+    #[test]
+    fn dep_expand_with_expands_bare_names_by_category() {
+        let one = |_: &str| Ok(vec!["dev-libs".to_string()]);
+        assert_eq!(dep_expand_with("a", one).unwrap(), "dev-libs/a");
+        let none = |_: &str| Ok(Vec::new());
+        assert_eq!(dep_expand_with("a", none).unwrap(), "null/a");
+        let many = |_: &str| Ok(vec!["dev-libs".to_string(), "app-misc".to_string()]);
+        assert!(matches!(
+            dep_expand_with("a", many),
+            Err(ExpandError::Ambiguous(_))
+        ));
     }
 
     #[test]

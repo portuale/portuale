@@ -7,7 +7,12 @@ use crate::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockerSatisfiedBy {
     /// A merge-bound entry replaces the installed match in its own slot.
-    Replacement { cp: (String, String), slot: String },
+    Replacement {
+        cp: (String, String),
+        slot: String,
+        /// Whether it happens in the running root, when that is not the target.
+        running: bool,
+    },
     /// An uninstall task resolves the block: `cpv` is the removed installed package
     /// (the `Uninstall` entry's own cpv); `anchor` is the side selected first -- the
     /// owner for a merging owner, the merge-bound blocked instance for an installed one.
@@ -151,6 +156,47 @@ pub struct GraphEntry {
 }
 
 impl GraphEntry {
+    /// A row with nothing known but its package and outcome: an ebuild for the
+    /// target root, with no slot, dependencies or display state. Callers fill
+    /// in the rest.
+    pub fn bare(category: String, package: String, outcome: PretendOutcome) -> GraphEntry {
+        GraphEntry {
+            category,
+            package,
+            outcome,
+            bootstrap: None,
+            discovery: 0,
+            dep_input: None,
+            blockers: Vec::new(),
+            slot: None,
+            sub_slot: None,
+            repo_name: None,
+            oldbest: Vec::new(),
+            use_flags_display: Vec::new(),
+            use_expand_display: Vec::new(),
+            use_expand_display_p: Vec::new(),
+            keyword_mask: None,
+            new_slot: false,
+            interactive: false,
+            fetch_restrict: false,
+            fetch_restrict_satisfied: false,
+            download_files: Vec::new(),
+            required_by: Vec::new(),
+            source: CandidateSource::Ebuild,
+            provenance: VisibilityProvenance::default(),
+            keyword_suggestion: None,
+            use_suggestion: None,
+            parent_use_suggestion: None,
+            targets_running_root: false,
+            remote_binary: false,
+            build_id: None,
+            build_time: None,
+            deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
+        }
+    }
+
     /// A bare source-rebuild row for an installed package: the same version
     /// built again, with no dependencies and no display state. For a rebuild
     /// the plan never listed.
@@ -162,20 +208,18 @@ impl GraphEntry {
     ) -> GraphEntry {
         GraphEntry {
             slot: Some(slot),
-            outcome: PretendOutcome::Reinstall {
-                version,
-                changed_flags: Vec::new(),
-                deps_changed: false,
-                slot_changed: false,
-                rebuilt_binary: false,
-                new_repo: false,
-                slot_operator_rebuild: false,
-            },
-            ..crate::merge_order::synthetic_installed_entry(
+            ..GraphEntry::bare(
                 category,
                 package,
-                String::new(),
-                Vec::new(),
+                PretendOutcome::Reinstall {
+                    version,
+                    changed_flags: Vec::new(),
+                    deps_changed: false,
+                    slot_changed: false,
+                    rebuilt_binary: false,
+                    new_repo: false,
+                    slot_operator_rebuild: false,
+                },
             )
         }
     }
@@ -202,12 +246,27 @@ pub fn onlydeps_leaves_out(
         i != index
             && (new || is_requested(parent) || merge_bound_version(&parent.outcome).is_some())
             && parent.deps.iter().any(|d| {
-                (d.alt.is_none() || d.walk_chosen)
+                d.is_followed()
                     && d.category == child.category
                     && d.package == child.package
                     && atom_matches_entry(&d.evaluated, child)
             })
     })
+}
+
+impl BlockerConflict {
+    /// The entry of `entries` that replaces the blocked package in its slot.
+    pub fn replacement_in(&self, entries: &[GraphEntry]) -> Option<usize> {
+        let Some(BlockerSatisfiedBy::Replacement { cp, slot, running }) = &self.satisfied_by else {
+            return None;
+        };
+        entries.iter().position(|e| {
+            e.targets_running_root == *running
+                && (&e.category, &e.package) == (&cp.0, &cp.1)
+                && e.slot.as_ref() == Some(slot)
+                && merge_bound_version(&e.outcome).is_some_and(|v| *v != self.matched_version)
+        })
+    }
 }
 
 /// What one entry's dependency strings were evaluated against.
@@ -377,8 +436,6 @@ pub(crate) fn topological_merge_order(
         .into_iter()
         .map(|i| slots[i].take().expect("each index emitted once"))
         .collect();
-    if crate::is_running_root(root) {
-        merge_order::refuse_early_owners(&mut entries);
-    }
+    merge_order::refuse_early_owners(&mut entries, crate::is_running_root(root));
     (entries, rank)
 }

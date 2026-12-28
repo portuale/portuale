@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -367,7 +366,7 @@ impl Sync<'_, '_> {
         );
         if let Some(k) = &keyring {
             job.env
-                .push(("GNUPGHOME".into(), k.home.display().to_string()));
+                .push(("GNUPGHOME".into(), k.home.path().display().to_string()));
         }
         let text = job.capture()?;
         let mut lines = text.lines();
@@ -400,23 +399,20 @@ impl Sync<'_, '_> {
 /// depend on the user's own keyring. Portage's git module builds the same kind
 /// of keyring through gemato.
 struct Keyring {
-    home: PathBuf,
+    home: tempfile::TempDir,
 }
 
 impl Keyring {
     fn new(key: &Path) -> Result<Keyring, String> {
         let keys = fs::read(key).map_err(|e| format!("{}: {e}", key.display()))?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos());
-        let home =
-            std::env::temp_dir().join(format!("sestante-sync-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-        let _ = fs::set_permissions(&home, fs::Permissions::from_mode(0o700));
+        let home = tempfile::Builder::new()
+            .prefix("sestante-sync-")
+            .tempdir()
+            .map_err(|e| format!("temporary directory: {e}"))?;
         let gpg = program("SESTANTE_SYNC_GPG", "gpg");
         let mut child = Command::new(&gpg)
             .args(["--batch", "--import"])
-            .env("GNUPGHOME", &home)
+            .env("GNUPGHOME", home.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -444,11 +440,10 @@ impl Drop for Keyring {
     fn drop(&mut self) {
         let _ = Command::new("gpgconf")
             .args(["--kill", "gpg-agent"])
-            .env("GNUPGHOME", &self.home)
+            .env("GNUPGHOME", self.home.path())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        let _ = fs::remove_dir_all(&self.home);
     }
 }
 

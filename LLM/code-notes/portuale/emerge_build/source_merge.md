@@ -23,12 +23,29 @@ The source-merge loop: build, then merge, one entry at a time (serial), or via t
 - `Uninstall` rows (#1073): the closures of `run_source_merge` and `emerge_getbinpkg::run_merge_plan` hand them to `run_uninstall_entry`, so the serial and mixed paths unmerge at the row's place in the plan (after its blocker owner, Portage `depgraph._serialize_tasks`). The loop skips a row whose anchor (`required_by`) is in `gone` (`uninstall_waits_on_gone`), and a failed unmerge is recorded but drops nothing, since nothing in the plan depends on a removal.
 - `merge_one_source_entry` is also the `Source`-entry arm of `emerge_getbinpkg::run_merge_plan` (`emerge --getbinpkg`'s mixed source+binary merge); the mixed dispatcher routes `Binary` entries to `merge_binpkg` before ever calling it.
 
+## fn run_merge_loop_after_pretend, fn replan_after_failures (#1408)
+- `run_merge_loop` keeps its signature for the mixed merger and delegates to
+  `run_merge_loop_with_pretend`. Under `--keep-going` the up-front
+  `pkg_pretend` failures are recorded once (`Ledger::failed`) before the
+  loop, the failed cps join `gone`, their transitive dependents (and
+  blocked orphans) are dropped through the extracted
+  `replan_after_failures`, the `*** Resuming merge...` banner prints once,
+  and the survivors merge. Without `--keep-going` `finish_failed_pretend`
+  still stops before anything builds.
+- `replan_after_failures` is the old in-loop drop block parameterised over a
+  list of failed cps: empty for a postinst failure (nothing drops, survivors
+  continue under restarted counters), one cp for a normal build failure,
+  and every pretend-failed cp for the pre-loop batch. The pre-loop batch is
+  Portage's outer keep-going loop over a saved resume list
+  (`Scheduler.merge()` `_calc_resume_list` after `_merge()` returned
+  FAILURE from `_run_pkg_pretend`).
+
 ## fn resave_resume_list (#444)
 - Re-saves the resume list for a resumed `--keep-going` pass (favorites and options read back, mergelist replaced by the survivors), Portage's `_save_resume_list` after `_calc_resume_list`. A pass with nothing left keeps the per-merge shrink's tail (a lone or non-keep-going failure never re-saves, so the failed entry stays replayable, matching the pinned `--resume` shape).
 
 ## fn merge_one_source_entry
 - A blocker-removal task is not a merge (backlog #72 B3); it returns early here. Since #1073 the callers run it through `run_uninstall_entry` before they reach this function.
-- Prints Portage's `MergeListItem._start` per-package line (backlog #177).
+- Prints Portage's `MergeListItem._start` per-package line (backlog #177) and writes the matching `>>> emerge … to ROOT/` / `::: completed emerge …` `emerge.log` lines through `emerge_log` (`emerge_log.md`).
 - The resolved `USE` for the entry lets `bin/ebuild.sh`'s `use()` (and every USE-conditional in the phases) see the flags; `phase_env_vars` would otherwise leave `USE=""`. Narrowing: the IUSE-declared enabled flags only (`GraphEntry::use_flags_display`), not the implicit/arch part of the effective set.
 - Per-package `FEATURES` (backlog #98): this entry's gates (Rust-side `feature_enabled` and the vdb-environment regeneration) read the per-entry folded list; `set_resolved_features` re-derives the merge-time tokens.
 - Per-package `PORTAGE_TMPDIR` (backlog #99).

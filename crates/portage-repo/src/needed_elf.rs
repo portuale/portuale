@@ -8,7 +8,6 @@
 //! merge/unmerge's control flow (a separate task, so `dead_code` stays
 //! allowed until the next slice needs it).
 // Portage: NeededEntry.py, NeededEntry; LinkageMapELF.py, rebuild/findConsumers; vartree.py, _find_libs_to_preserve
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -407,13 +406,17 @@ pub fn generate_soname_deps(
 /// `NeededEntry::parse_file`. A package with no such file still yields a
 /// `cpv`, with an empty `Vec`. Returns `(cpv, entries)` pairs in sorted vdb
 /// directory-listing order, for determinism.
+///
+/// # Errors
+/// The installed packages cannot be listed, so what they link to is unknown.
 // Portage: LinkageMapELF.py, rebuild (initial data-gathering loop)
-pub fn read_all_needed_entries(root: &Path) -> Vec<(String, Vec<NeededEntry>)> {
+pub fn read_all_needed_entries(root: &Path) -> Result<Vec<(String, Vec<NeededEntry>)>, String> {
     // The old walk, moved into `FilesDb` unchanged (the `-MERGING-` skip
     // included); a missing, unreadable or non-UTF-8 file is an empty row.
-    portage_vdb::for_root(root)
+    let files = portage_vdb::for_root(root)
         .read_file_all("NEEDED.ELF.2")
-        .unwrap_or_default()
+        .map_err(|e| format!("cannot tell which libraries are in use: {e}"))?;
+    let entries = files
         .into_iter()
         .map(|(key, data)| {
             let entries = data
@@ -422,7 +425,8 @@ pub fn read_all_needed_entries(root: &Path) -> Vec<(String, Vec<NeededEntry>)> {
                 .unwrap_or_default();
             (format!("{}/{}", key.category, key.pf), entries)
         })
-        .collect()
+        .collect();
+    Ok(entries)
 }
 
 /// Map an ELF `e_machine` value (the `NEEDED.ELF.2` `arch` field without its
@@ -1336,7 +1340,7 @@ mod tests {
         )
         .unwrap();
 
-        let all = read_all_needed_entries(&root);
+        let all = read_all_needed_entries(&root).unwrap();
         assert_eq!(
             all,
             vec![
@@ -1352,7 +1356,7 @@ mod tests {
     #[test]
     fn read_all_needed_entries_degrades_gracefully_when_var_db_pkg_is_missing() {
         let root = tempdir();
-        assert_eq!(read_all_needed_entries(&root), Vec::new());
+        assert_eq!(read_all_needed_entries(&root), Ok(Vec::new()));
     }
 
     fn make_object(root: &std::path::Path, relative: &str) {

@@ -50,6 +50,33 @@ fn merged_entries(
         .collect()
 }
 
+/// The resume-list options a fresh merge run saves, in the `ResumeOpts` subset.
+fn resume_options(opts: &EmergeOpts<'_>) -> crate::mtimedb::ResumeOpts {
+    let &EmergeOpts {
+        oneshot,
+        onlydeps,
+        nodeps,
+        quiet,
+        quiet_build,
+        merge_wait_scope,
+        jobs,
+        jobs_given,
+        buildpkg_opt,
+        ..
+    } = opts;
+    crate::mtimedb::ResumeOpts {
+        oneshot,
+        onlydeps,
+        nodeps,
+        quiet,
+        quiet_build,
+        merge_wait_scope,
+        jobs: jobs_given.then_some(jobs),
+        keep_going: opts.keeps_going(),
+        buildpkg: buildpkg_opt,
+    }
+}
+
 /// The values [`run_source_merge_plan`] reads from its caller.
 pub(crate) struct RunSourceMergePlanArgs<'a> {
     pub(crate) opts: &'a EmergeOpts<'a>,
@@ -78,15 +105,11 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         status_mode,
     } = args;
     let &EmergeOpts {
-        oneshot,
-        onlydeps,
         ref atom_args,
-        keep_going,
         ref buildpkg_exclude,
         load_average,
         quiet_build,
         quiet,
-        merge_wait_scope,
         ..
     } = opts;
     // Plain `emerge <atom>`: source build + merge. The up-front resume save is
@@ -97,14 +120,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         .iter()
         .filter_map(emerge_build::resume_cpv)
         .collect();
-    let resume_opts = crate::mtimedb::ResumeOpts {
-        oneshot,
-        onlydeps,
-        nodeps: opts.nodeps,
-        quiet,
-        quiet_build,
-        merge_wait_scope,
-    };
+    let resume_opts = resume_options(opts);
     let _ = crate::mtimedb::write_resume_list_full(
         root,
         atom_args,
@@ -125,7 +141,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         root,
         portage_tmpdir,
         options: merge_options,
-        keep_going,
+        keep_going: opts.keeps_going(),
         buildpkg,
         buildpkg_exclude,
         jobs,
@@ -141,14 +157,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         // Portage: Scheduler.py, _save_resume_list
         let unmerged =
             unmerged_for_resume_save(root, entries, &emerge_build::boot_marks(entries), &e.report);
-        let resume_opts = crate::mtimedb::ResumeOpts {
-            oneshot,
-            onlydeps,
-            nodeps: opts.nodeps,
-            quiet,
-            quiet_build,
-            merge_wait_scope,
-        };
+        let resume_opts = resume_options(opts);
         if !unmerged.mergelist.is_empty()
             && let Err(w) = crate::mtimedb::write_resume_list_full(
                 root,
@@ -174,7 +183,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         }
         return Some(FailedMerge {
             code: ExitCode::from(1),
-            merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
+            merged: merged_entries(entries, &unmerged.unmerged, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
             client: None,
         });
@@ -210,15 +219,9 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         buildpkg,
         status_mode,
     } = args;
-    let &EmergeOpts {
-        keep_going,
-        oneshot,
-        onlydeps,
-        ref atom_args,
-        ref buildpkg_exclude,
-        quiet,
-        quiet_build,
-        merge_wait_scope,
+    let EmergeOpts {
+        atom_args,
+        buildpkg_exclude,
         ..
     } = opts;
     // Remote execution (`mrg --remote-hostname` + `--getbinpkgonly`): the same
@@ -247,7 +250,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             pkgdir: &std::path::PathBuf::from(&config.pkgdir),
             portage_tmpdir,
             ctx: &rctx,
-            keep_going,
+            keep_going: opts.keeps_going(),
             world: &mut world,
         });
         let code = match &result {
@@ -277,6 +280,14 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             client: Some(world),
         });
     }
+    if let Err(e) = emerge_build::verify_source_manifests(emerge_build::VerifySourceManifestsArgs {
+        entries,
+        repos,
+        options: merge_options,
+    }) {
+        eprintln!("emerge: {e}");
+        return FailedMerge::plain(ExitCode::from(1));
+    }
     // Persist the full mergelist BEFORE the first merge runs, so a SIGKILL
     // mid-merge still leaves `--resume` something to replay. Unconditional:
     // an all-noop plan records the empty list. Silent on write failure.
@@ -285,14 +296,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         .iter()
         .filter_map(emerge_build::resume_cpv)
         .collect();
-    let resume_opts = crate::mtimedb::ResumeOpts {
-        oneshot,
-        onlydeps,
-        nodeps: opts.nodeps,
-        quiet,
-        quiet_build,
-        merge_wait_scope,
-    };
+    let resume_opts = resume_options(opts);
     // Looked up once, before the merge can change the indexes.
     let binpkgs = emerge_build::saved_binpkgs(config, root, entries);
     let _ = crate::mtimedb::write_resume_list_full(
@@ -320,7 +324,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         pkgdir: &package_options.pkgdir,
         portage_tmpdir,
         merge_options,
-        keep_going,
+        keep_going: opts.keeps_going(),
         buildpkg,
         buildpkg_exclude,
         jobs: opts.jobs,
@@ -341,14 +345,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         // Portage: Scheduler.py, _save_resume_list
         let unmerged =
             unmerged_for_resume_save(root, entries, &emerge_build::boot_marks(entries), &e.report);
-        let resume_opts = crate::mtimedb::ResumeOpts {
-            oneshot,
-            onlydeps,
-            nodeps: opts.nodeps,
-            quiet,
-            quiet_build,
-            merge_wait_scope,
-        };
+        let resume_opts = resume_options(opts);
         if !unmerged.mergelist.is_empty()
             && let Err(w) = crate::mtimedb::write_resume_list_full(
                 root,
@@ -368,7 +365,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         }
         return Some(FailedMerge {
             code: ExitCode::from(1),
-            merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
+            merged: merged_entries(entries, &unmerged.unmerged, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
             client: None,
         });

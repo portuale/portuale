@@ -57,10 +57,12 @@ pub(super) fn distfiles(
             keep.extend(src_uri_names(&String::from_utf8_lossy(bytes)));
         }
         let cpv = pkg.cpv();
-        if recorded.is_none() && (!in_tree.contains(&cpv) || silent.contains(&cpv)) {
+        if recorded.is_none() {
             match saved_distfiles(db, pkg)? {
+                // Read even for an in-tree ebuild: it may name other files now.
                 Some(names) => keep.extend(names),
-                None => unknown.push(cpv),
+                None if !in_tree.contains(&cpv) || silent.contains(&cpv) => unknown.push(cpv),
+                None => {}
             }
         }
     }
@@ -100,20 +102,41 @@ pub(super) fn distfiles(
     }
 }
 
-/// The metadata of `e` as its ebuild is now: the md5-cache entry `cached`, or
-/// else a fresh depcache entry. `None`: neither.
+/// The metadata of `e` as its ebuild is now: the md5-cache entry `cached`
+/// when its ebuild and eclass checksums match the tree, or else a fresh
+/// depcache entry. `None`: neither.
 fn current_metadata(
     e: &Ebuild,
     cached: &HashMap<String, String>,
 ) -> Option<HashMap<String, String>> {
-    let fresh = !cached.is_empty()
-        && cached.get("_md5_").is_none_or(|want| {
-            fs::read(e.path()).is_ok_and(|b| portage_util::hex_lower(&Md5::digest(&b)) == *want)
-        });
-    if fresh {
+    if !cached.is_empty() && fresh(e, cached) {
         return Some(cached.clone());
     }
     portage_repo::depcache_aux_metadata(&e.location, &e.category, &e.pf()).ok()
+}
+
+/// Whether the cache entry's ebuild and eclass checksums match the tree now.
+/// An entry without a checksum is trusted.
+fn fresh(e: &Ebuild, cached: &HashMap<String, String>) -> bool {
+    let Ok(ebuild) = fs::read(e.path()) else {
+        return cached.get("_md5_").is_none();
+    };
+    let ebuild_md5 = portage_util::hex_lower(&Md5::digest(&ebuild));
+    if cached.get("_md5_").is_some_and(|want| *want != ebuild_md5) {
+        return false;
+    }
+    let Some(eclasses) = cached
+        .get("_eclasses_")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    else {
+        return true;
+    };
+    // The shared validator checks the eclass list against the ebuild's
+    // current checksum, so an unchanged ebuild needs no second hash.
+    let text = format!("_md5_={ebuild_md5}\n_eclasses_={eclasses}\n");
+    let masters = portage_repo::md5_dict::repo_masters_for_location(&e.location);
+    portage_repo::md5_dict::entry_is_valid(&text, &e.path(), &e.location, &masters, false)
 }
 
 /// Whether nothing at all says what `e` fetches: its repository has neither a

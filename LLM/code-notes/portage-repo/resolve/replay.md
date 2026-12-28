@@ -46,3 +46,6 @@ Fail-fast replay of the best pass.
 
 ## fn replay_slot_conflicts (#761)
 - The parent entry's `source` is no longer copied into the conflict record (`SlotConflictParent::parent_source` was removed); the renderer reads the kind from the settled entries (Portage: `resolver/slot_collision.py`, `_prepare_conflict_msg_and_check_for_specificity`).
+
+## fn apply_replay_flips (per version)
+- `WalkReplay::flipped` holds the entries a change was needed on. `needed` is keyed by `cat/pkg` only, so without it every planned version of the package was flipped and an unneeded `=dev-libs/l-1 x` was asked (backlog #1418). When an earlier walk found the change, no entry is named and all are taken, as before.

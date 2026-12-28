@@ -42,7 +42,7 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn slot_conflict_handler_stops (#597)
 - Portage's `need_config_change` handler arm (`_emerge/depgraph.py:11849-11865`) with the loop break at `:12401-12418`. The handler is built once per pass, on that pass's slot conflicts, so the check runs once per pass and a stop is only ever caused by the pass that found the change.
 - Portage skips the arm when blocker conflicts are accepted: `--backtrack=0` together with any of `--buildpkgonly`, `--nodeps`, `--fetchonly` or `--fetch-all-uri` (`_accept_blocker_conflicts`, `:9302-9315`). Backlog #599 threaded the two fetch flags into `ResolveCtx`; `accept_blocker_conflicts` is the predicate and is inert whenever backtracking is on (its first conjunct), so no existing row moved.
-- Stop on the root pass: that pass is the report (`settled_with_backtracking` set, so the generic advice's `--backtrack=30` sentence stays out when it prints). Stop on a later pass: the loop breaks and the best-run pass with backtracking off follows, which drops the suggestion (quirk Q20: `need_display_problems()` is false for the stopped pass because the arm only returns True in the call that builds the handler). The final pass's own handler runs at assembly time on its own conflicts.
+- (Until 2026-12-28.) Stop on the root pass: that pass is the report (`settled_with_backtracking` set, so the generic advice's `--backtrack=30` sentence stays out when it prints). Stop on a later pass: the loop breaks and the best-run pass with backtracking off follows, which drops the suggestion (quirk Q20: `need_display_problems()` is false for the stopped pass because the arm only returns True in the call that builds the handler). The final pass's own handler runs at assembly time on its own conflicts.
 - Only conflicts the walk recorded are visible here. The residual installed-instance conflicts are added at assembly (`build_residual_slot_conflicts`), so a keeper like the cgp USE break (settles on the root pass) is explained by the assembly-time search, not by this stop.
 
 ## exit count (R6 #600: the printed count is Portage's `backtracked`)
@@ -72,6 +72,9 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn settle_removal_orphans (#844)
 - Last step of `resolve_once`, for the plain and the held result. Seeds are the complete-graph and blocker-retry seeds (the world); with none nobody is protected, as in `co_upgrade_request`. Removable orphans become `Uninstall` rows; a kept one makes the result carry `blocked_orphans` (the unresolved-block case) or fails with the refusal text. See `feedback/removal_orphans.md`.
 
+## fn backtrack_search_inner (#1216)
+- After `collect_feedback`, a `PassResult::rebuild_if_refusal` turns into `Error::Detail`; this is the `--backtrack=0` refusal of a needed `--rebuild-if-*` rebuild, printed by the CLI as rc 1 with the package and option.
+
 ## fn backtracking_resolve (#851)
 - After the older-owner retry: when the plan unmerges removable orphans because of a blocker owner (`removal_owners`), `alternative_owner_request` masks that owner version and the walk runs again; `alternative_owner_plan_ok` takes the new plan only when it unmerges nothing and the owner is not merged at all (an older version of the same owner is not an alternative: a plain dependency keeps its newest version and the consumers go, root `dpr848`). Owner decision 2026-11-29, charter property 3: an `||` arm that forces no unmerge beats one that does, even a later one (root `or848r`). Same step in `resolve_pubgrub_unstale`.
 
@@ -92,3 +95,18 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn backtrack_search_inner (#1236, kept instance never walked)
 - The direct slot-conflict solve can replace a merge row with a second instance that the walk recorded but never expanded, so nothing checked its dependencies: `x-1` needing `<z-2` was planned beside `z-2` with rc 0. With a search the mask on the loser makes the next pass walk `x-1`; at `--backtrack=0` there was no next pass. Portage walks both instances before it solves. `keeper_needs_walk` (only for a keeper whose plain dependency the plan contradicts; `||` groups are not looked at) asks for one feed pass with the loser masked. It is not a retry. The missed-update row for the loser is not printed, as with the search.
 
+## final re-pass report scan
+- The best-run re-pass calls `scan_reverse_dependencies` like every other pass. It had its own copy of the call, without `complete: ctx.complete || portage_complete` and without the build-time-only filter: under `-uD` an installed parent's broken `[-x]` was then not reported at all and the run ended rc 0 (backlog #1416).
+- Enforced pins are also filed as `dropped_pins`: no pass follows that could hold them, so what the plan breaks becomes a residual slot conflict. `residual_conflict_for_pin` skips the ones that still hold.
+
+## fn run_walked_pass
+2026-12-28 (opencode review 004, finding 1). A keeper of the direct slot-conflict solve that the walk recorded but never expanded is masked in and the pass is repeated, in the search loop and in the re-pass of the best run alike, until `keeper_needs_walk` is empty. Before, only the loop did it, and `--backtrack=0` used its own feed; an unsolvable keeper then came back with rc 0 and a plan whose dependencies did not hold.
+
+## slot_conflict_handler_stops
+2026-12-28, #1192: a stop on a later try is the report too. Before, as in Portage (Q20), the loop broke and a final pass from the best run followed, without the USE change just found.
+
+## fn resolve_with_held_pins (#1457)
+Tries `follow = true`, then `follow = false`. A plan that already failed is returned as it is: it merges nothing, so it breaks nobody. With `follow` the plan is taken only when it costs no other update (`hold_is_clean`); without it any sound plan is taken, because consistency (property 1) comes before newness (property 3).
+
+## fn next_try, replay_stops_search
+2026-12-28 (review of the split): a failed walk and a dead end did the same three steps (keep the parameters, stop at the cap, count only while a node is left); both call `next_try`. The two arms that end the search with `--autounmask-backtrack` off are one question, `replay_stops_search`. `PassDecision::into_params` replaces three matches.

@@ -59,7 +59,7 @@ Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
   foreground prints the raw line to stdout; an existing build log gets the
   line appended (a `.gz` path gets a new gzip member); the logger callback
   always receives `" {msg}"` (`append_emerge_log` writes
-  `/var/log/emerge.log`, best effort); background mode echoes through
+  `emerge.log`, see `emerge_log.md`, best effort); background mode echoes through
   `StatusDisplay::display_message_raw` only at `verbose_level >= 2`.
   A missing log path is filtered out before opening (prompt 1067), so
   background mode never falls back to stdout; the ENOENT/ESTALE fallback of

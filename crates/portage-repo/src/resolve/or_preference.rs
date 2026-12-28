@@ -2,6 +2,12 @@
 
 use crate::*;
 
+/// Whether `package.provided` satisfies the atom, so the atom drops out of a
+/// `||` arm like Portage's `dep_wordreduce` marks it satisfied.
+fn provided_atom(atom_str: &str, config: &portage_profile::Config) -> bool {
+    !atom_str.starts_with('!') && crate::pprovided_matches(atom_str, &config.package_provided)
+}
+
 /// Arguments of [`alternative_downgrade_demoted`].
 pub(crate) struct AlternativeDowngradeDemotedArgs<'a> {
     pub(crate) root: &'a Path,
@@ -52,6 +58,7 @@ pub(crate) fn downgrade_demoters(
         .filter_map(|a| {
             let at = parse_dep_atom(a, "or_preference")?;
             if at.blocker != portage_dep::Blocker::None
+                || provided_atom(a, config)
                 || (at.category == self_cp.1 && at.package == self_cp.2)
             {
                 return None;
@@ -195,6 +202,8 @@ pub(crate) struct DisjunctionPreferenceArgs<'a> {
     pub(crate) gate_queued: &'a [QueueItem],
     /// The package set the choice is judged against.
     pub(crate) view: OrView<'a>,
+    /// The binary availability the choice sees under `--usepkg`/`--usepkgonly`.
+    pub(crate) binaries: OrBinaries<'a>,
 }
 
 /// The single probe closure `use_reduce_flat_disjunctive` calls for every `||`
@@ -232,8 +241,20 @@ pub(crate) fn disjunction_preference(
         gate_entries,
         gate_queued,
         view,
+        binaries,
     } = args;
-    let probe = OrProbe { gate, root, config };
+    let filtered: Vec<String> = atoms
+        .iter()
+        .filter(|a| !provided_atom(a, config))
+        .cloned()
+        .collect();
+    let atoms: &[String] = &filtered;
+    let probe = OrProbe {
+        gate,
+        root,
+        config,
+        update,
+    };
     let constraints_for = |a: &str| -> &[String] {
         parse_dep_atom(a, "or_preference")
             .and_then(|at| constraints.get(&(at.category, at.package)))
@@ -252,12 +273,16 @@ pub(crate) fn disjunction_preference(
     // The drain-state approximation (see `atoms_all_in_graph`), built lazily for
     // self-naming atoms only.
     let mut queued_cps: Option<HashSet<(String, String)>> = None;
+    // Whether the owner's cp already has a merge-bound node in the graph.
+    let mut self_graphed: Option<bool> = None;
     for a in atoms {
         let self_naming = parse_dep_atom(a, "or_preference").is_some_and(|at| {
             at.blocker == portage_dep::Blocker::None
                 && at.category == self_cp.1
                 && at.package == self_cp.2
         });
+        // Once the owner is graphed, an atom on its cp that does not match a
+        // node is an ordinary dependency on another version, not a self loop.
         if self_naming
             && !view.cp_installed(root, a)
             && !atom_cp_present_in_graph(
@@ -274,6 +299,13 @@ pub(crate) fn disjunction_preference(
                         .collect()
                 }),
             )
+            && !*self_graphed.get_or_insert_with(|| {
+                gate_entries.iter().any(|e| {
+                    e.category == self_cp.1
+                        && e.package == self_cp.2
+                        && merge_bound_cpv(e).is_some()
+                })
+            })
         {
             all_available = false;
             circular = true;
@@ -282,7 +314,7 @@ pub(crate) fn disjunction_preference(
         let stripped = portage_dep::without_use(a);
         let extra_constraints = constraints_for(a);
         // USE settings never affect `||` preference evaluation at this stage.
-        let avail = view.satisfiable(gate, stripped, config, extra_constraints)
+        let avail = view.satisfiable(probe, stripped, extra_constraints, binaries)
             || root_deps_running_root
                 .is_some_and(|running_root| running_root_satisfies_atom(a, running_root, config));
         if !avail {
@@ -360,7 +392,7 @@ pub(crate) fn disjunction_preference(
         gate,
         view,
     }) {
-        return portage_use_reduce::AltPreference::Other;
+        return portage_use_reduce::AltPreference::OtherAvailable;
     }
     // Backtrack restart after a stranded walk: an alternative matching one of the
     // parent's recorded in-cycle children ranks `other`, breaking the cycle on re-walk.
@@ -385,7 +417,7 @@ pub(crate) fn disjunction_preference(
             })
         });
         if circular_hit {
-            return portage_use_reduce::AltPreference::Other;
+            return portage_use_reduce::AltPreference::OtherAvailable;
         }
     }
     if all_use_satisfied {
@@ -404,7 +436,7 @@ pub(crate) fn disjunction_preference(
     // sit in `use.mask` / `use.force`, demote to plain `other`; otherwise keep the
     // `unsat_use_in_graph` > `unsat_use_installed` > `unsat_use_non_installed` order.
     if !all_use_unmasked {
-        return portage_use_reduce::AltPreference::Other;
+        return portage_use_reduce::AltPreference::OtherAvailable;
     }
     if view.all_in_graph(atoms, entries, config, queued) {
         return portage_use_reduce::AltPreference::UnsatUseInGraph;
@@ -760,7 +792,12 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
         excluded,
         complete,
     } = args;
-    let probe = OrProbe { gate, root, config };
+    let probe = OrProbe {
+        gate,
+        root,
+        config,
+        update,
+    };
     struct Choice {
         id: usize,
         all_installed_slots: bool,
@@ -781,7 +818,17 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
     if alts.len() < 2 {
         return 0;
     }
-    let mut choices: Vec<Choice> = alts
+    let filtered: Vec<Vec<String>> = alts
+        .iter()
+        .map(|atoms| {
+            atoms
+                .iter()
+                .filter(|a| !provided_atom(a, config))
+                .cloned()
+                .collect()
+        })
+        .collect();
+    let mut choices: Vec<Choice> = filtered
         .iter()
         .enumerate()
         .map(|(id, atoms)| {
@@ -849,7 +896,7 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
                             set_args,
                             excluded,
                             complete,
-                            atoms: &alts[id2],
+                            atoms: &filtered[id2],
                             constraints,
                         }));
                 }
@@ -951,17 +998,6 @@ pub(crate) struct InstalledConsumerOrSelectionArgs<'a> {
     pub(crate) root_deps_running_root: Option<&'a Path>,
     pub(crate) gate: CategoryGate<'a>,
     pub(crate) view: OrView<'a>,
-    /// The `||` owner's `(category, package)` for the upgrade-preference
-    /// promotion: `None` pins it off (installed/PostMerge callers). `Some`
-    /// only on the merge-bound `Normal`-view path, with the caller's
-    /// already-resolved effective child depth and run flags.
-    pub(crate) want_parent: Option<(String, String)>,
-    pub(crate) want_depth: u32,
-    pub(crate) want_deep: Deep,
-    pub(crate) want_arg_atoms: &'a [String],
-    pub(crate) want_set_args: Option<&'a HashSet<String>>,
-    pub(crate) want_excluded: &'a [String],
-    pub(crate) want_complete: bool,
 }
 
 /// The atoms `dep_zapdeps` selects from each `||` group of an installed consumer's
@@ -982,13 +1018,6 @@ pub(crate) fn installed_consumer_or_selection(
         root_deps_running_root,
         gate,
         view,
-        want_parent,
-        want_depth,
-        want_deep,
-        want_arg_atoms,
-        want_set_args,
-        want_excluded,
-        want_complete,
     } = args;
     let no_constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
     let no_set_args: HashSet<String> = HashSet::new();
@@ -1012,16 +1041,15 @@ pub(crate) fn installed_consumer_or_selection(
                         queued: &[],
                         gate,
                         view,
-                        // Only the merge-bound leak path fills these in (see
-                        // rev_dep_or.rs); every other caller pins `None`.
-                        parent: want_parent.clone(),
-                        depth: want_depth,
-                        deep: want_deep,
+                        // No parent: no choice wants an update here.
+                        parent: None,
+                        depth: 0,
+                        deep: Deep::NotRequested,
                         update,
-                        arg_atoms: want_arg_atoms,
-                        set_args: want_set_args.unwrap_or(&no_set_args),
-                        excluded: want_excluded,
-                        complete: want_complete,
+                        arg_atoms: &[],
+                        set_args: &no_set_args,
+                        excluded: &[],
+                        complete: false,
                     })
                 },
             },
@@ -1041,6 +1069,7 @@ pub(crate) fn installed_consumer_or_selection(
                     gate_entries: entries,
                     gate_queued: &[],
                     view,
+                    binaries: OrBinaries::default(),
                 })
             },
         );
@@ -1050,4 +1079,39 @@ pub(crate) fn installed_consumer_or_selection(
         }
     }
     selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// A `package.provided` atom is satisfied and drops out of its arm: an
+    /// arm that is all provided ranks as installed, never unsatisfied.
+    #[test]
+    fn an_arm_satisfied_by_package_provided_ranks_installed() {
+        let config = portage_profile::Config {
+            package_provided: vec!["app/b-1".to_string()],
+            ..Default::default()
+        };
+        let atoms = ["app/b".to_string()];
+        let rank = disjunction_preference(DisjunctionPreferenceArgs {
+            config: &config,
+            root: Path::new("/nonexistent"),
+            entries: &[],
+            self_cp: &(false, "app".to_string(), "p".to_string()),
+            constraints: &HashMap::new(),
+            circular_dependency: &HashMap::new(),
+            root_deps_running_root: None,
+            atoms: &atoms,
+            queued: &[],
+            update: false,
+            gate: crate::test_gate(&[]),
+            gate_entries: &[],
+            gate_queued: &[],
+            view: OrView::Normal,
+            binaries: OrBinaries::default(),
+        });
+        assert_eq!(rank, portage_use_reduce::AltPreference::Installed);
+    }
 }

@@ -72,3 +72,6 @@ The counts and summary lines under the merge list, and the redisplay before a me
 
 ## fn show_resolution_header_with_counts
 - Backlog numbers removed from the comment (original text): The same notice with explicit backtrack counts: a non-`--pretend` run that aborts before any `GraphResult` exists (the top-level all-masked arm) prints it with zero restarts -- the argument dies on first dequeue, before any backtrack -- over the run's backtrack max. `pretend_abort` prints the header of a `--pretend` run that aborts there (Portage prints it with `-p` too, backlog #406); `pretend_changes` prints the header of a `--pretend` run whose resolve completed with autounmask changes (Portage's `_show_merge_list` before the change blocks, backlog #462).
+
+## fn show_pprovided_notice
+- #1281: names the innermost set that asked (`selected`, `system`), else `args`; a world entry also gets Portage's three remedies.

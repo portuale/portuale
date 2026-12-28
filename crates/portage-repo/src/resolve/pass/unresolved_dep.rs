@@ -21,6 +21,7 @@ pub(crate) struct RecordUnresolvedDepArgs<'a> {
     pub(crate) depth: u32,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
     pub(crate) atom: &'a Atom,
+    pub(crate) buildtime_hard: bool,
 }
 
 /// The values [`maybe_missing_dep_backtrack`] reads from its caller.
@@ -66,14 +67,16 @@ fn failing_parent_entry<'a>(state: &'a PassState, pc: &str, pp: &str) -> Option<
         })
 }
 
-/// Whether the unmet `atom` is an optional dependency: the installed parent
-/// records it in `DEPEND`/`BDEPEND` only, so it works without it.
+/// Whether the unmet `atom` is an optional dependency of a built parent: an
+/// installed parent records it in `DEPEND`/`BDEPEND` only, and a binary
+/// parent's build-time-only edge is optional too.
 // Portage: depgraph.py, _add_pkg_dep_string (optional build-time deps of a built package)
-fn unmet_build_time_dep_of_installed_parent(
+fn unmet_build_time_dep_of_built_parent(
     state: &PassState,
     ctx: &ResolveCtx<'_>,
     owner: &Option<(String, String)>,
     atom: &str,
+    buildtime_hard: bool,
 ) -> bool {
     let Some((pc, pp)) = owner else {
         return false;
@@ -81,11 +84,76 @@ fn unmet_build_time_dep_of_installed_parent(
     let Some(entry) = failing_parent_entry(state, pc, pp) else {
         return false;
     };
-    let PretendOutcome::AlreadyInstalled { version } = &entry.outcome else {
+    if let PretendOutcome::AlreadyInstalled { version } = &entry.outcome {
+        let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
+        return crate::installed_binding_is_build_time_only(
+            ctx.root,
+            &format!("{pc}/{pp}-{version}"),
+            bare,
+        );
+    }
+    entry.source == CandidateSource::Binary && buildtime_hard
+}
+
+/// The values [`parent_replaces_installed_child`] reads from its caller.
+pub(crate) struct ParentReplacesChildArgs<'a> {
+    pub(crate) outcome: &'a PretendOutcome,
+    pub(crate) key: &'a (String, String),
+    pub(crate) owner: Option<&'a (String, String)>,
+    pub(crate) atom_root: &'a Path,
+    pub(crate) item_targets_running_root: bool,
+    pub(crate) buildtime_hard: bool,
+    pub(crate) state: &'a PassState,
+}
+
+/// Whether a build-time dependency on an installed instance of its own
+/// package is satisfied before the merge that replaces it.
+// Portage: depgraph.py, _add_pkg (Replace Child)
+fn parent_replaces_installed_child(args: ParentReplacesChildArgs<'_>) -> bool {
+    let ParentReplacesChildArgs {
+        outcome,
+        key,
+        owner,
+        atom_root,
+        item_targets_running_root,
+        buildtime_hard,
+        state,
+    } = args;
+    if !buildtime_hard {
+        return false;
+    }
+    let PretendOutcome::AlreadyInstalled { version } = outcome else {
         return false;
     };
-    let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
-    crate::installed_binding_is_build_time_only(ctx.root, &format!("{pc}/{pp}-{version}"), bare)
+    let Some((pc, pp)) = owner else {
+        return false;
+    };
+    if (pc, pp) != (&key.0, &key.1) {
+        return false;
+    }
+    let Some(entry) = failing_parent_entry(state, pc, pp) else {
+        return false;
+    };
+    if merge_bound_version(&entry.outcome).is_none()
+        || entry.targets_running_root != item_targets_running_root
+    {
+        return false;
+    }
+    let (inst_slot, _) = read_vdb_slot(atom_root, &key.0, &key.1, version);
+    if entry.slot.as_deref() != Some(inst_slot.as_str()) {
+        return false;
+    }
+    let slot_key = (
+        key.0.clone(),
+        key.1.clone(),
+        inst_slot,
+        item_targets_running_root,
+    );
+    state
+        .resolved_slots
+        .get(&slot_key)
+        .and_then(|&idx| state.entries.get(idx))
+        .is_some_and(|e| merge_bound_version(&e.outcome).is_some())
 }
 
 /// Remember a missing-dep backtrack trigger for a dependency that matches
@@ -207,6 +275,7 @@ pub(crate) struct RecordInstalledSlotCollisionArgs<'a> {
     pub(crate) ctx: &'a ResolveCtx<'a>,
     pub(crate) config: &'a Config,
     pub(crate) current_atom: &'a str,
+    pub(crate) owner: Option<&'a (String, String)>,
 }
 
 /// Record the installed-vs-merge slot collision for an `AlreadyInstalled`
@@ -226,6 +295,7 @@ pub(crate) fn record_installed_slot_collision(
         ctx,
         config,
         current_atom,
+        owner,
     } = args;
     // An installed instance beside a merge-bound one in the same slot that this
     // atom rejects is a slot collision (Portage's `_package_tracker` holds both
@@ -285,6 +355,7 @@ pub(crate) fn record_installed_slot_collision(
                         // schedules the consumer); at `--backtrack=0` Portage's in-pass
                         // solver sees the conflict and withholds the update.
                         && !(ctx.backtrack_max > 0
+                            && !owner_is_merging_binary(&state.entries, owner)
                             && built_slot_operator_rebuild_trigger(current_atom, &existing_str))
             {
                 record_slot_conflict(
@@ -462,7 +533,7 @@ pub(crate) fn enqueue_installed_deps(args: EnqueueInstalledDepsArgs<'_>) -> Vec<
     let mut already_installed_deps: Vec<DepEdge> = Vec::new();
     if let PretendOutcome::AlreadyInstalled { version } = outcome
         && !ctx.nodeps
-        && ctx.deep.recurses_at(depth)
+        && ctx.deep.recurses_at(&key.0, depth)
     {
         state
             .installed_walked
@@ -519,7 +590,7 @@ pub(crate) fn enqueue_installed_deps(args: EnqueueInstalledDepsArgs<'_>) -> Vec<
                 category: &key.0,
                 package: &key.1,
                 version,
-                child_depth: depth + 1,
+                child_depth: child_depth(&key.0, depth),
             },
             &ctx.enqueue_options(),
             EnqueueSinks {
@@ -828,40 +899,13 @@ pub(crate) fn push_unresolved_entry(args: PushUnresolvedEntryArgs<'_>) {
         progress.bump_nodes();
     }
     state.entries.push(GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category: key.0,
-        package: key.1,
-        outcome,
-        blockers: Vec::new(),
-        slot: None,
-        sub_slot: None,
-        repo_name: None,
-        oldbest: Vec::new(),
-        use_flags_display: Vec::new(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
-        keyword_mask: None,
-        new_slot: false,
-        interactive: false,
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
-        required_by: Vec::new(),
-        source: CandidateSource::Ebuild,
-        provenance: VisibilityProvenance::default(),
         keyword_suggestion,
         use_suggestion,
         parent_use_suggestion,
         // The node carries its resolving root (Portage's `Package.root_config`).
         targets_running_root: item_targets_running_root,
-        remote_binary: false,
-        build_id: None,
-        build_time: None,
         deps: already_installed_deps,
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(key.0, key.1, outcome)
     });
 }
 
@@ -882,10 +926,26 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         depth,
         union_constraints,
         atom,
+        buildtime_hard,
     } = args;
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
-        && unmet_build_time_dep_of_installed_parent(state, ctx, owner, current_atom)
+        && unmet_build_time_dep_of_built_parent(state, ctx, owner, current_atom, buildtime_hard)
     {
+        // Nobody was answered yet: a package that really needs it still must be.
+        state
+            .visited_atoms
+            .remove(&visited_key(current_atom, item_targets_running_root));
+        return;
+    }
+    if parent_replaces_installed_child(ParentReplacesChildArgs {
+        outcome: &outcome,
+        key: &key,
+        owner: owner.as_ref(),
+        atom_root,
+        item_targets_running_root,
+        buildtime_hard,
+        state,
+    }) {
         return;
     }
     maybe_missing_dep_backtrack(MaybeMissingDepBacktrackArgs {
@@ -907,6 +967,7 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         ctx,
         config,
         current_atom,
+        owner: owner.as_ref(),
     });
     if dedup_repeat_visit(DedupRepeatVisitArgs {
         key: &key,

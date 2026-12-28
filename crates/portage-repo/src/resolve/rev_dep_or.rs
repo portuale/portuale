@@ -134,13 +134,6 @@ pub(crate) fn consumer_or_arms(args: ConsumerOrArmsArgs<'_>) -> Option<HashSet<S
             gate,
             view: OrView::PostMerge(&scan.post_merge),
             // PostMerge consumers never want an update (pinned).
-            want_parent: None,
-            want_depth: 0,
-            want_deep: Deep::NotRequested,
-            want_arg_atoms: &[],
-            want_set_args: None,
-            want_excluded: &[],
-            want_complete: false,
         },
     ))
 }
@@ -151,7 +144,6 @@ pub(crate) struct ConsumerOrDemotionsArgs<'a> {
     pub(crate) consumer: &'a InstalledPackage,
     pub(crate) depstr: &'a str,
     pub(crate) use_flags: &'a HashSet<String>,
-    pub(crate) leaked: Option<&'a HashSet<String>>,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) root: &'a Path,
     pub(crate) config: &'a portage_profile::Config,
@@ -161,8 +153,7 @@ pub(crate) struct ConsumerOrDemotionsArgs<'a> {
 /// The `||` arm texts of `depstr` that are no parent atoms of the consumer: the
 /// arms `dep_zapdeps` did not select, every arm when the `||` is not evaluated,
 /// and a selected arm of a complete-graph consumer that no installed package matches
-/// (Portage files it as initially unsatisfied, never as a parent atom). An arm that
-/// a sibling virtual's choice leaked stays.
+/// (Portage files it as initially unsatisfied, never as a parent atom).
 // Portage: depgraph.py, _complete_graph (initially_unsatisfied); dep_check.py, _expand_new_virtuals
 pub(crate) fn consumer_or_demotions(args: ConsumerOrDemotionsArgs<'_>) -> HashSet<String> {
     let ConsumerOrDemotionsArgs {
@@ -170,7 +161,6 @@ pub(crate) fn consumer_or_demotions(args: ConsumerOrDemotionsArgs<'_>) -> HashSe
         consumer,
         depstr,
         use_flags,
-        leaked,
         entries,
         root,
         config,
@@ -197,9 +187,6 @@ pub(crate) fn consumer_or_demotions(args: ConsumerOrDemotionsArgs<'_>) -> HashSe
     });
     let empty = HashSet::new();
     let mut demoted = split.arms_outside(selected.as_ref().unwrap_or(&empty));
-    if let Some(leaked) = leaked {
-        demoted.retain(|a| !leaked.contains(a));
-    }
     let walked = scan.installed_walked.contains_key(&(
         consumer.category.clone(),
         consumer.package.clone(),
@@ -207,7 +194,7 @@ pub(crate) fn consumer_or_demotions(args: ConsumerOrDemotionsArgs<'_>) -> HashSe
     ));
     if !walked && let Some(selected) = &selected {
         let arms = split.arms_outside(&HashSet::new());
-        for atom in selected.iter().chain(leaked.into_iter().flatten()) {
+        for atom in selected {
             let blocker = parse_dep_atom(atom, "rev_dep_or")
                 .is_none_or(|a| a.blocker != portage_dep::Blocker::None);
             // Only a dependency the graph leaves unsatisfied reaches the vdb test.
@@ -221,628 +208,6 @@ pub(crate) fn consumer_or_demotions(args: ConsumerOrDemotionsArgs<'_>) -> HashSe
         }
     }
     demoted
-}
-
-/// The values [`sibling_virtual_leaks`] reads from its caller.
-pub(crate) struct SiblingVirtualLeaksArgs<'a> {
-    pub(crate) scan: &'a OrScan<'a>,
-    pub(crate) deps: DepSource<'a>,
-    pub(crate) meta_memo: &'a mut MetaMemo,
-    pub(crate) in_scope: &'a dyn Fn(&InstalledPackage) -> bool,
-    /// The virtuals (`cat/pkg`) whose leaks the caller will read; a parent
-    /// that names none of them cannot change the answer.
-    pub(crate) wanted_virtuals: &'a HashSet<(String, String)>,
-    pub(crate) entries: &'a [GraphEntry],
-    pub(crate) root: &'a Path,
-    pub(crate) config: &'a portage_profile::Config,
-    pub(crate) gate: CategoryGate<'a>,
-}
-
-/// Per virtual instance, the atoms of its own dependency string a sibling leaked.
-pub(crate) type LeakMap = HashMap<(String, String, String), HashSet<String>>;
-
-/// What [`leak_one_parent`] collects: installed and merge-bound virtuals apart.
-#[derive(Default)]
-struct VirtualLeaks {
-    installed: LeakMap,
-    merge_bound: LeakMap,
-}
-
-/// Quirk Q19: Portage compares a virtual's child atoms with the atoms chosen in the
-/// same parent's disjunctive `dep_check` by identity, and interning makes atoms with
-/// one intern key one object. So a virtual keeps, as parent atoms, every atom of its
-/// own dependency string whose key equals an atom chosen by the parent's `||` groups
-/// or by a sibling virtual.
-// Portage: depgraph.py, _select_atoms_highest_available (chosen_atom_ids)
-pub(crate) fn sibling_virtual_leaks(args: SiblingVirtualLeaksArgs<'_>) -> LeakMap {
-    let SiblingVirtualLeaksArgs {
-        scan,
-        deps,
-        meta_memo,
-        in_scope,
-        wanted_virtuals,
-        entries,
-        root,
-        config,
-        gate,
-    } = args;
-    let cx = LeakCtx {
-        scan: Some(scan),
-        deps,
-        entries,
-        root,
-        config,
-        gate,
-        update: scan.update,
-        root_deps_running_root: scan.root_deps_running_root,
-        want_deep: Deep::NotRequested,
-        want_excluded: &[],
-        want_arg_atoms: &[],
-        want_set_args: None,
-        want_complete: false,
-        // Installed parents never thread the upgrade preference.
-        want_enabled: false,
-    };
-    // A parent is evaluated when the walk recursed into it, or a complete graph reaches it.
-    let installed = all_installed_packages(root);
-    let parents: Vec<&InstalledPackage> = installed
-        .iter()
-        .filter(|parent| {
-            let key = (
-                parent.category.clone(),
-                parent.package.clone(),
-                parent.version.clone(),
-            );
-            scan.installed_walked.contains_key(&key) || (scan.portage_complete && in_scope(parent))
-        })
-        .collect();
-    let mentions = virtual_mentions(deps, meta_memo, &parents);
-    let parents: Vec<&InstalledPackage> = parents
-        .into_iter()
-        .zip(mentions)
-        .filter(|(_, named)| {
-            (**named)
-                .as_ref()
-                .is_none_or(|cps| cps.iter().any(|cp| wanted_virtuals.contains(cp)))
-        })
-        .map(|(p, _)| p)
-        .collect();
-    // Each parent only adds to the leak maps, so the parents run on all cores
-    // and the maps are united.
-    let locals = crate::resolve::par::for_each_job(
-        &parents,
-        usize::MAX,
-        || (VirtualLeaks::default(), meta_memo.clone()),
-        |parent, (leaks, memo)| {
-            let parent_deps = consumer_deps(
-                deps,
-                memo,
-                &parent.category,
-                &parent.package,
-                &parent.version,
-            );
-            leak_one_parent(
-                &cx,
-                memo,
-                // The depgraph parses every parent's atoms with the package's own EAPI.
-                (
-                    &parent_deps,
-                    &read_vdb_string(
-                        root,
-                        &parent.category,
-                        &parent.package,
-                        &parent.version,
-                        "EAPI",
-                    ),
-                ),
-                &|split: &OrSplit| {
-                    consumer_or_arms(ConsumerOrArmsArgs {
-                        scan,
-                        consumer: parent,
-                        split,
-                        use_flags: &parent_deps.use_flags,
-                        entries,
-                        root,
-                        config,
-                        gate,
-                    })
-                    .unwrap_or_default()
-                },
-                leaks,
-            );
-        },
-    );
-    let mut leaks = VirtualLeaks::default();
-    for (part, memo) in locals {
-        for (mine, theirs) in [
-            (&mut leaks.installed, part.installed),
-            (&mut leaks.merge_bound, part.merge_bound),
-        ] {
-            for (key, atoms) in theirs {
-                mine.entry(key).or_default().extend(atoms);
-            }
-        }
-        meta_memo.extend(memo);
-    }
-    merge_bound_parents_leak(
-        &LeakCtx {
-            scan: Some(scan),
-            deps,
-            entries,
-            root,
-            config,
-            gate,
-            update: scan.update,
-            root_deps_running_root: scan.root_deps_running_root,
-            want_deep: Deep::NotRequested,
-            want_excluded: &[],
-            want_arg_atoms: &[],
-            want_set_args: None,
-            want_complete: false,
-            // Installed parents never thread the upgrade preference.
-            want_enabled: false,
-        },
-        meta_memo,
-        &mut leaks,
-    );
-    leaks.installed
-}
-
-/// Key of [`VIRTUAL_MENTIONS`]: the installed instance and what its dependency
-/// strings were read with.
-/// What [`mentioned_virtuals`] found, shared.
-type Mentions = std::sync::Arc<Option<Vec<(String, String)>>>;
-
-type MentionKey = (PathBuf, String, String, String, u8, Vec<String>);
-
-/// Per installed instance, the `cat/pkg` of every `virtual/` atom in its
-/// dependency strings; `None` when an atom did not parse (then the parent
-/// must be evaluated). The strings come from the vdb and the tree, which do
-/// not change during a run, so the answer holds across backtrack passes.
-static VIRTUAL_MENTIONS: std::sync::Mutex<Option<HashMap<MentionKey, Mentions>>> =
-    std::sync::Mutex::new(None);
-
-/// [`VIRTUAL_MENTIONS`] for each of `parents`, in order, reading the ones
-/// not yet known on all cores.
-fn virtual_mentions(
-    deps: DepSource<'_>,
-    meta_memo: &MetaMemo,
-    parents: &[&InstalledPackage],
-) -> Vec<Mentions> {
-    let key_of = |p: &InstalledPackage| -> MentionKey {
-        (
-            deps.root.to_path_buf(),
-            p.category.clone(),
-            p.package.clone(),
-            p.version.clone(),
-            u8::from(deps.dynamic_deps) | (u8::from(deps.ignore_built_slot_operator_deps) << 1),
-            deps.dep_keys.iter().map(|k| (*k).to_string()).collect(),
-        )
-    };
-    let lookup = |p: &InstalledPackage| {
-        VIRTUAL_MENTIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .and_then(|m| m.get(&key_of(p)).cloned())
-    };
-    let unknown: Vec<&InstalledPackage> = parents
-        .iter()
-        .copied()
-        .filter(|p| lookup(p).is_none())
-        .collect();
-    let computed = crate::resolve::par::for_each_job(
-        &unknown,
-        usize::MAX,
-        || (Vec::new(), meta_memo.clone()),
-        |p, (out, memo)| {
-            let d = consumer_deps(deps, memo, &p.category, &p.package, &p.version);
-            out.push((key_of(p), std::sync::Arc::new(mentioned_virtuals(&d))));
-        },
-    );
-    {
-        let mut guard = VIRTUAL_MENTIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let map = guard.get_or_insert_with(HashMap::new);
-        for (out, _) in computed {
-            map.extend(out);
-        }
-    }
-    parents
-        .iter()
-        .map(|p| lookup(p).unwrap_or_else(|| std::sync::Arc::new(None)))
-        .collect()
-}
-
-/// The `virtual/` packages named anywhere in `deps`, or `None` if one atom
-/// does not parse.
-fn mentioned_virtuals(deps: &ConsumerDeps) -> Option<Vec<(String, String)>> {
-    let mut cps = Vec::new();
-    for (_, depstr) in &deps.strings {
-        for token in depstr.split_whitespace().filter(|t| t.contains("virtual/")) {
-            let atom = parse_dep_atom(token, "rev_dep_or")?;
-            if atom.category == "virtual" {
-                cps.push((atom.category, atom.package));
-            }
-        }
-    }
-    cps.sort();
-    cps.dedup();
-    Some(cps)
-}
-
-/// The values [`merge_bound_virtual_leaks`] reads from its caller.
-pub(crate) struct MergeBoundVirtualLeaksArgs<'a> {
-    pub(crate) entries: &'a [GraphEntry],
-    pub(crate) root: &'a Path,
-    pub(crate) config: &'a portage_profile::Config,
-    pub(crate) gate: CategoryGate<'a>,
-    pub(crate) update: bool,
-    pub(crate) root_deps_running_root: Option<&'a Path>,
-    /// The run's `--deep` setting, `--exclude` atoms, top-level atoms plus
-    /// set members, and complete mode: the upgrade-preference promotion's
-    /// run flags (see `AlternativeWantUpdateArgs`).
-    pub(crate) deep: Deep,
-    pub(crate) excluded: &'a [String],
-    pub(crate) arg_atoms: &'a [String],
-    pub(crate) set_args: &'a HashSet<String>,
-    pub(crate) complete: bool,
-}
-
-/// Quirk Q19 for merge-bound virtuals: per merge-bound virtual, the atoms of its tree
-/// RDEPEND that a merge-bound parent's `||` pick or a merge-bound sibling virtual of
-/// the same EAPI leaked, beyond its own choice. An installed parent is not scanned.
-// Portage: depgraph.py, _select_atoms_highest_available (chosen_atom_ids)
-pub(crate) fn merge_bound_virtual_leaks(args: MergeBoundVirtualLeaksArgs<'_>) -> LeakMap {
-    let MergeBoundVirtualLeaksArgs {
-        entries,
-        root,
-        config,
-        gate,
-        update,
-        root_deps_running_root,
-        deep,
-        excluded,
-        arg_atoms,
-        set_args,
-        complete,
-    } = args;
-    let mut leaks = VirtualLeaks::default();
-    let deps = DepSource {
-        root,
-        gate,
-        dep_keys: &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"],
-        dynamic_deps: true,
-        ignore_built_slot_operator_deps: false,
-    };
-    merge_bound_parents_leak(
-        &LeakCtx {
-            scan: None,
-            deps,
-            entries,
-            root,
-            config,
-            gate,
-            update,
-            root_deps_running_root,
-            want_deep: deep,
-            want_excluded: excluded,
-            want_arg_atoms: arg_atoms,
-            want_set_args: Some(set_args),
-            want_complete: complete,
-            // Only this path threads the upgrade-preference promotion;
-            // the installed-parent path below pins it off.
-            want_enabled: true,
-        },
-        &mut HashMap::new(),
-        &mut leaks,
-    );
-    leaks.merge_bound
-}
-
-/// Every merge-bound parent's dep_check. A merge-bound parent is a graph node the walk
-/// expanded: its `||` is chosen in the normal view, its dependency strings are the tree's.
-fn merge_bound_parents_leak(cx: &LeakCtx<'_>, meta_memo: &mut MetaMemo, leaks: &mut VirtualLeaks) {
-    for entry in cx.entries {
-        let Some(version) = merge_bound_version(&entry.outcome) else {
-            continue;
-        };
-        let Some(meta) = live_metadata_for_installed(
-            cx.gate.repos,
-            cx.root,
-            &entry.category,
-            &entry.package,
-            version,
-        ) else {
-            continue;
-        };
-        let use_flags: HashSet<String> = entry
-            .use_flags_display
-            .iter()
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| f.clone())
-            .collect();
-        let parent_deps = ConsumerDeps {
-            use_flags,
-            strings: cx
-                .deps
-                .dep_keys
-                .iter()
-                .filter_map(|k| {
-                    meta.get(*k)
-                        .filter(|v| !v.trim().is_empty())
-                        .map(|v| ((*k).to_string(), v.clone()))
-                })
-                .collect(),
-        };
-        let cp = (entry.category.clone(), entry.package.clone());
-        leak_one_parent(
-            cx,
-            meta_memo,
-            (
-                &parent_deps,
-                meta.get("EAPI").map(String::as_str).unwrap_or_default(),
-            ),
-            &|split: &OrSplit| {
-                installed_consumer_or_selection(InstalledConsumerOrSelectionArgs {
-                    split,
-                    use_flags: &parent_deps.use_flags,
-                    consumer: &cp,
-                    config: cx.config,
-                    root: cx.root,
-                    entries: cx.entries,
-                    update: cx.update,
-                    root_deps_running_root: cx.root_deps_running_root,
-                    gate: cx.gate,
-                    view: OrView::Normal,
-                    // The merge-bound parent owns this `||`: thread the
-                    // upgrade preference only on the enabled path (the
-                    // exact walk depth is post-walk unknown; 1 is the
-                    // shallowest non-zero child depth, exact under
-                    // `--deep`, the only setting where it can fire).
-                    want_parent: cx.want_enabled.then(|| cp.clone()),
-                    want_depth: 1,
-                    want_deep: cx.want_deep,
-                    want_arg_atoms: cx.want_arg_atoms,
-                    want_set_args: cx.want_set_args,
-                    want_excluded: cx.want_excluded,
-                    want_complete: cx.want_complete,
-                })
-            },
-            leaks,
-        );
-    }
-}
-
-/// What [`leak_one_parent`] reads besides the parent.
-struct LeakCtx<'a> {
-    /// `None` when installed virtuals are not evaluated (they never leak into a
-    /// merge-bound one: their atoms carry no EAPI).
-    scan: Option<&'a OrScan<'a>>,
-    deps: DepSource<'a>,
-    entries: &'a [GraphEntry],
-    root: &'a Path,
-    config: &'a portage_profile::Config,
-    gate: CategoryGate<'a>,
-    update: bool,
-    root_deps_running_root: Option<&'a Path>,
-    /// The upgrade-preference promotion's run flags (see
-    /// `AlternativeWantUpdateArgs`). Read only when `want_enabled` is set.
-    want_deep: Deep,
-    want_excluded: &'a [String],
-    want_arg_atoms: &'a [String],
-    want_set_args: Option<&'a HashSet<String>>,
-    want_complete: bool,
-    /// Whether the merge-bound leak path threads the upgrade preference.
-    /// Installed parents pin it off.
-    want_enabled: bool,
-}
-
-/// An atom as Portage interns it here: its text and the EAPI it was parsed with,
-/// `None` for an installed virtual (`dep_check` passes no EAPI for one).
-type InternKey = (String, Option<String>);
-
-/// One virtual reached through a parent's disjunctive `dep_check`.
-struct LeakMember {
-    key: (String, String, String),
-    merge_bound: bool,
-    eapi: Option<String>,
-    atoms: HashSet<String>,
-    own: HashSet<String>,
-}
-
-/// One parent's disjunctive dep_check, one dependency key at a time. Only its `||`
-/// groups and virtual atoms share the call; `parent_picks` gives the atoms its own
-/// `||` groups choose.
-// Portage: depgraph.py, _queue_disjunctive_deps; dep_check.py, _expand_new_virtuals
-fn leak_one_parent(
-    cx: &LeakCtx<'_>,
-    meta_memo: &mut MetaMemo,
-    (parent_deps, parent_eapi): (&ConsumerDeps, &str),
-    parent_picks: &dyn Fn(&OrSplit) -> HashSet<String>,
-    leaks: &mut VirtualLeaks,
-) {
-    let LeakCtx { root, config, .. } = *cx;
-    let parent_eapi = Some(parent_eapi.to_string());
-    for (_key, depstr) in &parent_deps.strings {
-        if !depstr.contains("virtual/") {
-            continue;
-        }
-        let Some(split) = split_or_groups(depstr, &parent_deps.use_flags) else {
-            continue;
-        };
-        let is_virtual = |a: &String| {
-            parse_dep_atom(a, "rev_dep_or")
-                .is_some_and(|p| p.category == "virtual" && p.blocker == portage_dep::Blocker::None)
-        };
-        let picks: HashSet<String> = parent_picks(&split)
-            .into_iter()
-            .filter(|a| !split.plain_atoms().contains(a))
-            .collect();
-        let virtuals: Vec<String> = split
-            .plain_atoms()
-            .iter()
-            .filter(|a| is_virtual(a))
-            .chain(picks.iter().filter(|a| is_virtual(a)))
-            .cloned()
-            .collect();
-        if virtuals.is_empty() {
-            continue;
-        }
-        let mut chosen: HashSet<InternKey> = picks
-            .iter()
-            .map(|a| (a.clone(), parent_eapi.clone()))
-            .collect();
-        let mut members: Vec<LeakMember> = Vec::new();
-        for atom in &virtuals {
-            let member = merge_bound_member(cx, atom).or_else(|| {
-                let version = best_installed_matching(root, atom, config)?;
-                installed_member(cx, meta_memo, atom, &version)
-            });
-            if let Some(member) = member {
-                chosen.extend(member.own.iter().map(|a| (a.clone(), member.eapi.clone())));
-                members.push(member);
-            }
-        }
-        for m in members {
-            let leaked: HashSet<String> = m
-                .atoms
-                .iter()
-                .filter(|a| chosen.contains(&((*a).clone(), m.eapi.clone())))
-                .filter(|a| !(m.merge_bound && m.own.contains(*a)))
-                .cloned()
-                .collect();
-            if leaked.is_empty() {
-                continue;
-            }
-            let map = if m.merge_bound {
-                &mut leaks.merge_bound
-            } else {
-                &mut leaks.installed
-            };
-            map.entry(m.key).or_default().extend(leaked);
-        }
-    }
-}
-
-/// The installed virtual `atom` names, with what its own dep_check chooses. `None`
-/// when nothing evaluates it.
-fn installed_member(
-    cx: &LeakCtx<'_>,
-    meta_memo: &mut MetaMemo,
-    atom: &str,
-    version: &str,
-) -> Option<LeakMember> {
-    let scan = cx.scan?;
-    let parsed = parse_dep_atom(atom, "rev_dep_or")?;
-    let virt = InstalledPackage {
-        category: parsed.category.clone(),
-        package: parsed.package.clone(),
-        version: version.to_string(),
-        slot: String::new(),
-    };
-    let virt_deps = consumer_deps(
-        cx.deps,
-        meta_memo,
-        &virt.category,
-        &virt.package,
-        &virt.version,
-    );
-    // GLEP 37: a virtual contributes its RDEPEND whatever key the parent names it in.
-    let (_, virt_str) = virt_deps.strings.iter().find(|(k, _)| k == "RDEPEND")?;
-    let virt_split = split_or_groups(virt_str, &virt_deps.use_flags)?;
-    let atoms = flat_dep_atoms(virt_str, &virt_deps.use_flags)?;
-    let picks = consumer_or_arms(ConsumerOrArmsArgs {
-        scan,
-        consumer: &virt,
-        split: &virt_split,
-        use_flags: &virt_deps.use_flags,
-        entries: cx.entries,
-        root: cx.root,
-        config: cx.config,
-        gate: cx.gate,
-    })?;
-    let mut own = virt_split.plain_atoms().clone();
-    own.extend(picks);
-    Some(LeakMember {
-        key: (virt.category, virt.package, virt.version),
-        merge_bound: false,
-        eapi: None,
-        atoms,
-        own,
-    })
-}
-
-/// The merge-bound virtual `atom` names: its tree RDEPEND, parsed with its own EAPI,
-/// and the atoms its `||` groups choose in the walk's view.
-fn merge_bound_member(cx: &LeakCtx<'_>, atom: &str) -> Option<LeakMember> {
-    let (entry, version) = cx.entries.iter().find_map(|e| {
-        let v = merge_bound_version(&e.outcome)?;
-        let cand = format!(
-            // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
-            "{}/{}-{v}:{}",
-            e.category,
-            e.package,
-            e.slot.as_deref().unwrap_or("0")
-        );
-        portage_dep::match_from_list(atom, &[cand.as_str()])
-            .is_some_and(|m| !m.is_empty())
-            .then_some((e, v))
-    })?;
-    let meta = live_metadata_for_installed(
-        cx.gate.repos,
-        cx.root,
-        &entry.category,
-        &entry.package,
-        version,
-    )?;
-    let use_flags: HashSet<String> = entry
-        .use_flags_display
-        .iter()
-        .filter(|(_, on)| *on)
-        .map(|(f, _)| f.clone())
-        .collect();
-    let virt_str = meta.get("RDEPEND")?;
-    let virt_split = split_or_groups(virt_str, &use_flags)?;
-    let atoms = flat_dep_atoms(virt_str, &use_flags)?;
-    let mut own = virt_split.plain_atoms().clone();
-    own.extend(installed_consumer_or_selection(
-        InstalledConsumerOrSelectionArgs {
-            split: &virt_split,
-            use_flags: &use_flags,
-            consumer: &(entry.category.clone(), entry.package.clone()),
-            config: cx.config,
-            root: cx.root,
-            entries: cx.entries,
-            update: cx.update,
-            root_deps_running_root: cx.root_deps_running_root,
-            gate: cx.gate,
-            view: OrView::Normal,
-            // Same merge-bound path as the parent closure above (the
-            // virtual owns its own RDEPEND `||`).
-            want_parent: cx
-                .want_enabled
-                .then(|| (entry.category.clone(), entry.package.clone())),
-            want_depth: 1,
-            want_deep: cx.want_deep,
-            want_arg_atoms: cx.want_arg_atoms,
-            want_set_args: cx.want_set_args,
-            want_excluded: cx.want_excluded,
-            want_complete: cx.want_complete,
-        },
-    ));
-    Some(LeakMember {
-        key: (
-            entry.category.clone(),
-            entry.package.clone(),
-            version.clone(),
-        ),
-        merge_bound: true,
-        eapi: meta.get("EAPI").cloned(),
-        atoms,
-        own,
-    })
 }
 
 impl OrScan<'_> {
@@ -1216,6 +581,8 @@ pub(crate) fn virtual_expansion_seeds(
             package: &e.package,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         });
         // Pure-`||` virtuals only: a plain atom beside the group suppresses
         // Portage's expansion (S0 `probe572_mixed.py`).
@@ -1445,16 +812,35 @@ pub(crate) fn expand_new_style_virtual_arm(
     if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
         return None;
     }
-    let version = best_installed_matching(root, atom, config)?;
-    let ebuilds: Vec<_> = gate
+    let installed = best_installed_matching(root, atom, config);
+    let plain_atom = portage_dep::without_use(atom);
+    let ebuilds: Vec<Candidate> = gate
         .repo_candidates(&parsed.category, &parsed.package)
         .map(|cs| {
             cs.iter()
                 .filter(|c| c.source == CandidateSource::Ebuild)
+                .filter(|c| {
+                    let candidate = c.match_str(&parsed.category, &parsed.package);
+                    portage_dep::match_from_list(plain_atom, &[candidate.as_str()])
+                        .is_some_and(|matched| !matched.is_empty())
+                })
+                .filter(|c| {
+                    installed.as_ref() == Some(&c.version)
+                        || is_visible(c, &parsed.category, &parsed.package, config)
+                })
                 .cloned()
                 .collect()
         })
         .unwrap_or_default();
+    let Some(version) = installed else {
+        return expand_uninstalled_virtual_arm(ExpandUninstalledVirtualArmArgs {
+            parsed: &parsed,
+            ebuilds: &ebuilds,
+            config,
+            root,
+            gate,
+        });
+    };
     // The installed version must still have a tree ebuild to evaluate.
     // Corner (a) of installed version with no tree ebuild but other
     // tree versions present stays off (bare arm), same as the earlier cut.
@@ -1516,6 +902,8 @@ pub(crate) fn expand_new_style_virtual_arm(
             package: &parsed.package,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         });
         let Some(split) = split_or_groups(rdepend, &use_flags) else {
             continue;
@@ -1534,6 +922,77 @@ pub(crate) fn expand_new_style_virtual_arm(
             continue;
         }
         let mut conjunction = members;
+        conjunction.push(format!(
+            "={}/{}-{}",
+            parsed.category, parsed.package, cand.version
+        ));
+        out.push(conjunction);
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// Arguments of [`expand_uninstalled_virtual_arm`].
+struct ExpandUninstalledVirtualArmArgs<'a> {
+    parsed: &'a portage_dep::Atom,
+    ebuilds: &'a [Candidate],
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    gate: CategoryGate<'a>,
+}
+
+/// A new-style virtual that is not installed still expands to one conjunction
+/// per matching visible tree version: that version's RDEPEND plus its exact
+/// `=virtual/...` pin (Portage `_expand_new_virtuals`).
+fn expand_uninstalled_virtual_arm(
+    args: ExpandUninstalledVirtualArmArgs<'_>,
+) -> Option<Vec<Vec<String>>> {
+    let ExpandUninstalledVirtualArmArgs {
+        parsed,
+        ebuilds,
+        config,
+        root,
+        gate,
+    } = args;
+    let mut cands: Vec<&Candidate> = ebuilds.iter().collect();
+    if cands.is_empty() {
+        return None;
+    }
+    // Portage's descending-version order (`matches.reverse()`).
+    cands.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
+    let mut out = Vec::new();
+    for cand in cands {
+        let Some(live) = live_metadata_for_installed(
+            gate.repos,
+            root,
+            &parsed.category,
+            &parsed.package,
+            &cand.version,
+        ) else {
+            continue;
+        };
+        let rdepend = live.get("RDEPEND").map(String::as_str).unwrap_or("");
+        let cand_str = cand.match_str(&parsed.category, &parsed.package);
+        let use_flags = effective_use_flags_uncached(EffectiveUseFlagsUncachedArgs {
+            config,
+            iuse: live.get("IUSE").map(String::as_str).unwrap_or_default(),
+            keywords: &cand.keywords,
+            candidate_str: &cand_str,
+            build_id: cand.build_id.as_deref(),
+            category: &parsed.category,
+            package: &parsed.package,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
+        });
+        let rd_tokens: Vec<String> = rdepend.split_whitespace().map(String::from).collect();
+        let Ok(mut conjunction) = portage_use_reduce::use_reduce_structured(
+            &rd_tokens,
+            &use_flags,
+            portage_use_reduce::MatchMode::Normal,
+        ) else {
+            continue;
+        };
         conjunction.push(format!(
             "={}/{}-{}",
             parsed.category, parsed.package, cand.version
@@ -1820,6 +1279,8 @@ fn expand_single_version_virtual_arm(
         package: &parsed.package,
         eapi: &cand.eapi,
         masked_use: &cand.masked_use,
+        restrict: &cand.restrict,
+        properties: &cand.properties,
     });
     let split = split_or_groups(rdepend, &use_flags)?;
     if !virtual_rdepend_is_expandable(&split) {
@@ -1867,12 +1328,13 @@ pub(crate) struct ExpandConsumerVirtualArmsArgs<'a> {
 }
 
 /// Rewrite a merge-bound consumer's dep-string tokens before `||` deferral:
-/// every bare arm of a top-level `||` group that names an installed
-/// new-style virtual expands to its per-version conjunctions (see
+/// every bare arm of a top-level `||` group that names a new-style virtual
+/// expands to its per-version conjunctions (see
 /// [`expand_new_style_virtual_arm`]), spliced as sibling arms of the
-/// consumer's group. Arms inside a nested `||` stay verbatim (that shape is
-/// a documented cut); everything else is copied unchanged, so graphs without
-/// a nested-virtual expansion come out byte-identical.
+/// consumer's group; a plain virtual atom outside a `||` group becomes the
+/// exact pin of its ranked slot choice ([`ranked_plain_virtual_pin`]). Arms
+/// inside a nested `||` stay verbatim (that shape is a documented cut);
+/// everything else is copied unchanged.
 // Portage: dep_check.py, _expand_new_virtuals.
 pub(crate) fn expand_consumer_virtual_arms(args: ExpandConsumerVirtualArmsArgs<'_>) -> Vec<String> {
     let ExpandConsumerVirtualArmsArgs {
@@ -1905,9 +1367,10 @@ struct Expander<'a> {
 }
 
 /// One token-sequence pass: `arm_position` marks the direct arms of an `||`
-/// group body, the only positions Portage expands. `||`, plain groups and
-/// `flag?` conditionals recurse (the deferral split evaluates conditionals
-/// afterwards); a nested `||` copies verbatim with its cut shape.
+/// group body. Plain atoms outside a group rank their virtual slot first;
+/// `||`, plain groups and `flag?` conditionals recurse (the deferral split
+/// evaluates conditionals afterwards); a nested `||` copies verbatim with its
+/// cut shape.
 fn expand_seq_into(seq: &[String], arm_position: bool, ex: &Expander<'_>, out: &mut Vec<String>) {
     let mut i = 0;
     while i < seq.len() {
@@ -1948,6 +1411,9 @@ fn expand_seq_into(seq: &[String], arm_position: bool, ex: &Expander<'_>, out: &
                 out.push(")".to_string());
             }
             i += 1;
+        } else if !arm_position && let Some(pin) = ranked_plain_virtual_pin(ex, tok) {
+            out.push(pin);
+            i += 1;
         } else {
             out.push(tok.clone());
             i += 1;
@@ -1987,49 +1453,137 @@ impl Expander<'_> {
     }
 }
 
+/// One choice per distinct (slot, sub_slot): the descending-version
+/// conjunctions collapse to the highest version in each slot.
+fn per_slot_virtual_choices(
+    ex: &Expander<'_>,
+    parsed: &portage_dep::Atom,
+    conjunctions: &[Vec<String>],
+) -> Vec<(String, Vec<String>)> {
+    let Ok(ebuilds) = ex.gate.repo_candidates(&parsed.category, &parsed.package) else {
+        return Vec::new();
+    };
+    let pin_prefix = format!("={}/{}", parsed.category, parsed.package);
+    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
+    let mut choices = Vec::new();
+    for conj in conjunctions {
+        let Some(version) = conj
+            .last()
+            .and_then(|last| last.strip_prefix(&pin_prefix))
+            .and_then(|rest| rest.strip_prefix('-'))
+        else {
+            continue;
+        };
+        let Some(candidate) = ebuilds.iter().find(|c| c.version == version) else {
+            continue;
+        };
+        if seen_slots.insert((candidate.slot.clone(), candidate.sub_slot.clone())) {
+            choices.push((version.to_string(), conj.clone()));
+        }
+    }
+    choices
+}
+
+/// Rank the per-slot virtual choices and return the flat atoms of the winner.
+fn chosen_virtual_atoms(
+    ex: &Expander<'_>,
+    choices: &[(String, Vec<String>)],
+) -> Option<Vec<String>> {
+    let mut tokens = vec!["||".to_string(), "(".to_string()];
+    for (_, conjunction) in choices {
+        tokens.push("(".to_string());
+        tokens.extend(conjunction.iter().cloned());
+        tokens.push(")".to_string());
+    }
+    tokens.push(")".to_string());
+    let empty_constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let empty_circular: HashMap<RootCp, Vec<CircularDepChild>> = HashMap::new();
+    let self_node: RootCp = (false, ex.consumer.0.clone(), ex.consumer.1.clone());
+    let no_use: HashSet<String> = HashSet::new();
+    portage_use_reduce::use_reduce_flat_disjunctive(
+        portage_use_reduce::UseReduceFlatDisjunctiveArgs {
+            tokens: &tokens,
+            uselist: &no_use,
+            mode: portage_use_reduce::MatchMode::Normal,
+            empty_groups_always_true: false,
+            tie_break: &mut |_| 0,
+        },
+        &mut |atoms: &[String]| {
+            disjunction_preference(DisjunctionPreferenceArgs {
+                config: ex.config,
+                root: ex.root,
+                entries: &[],
+                self_cp: &self_node,
+                constraints: &empty_constraints,
+                circular_dependency: &empty_circular,
+                root_deps_running_root: None,
+                atoms,
+                queued: &[],
+                update: false,
+                gate: ex.gate,
+                gate_entries: &[],
+                gate_queued: &[],
+                view: OrView::Normal,
+                binaries: OrBinaries::default(),
+            })
+        },
+    )
+    .ok()
+}
+
+/// The exact pin a plain `virtual/` dependency atom resolves to when the ranked
+/// version differs from the bare atom's own choice; `None` keeps the atom.
+///
+/// Only the chosen version is emitted: the virtual package's own walk supplies
+/// its RDEPEND as before, preserving the dependency chain. `--update` keeps the
+/// atom so the normal upgrade selection decides.
+// Portage: dep_check.py, _expand_new_virtuals
+fn ranked_plain_virtual_pin(ex: &Expander<'_>, tok: &str) -> Option<String> {
+    if ex.update {
+        return None;
+    }
+    let parsed = parse_dep_atom(tok, "virtual_arm_expansion")?;
+    if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
+        return None;
+    }
+    // The ranking does not look at USE, so it must not decide for such an atom.
+    if parsed
+        .use_deps
+        .as_ref()
+        .is_some_and(|deps| !deps.is_empty())
+    {
+        return None;
+    }
+    let conjunctions = ex.expand_arm(tok)?;
+    let choices = per_slot_virtual_choices(ex, &parsed, &conjunctions);
+    if choices.len() < 2 {
+        return None;
+    }
+    let flat = chosen_virtual_atoms(ex, &choices)?;
+    let pin_prefix = format!("={}/{}", parsed.category, parsed.package);
+    let winner = choices
+        .iter()
+        .find(|(version, _)| {
+            let pin = format!("{pin_prefix}-{version}");
+            flat.iter().any(|atom| atom == &pin)
+        })?
+        .0
+        .as_str();
+    let highest = choices.first()?.0.as_str();
+    if winner == highest
+        || best_installed_matching(ex.root, tok, ex.config).as_deref() == Some(winner)
+    {
+        return None;
+    }
+    // Keep the slot, slot operator and repository the dependency asked for.
+    let suffix = tok.find(':').map_or("", |at| &tok[at..]);
+    Some(format!("{pin_prefix}-{winner}{suffix}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
-
-    fn deps_of(strings: &[&str]) -> ConsumerDeps {
-        ConsumerDeps {
-            use_flags: HashSet::new(),
-            strings: strings
-                .iter()
-                .map(|s| ("RDEPEND".to_string(), (*s).to_string()))
-                .collect(),
-        }
-    }
-
-    /// The parent pre-filter (backlog's sibling): every `virtual/` atom
-    /// counts, under a USE group, an `||` group, a blocker, a version
-    /// operator or a slot, and a string without one names nothing.
-    #[test]
-    fn mentioned_virtuals_finds_every_virtual_atom_however_it_is_wrapped() {
-        let d = deps_of(&[
-            "foo? ( >=virtual/jdk-1.8:* ) || ( virtual/a:0= dev-libs/x ) !virtual/b dev-libs/y[z(+)]",
-        ]);
-        assert_eq!(
-            mentioned_virtuals(&d),
-            Some(
-                ["a", "b", "jdk"]
-                    .iter()
-                    .map(|p| ("virtual".to_string(), (*p).to_string()))
-                    .collect()
-            )
-        );
-        assert_eq!(
-            mentioned_virtuals(&deps_of(&["dev-libs/x dev-libs/y"])),
-            Some(vec![])
-        );
-    }
-
-    /// An atom that does not parse is "unknown", so the parent is evaluated.
-    #[test]
-    fn mentioned_virtuals_is_unknown_for_an_unparseable_atom() {
-        assert_eq!(mentioned_virtuals(&deps_of(&["virtual/"])), None);
-    }
 
     fn split_of(depstr: &str) -> Option<OrSplit> {
         split_or_groups(depstr, &HashSet::from(["amd64".to_string()]))

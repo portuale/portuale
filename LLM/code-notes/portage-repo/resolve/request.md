@@ -32,7 +32,7 @@ A resolve request: the atoms and the emerge options.
 - Portage `y_or_n`, default `"y"`.
 
 ## field rebuild_if_unbuilt / rebuild_if_new_rev / rebuild_if_new_ver
-- Portage `true_y_or_n`, all OFF by default; see `rebuild_if_entries`.
+- Portage `true_y_or_n`, all OFF by default; see `rebuild_if_restart_parents` / `rebuild_if_closure_parents`.
 
 ## field rebuild_exclude / rebuild_ignore
 - Same repeatable atom-list shape as `--exclude`.

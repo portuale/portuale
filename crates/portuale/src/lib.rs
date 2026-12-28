@@ -24,6 +24,7 @@ mod elog;
 mod embedded_runtime;
 mod emerge_build;
 mod emerge_getbinpkg;
+pub mod env_d;
 mod env_update;
 mod error;
 mod events;
@@ -194,13 +195,15 @@ fn run_mrg(args: &[String]) -> ExitCode {
 }
 
 fn dispatch(applet: Applet, args: &[String]) -> ExitCode {
-    match applet {
+    let code = match applet {
         Applet::Emerge => run_emerge(args),
         Applet::Ebuild => run_ebuild(args),
         Applet::Mrg => run_mrg(args),
         Applet::Vdb => vdb_cmd::run(args),
         Applet::Portageq => portageq::run(args),
-    }
+    };
+    elog::flush_echo_summary(&color::Colorizer::new(color::resolve_havecolor(None)));
+    code
 }
 
 /// The Rust runtime ignores SIGPIPE, so `portuale ... | head` would make the

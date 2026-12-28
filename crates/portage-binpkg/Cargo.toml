@@ -10,6 +10,8 @@ rust-version.workspace = true
 # Every compression and digest crate is pure Rust, so the musl-static story
 # is untouched.
 [dependencies]
+# Private scratch directories for unpacking.
+tempfile = "3"
 portage-util = { path = "../portage-util" }
 portage-dep = { path = "../portage-dep" }
 portage-repo = { path = "../portage-repo" }

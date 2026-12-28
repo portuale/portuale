@@ -75,31 +75,86 @@ pub(crate) fn echo_logfile_for(t_dir: &Path) -> Option<String> {
     None
 }
 
-/// The `PORTAGE_ELOG_*` values of the loaded configuration, kept for the
-/// whole run like [`CONFIGURED_LOGDIR`].
-static CONFIGURED_SETTINGS: std::sync::OnceLock<HashMap<String, String>> =
-    std::sync::OnceLock::new();
+/// The `PORTAGE_ELOG_*` values of the loaded configuration plus the
+/// per-package settings source, kept for the whole run like
+/// [`CONFIGURED_LOGDIR`].
+struct ConfiguredElog {
+    settings: HashMap<String, String>,
+    package_env_vars: Vec<(String, Vec<(String, String)>)>,
+}
+
+static CONFIGURED_ELOG: std::sync::OnceLock<ConfiguredElog> = std::sync::OnceLock::new();
 
 /// Remembers what a loaded configuration says about logs: the log directory
-/// and the `PORTAGE_ELOG_*` variables. The first call wins.
+/// and the `PORTAGE_ELOG_*` variables, plus the `package.env` settings source.
+/// The first call wins.
 pub(crate) fn set_configured(root: &Path, config: &portage_profile::Config) {
     set_configured_logdir(root, config.logdir.as_deref());
-    let _ = CONFIGURED_SETTINGS.set(
-        config
+    let _ = CONFIGURED_ELOG.set(ConfiguredElog {
+        settings: config
             .other_vars
             .iter()
             .filter(|(name, _)| name.starts_with("PORTAGE_ELOG_"))
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
-    );
+        package_env_vars: config.package_env_vars.clone(),
+    });
 }
 
-/// A `PORTAGE_ELOG_*` variable: the calling environment, else the profile
-/// and `make.conf`.
+thread_local! {
+    /// Per-package `PORTAGE_ELOG_*` scalar overrides while one package's
+    /// elog is processed, matching Portage's `configdict["pkg"]` layer.
+    static PACKAGE_SETTINGS: std::cell::RefCell<Option<HashMap<String, String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Restores the previous thread-local package settings on drop.
+struct PackageSettingsGuard(Option<HashMap<String, String>>);
+
+impl Drop for PackageSettingsGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        PACKAGE_SETTINGS.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+fn with_package_settings<R>(settings: HashMap<String, String>, f: impl FnOnce() -> R) -> R {
+    if settings.is_empty() {
+        return f();
+    }
+    let previous = PACKAGE_SETTINGS.with(|cell| cell.replace(Some(settings)));
+    let _guard = PackageSettingsGuard(previous);
+    f()
+}
+
+/// The `PORTAGE_ELOG_*` values matched from `package.env` for `cpv_slot`.
+fn package_elog_settings(cpv_slot: Option<&str>) -> HashMap<String, String> {
+    let (Some(cpv_slot), Some(configured)) = (cpv_slot, CONFIGURED_ELOG.get()) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for (atom, vars) in &configured.package_env_vars {
+        if !portage_dep::match_from_list(atom, &[cpv_slot]).is_some_and(|m| !m.is_empty()) {
+            continue;
+        }
+        for (key, value) in vars {
+            if key.starts_with("PORTAGE_ELOG_") {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A `PORTAGE_ELOG_*` variable: the calling environment, else this package's
+/// `package.env` value, else the profile and `make.conf`.
 fn setting(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .or_else(|| CONFIGURED_SETTINGS.get()?.get(name).cloned())
+    if let Ok(value) = std::env::var(name) {
+        return Some(value);
+    }
+    PACKAGE_SETTINGS
+        .with(|cell| cell.borrow().as_ref().and_then(|m| m.get(name).cloned()))
+        .or_else(|| CONFIGURED_ELOG.get()?.settings.get(name).cloned())
 }
 
 fn elog_system_tokens() -> Vec<String> {
@@ -255,6 +310,20 @@ fn set_configured_logdir(root: &Path, config_logdir: Option<&str>) {
     let _ = CONFIGURED_LOGDIR.set(dir);
 }
 
+/// Names of the variables that choose the log directory.
+const LOGDIR_VARS: [&str; 3] = ["PORTUALE_LOGDIR", "PORTAGE_LOGDIR", "PORT_LOGDIR"];
+
+/// For a run without a loaded configuration: logs go below `root` unless the
+/// environment names a directory.
+pub(crate) fn log_below(root: &Path) {
+    if LOGDIR_VARS
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+    {
+        set_configured_logdir(root, None);
+    }
+}
+
 /// The log directory when it is known without a root: the one the loaded
 /// configuration chose, else the first of `PORTUALE_LOGDIR`, `PORTAGE_LOGDIR`
 /// and `PORT_LOGDIR` set in the environment; `None` when none is set or the
@@ -263,7 +332,7 @@ pub(crate) fn known_logdir() -> Option<PathBuf> {
     if let Some(configured) = CONFIGURED_LOGDIR.get() {
         return configured.clone();
     }
-    ["PORTUALE_LOGDIR", "PORTAGE_LOGDIR", "PORT_LOGDIR"]
+    LOGDIR_VARS
         .iter()
         .find_map(std::env::var_os)
         .map(PathBuf::from)
@@ -1131,34 +1200,89 @@ pub fn save_modules_process(
     Ok(written)
 }
 
+/// One package in [`ProcessBatchArgs::items`].
+#[derive(Clone)]
+pub struct ElogTarget {
+    /// `cat/pkg-ver`.
+    pub cpv: String,
+    /// That package's `${T}`.
+    pub t_dir: PathBuf,
+    /// `cat/pkg-ver:slot/sub` for matching `package.env`, when known.
+    pub cpv_slot: Option<String>,
+}
+
+impl ElogTarget {
+    pub fn new(
+        cpv: impl Into<String>,
+        t_dir: impl Into<PathBuf>,
+        cpv_slot: Option<String>,
+    ) -> Self {
+        Self {
+            cpv: cpv.into(),
+            t_dir: t_dir.into(),
+            cpv_slot,
+        }
+    }
+}
+
 /// Arguments of [`process_batch`].
 pub struct ProcessBatchArgs<'a> {
     pub logdir: &'a Path,
     pub root_display: &'a str,
-    pub items: &'a [(String, PathBuf)],
+    pub items: &'a [ElogTarget],
     pub phases: Option<&'a [&'a str]>,
-    pub color: &'a Colorizer,
     pub split_elog: bool,
 }
 
-/// `elog_process` over packages that just merged or unmerged. Each item
-/// is `(cpv, t_dir)` with that package's `${T}`. `phases` restricts the
-/// files read: `None` after a merge, `Some(&["prerm", "postrm"])` for an
-/// unmerge. `root_display` is the `ROOT` string for the `echo` header.
-/// Portage: elog_process.
+/// Arguments of [`process_target`].
+struct ProcessTargetArgs<'a> {
+    logdir: &'a Path,
+    root_display: &'a str,
+    target: &'a ElogTarget,
+    phases: Option<&'a [&'a str]>,
+    split_elog: bool,
+}
+
+/// `elog_process` over packages that just merged or unmerged. Each item is
+/// an [`ElogTarget`] carrying its `${T}` and `package.env` identity.
+/// `phases` restricts the files read: `None` after a merge,
+/// `Some(&["prerm", "postrm"])` for an unmerge. `root_display` is the `ROOT`
+/// string for the `echo` header. Portage: elog_process.
 ///
-/// `save` / `save_summary` run immediately per package; `echo` accumulates
-/// for the call and prints at its end; `mail` sends immediately per
-/// package; `mail_summary` accumulates and sends once at process exit.
-/// A no-op when no module is enabled or nothing has messages.
-/// `split_elog` is the `split-elog` feature token.
+/// `save` / `save_summary` run immediately per package; `echo` queues its
+/// block for [`flush_echo_summary`]; `mail` sends immediately per package;
+/// `mail_summary` accumulates and sends once at process exit. A no-op when
+/// no module is enabled or nothing has messages. `split_elog` is the
+/// `split-elog` feature token.
 pub fn process_batch(args: ProcessBatchArgs<'_>) {
     let ProcessBatchArgs {
         logdir,
         root_display,
         items,
         phases,
-        color,
+        split_elog,
+    } = args;
+    for target in items {
+        let overrides = package_elog_settings(target.cpv_slot.as_deref());
+        with_package_settings(overrides, || {
+            process_target(ProcessTargetArgs {
+                logdir,
+                root_display,
+                target,
+                phases,
+                split_elog,
+            });
+        });
+    }
+}
+
+/// Runs one target's elog module dispatch under its settings guard.
+fn process_target(args: ProcessTargetArgs<'_>) {
+    let ProcessTargetArgs {
+        logdir,
+        root_display,
+        target,
+        phases,
         split_elog,
     } = args;
     let echo = echo_enabled();
@@ -1173,33 +1297,49 @@ pub fn process_batch(args: ProcessBatchArgs<'_>) {
     if !(echo || save_any) {
         return;
     }
-    let mut packages = Vec::new();
-    for (cpv, t_dir) in items {
-        if save_any {
-            let all = match phases {
-                Some(p) => collect_all_phases(t_dir, p),
-                None => collect_all(t_dir),
-            };
-            if !all.is_empty() {
-                match save_modules_process(logdir, cpv, &all, split_elog) {
-                    Ok(_) => {}
-                    Err(e) => eprintln!("elog: {e}"),
-                }
-            }
-        }
-        if echo {
-            let messages = collect(t_dir, phases);
-            if !messages.is_empty() {
-                packages.push(ElogPackage {
-                    cpv: cpv.clone(),
-                    root: root_display.to_string(),
-                    logfile: echo_logfile_for(t_dir),
-                    messages,
-                });
-            }
+    let t_dir = &target.t_dir;
+    if save_any {
+        let all = match phases {
+            Some(p) => collect_all_phases(t_dir, p),
+            None => collect_all(t_dir),
+        };
+        if !all.is_empty()
+            && let Err(e) = save_modules_process(logdir, &target.cpv, &all, split_elog)
+        {
+            eprintln!("elog: {e}");
         }
     }
     if echo {
+        let messages = collect(t_dir, phases);
+        if !messages.is_empty() {
+            queue_echo_package(ElogPackage {
+                cpv: target.cpv.clone(),
+                root: root_display.to_string(),
+                logfile: echo_logfile_for(t_dir),
+                messages,
+            });
+        }
+    }
+}
+
+/// The accumulated `echo` blocks, printed by [`flush_echo_summary`] at the
+/// end of the run (`mod_echo._finalize`).
+static ECHO_QUEUE: std::sync::Mutex<Vec<ElogPackage>> = std::sync::Mutex::new(Vec::new());
+
+/// Queues one package's `echo` block for the end-of-run flush.
+pub(crate) fn queue_echo_package(package: ElogPackage) {
+    if let Ok(mut queue) = ECHO_QUEUE.lock() {
+        queue.push(package);
+    }
+}
+
+/// Prints and clears every queued `Messages for package` block.
+pub(crate) fn flush_echo_summary(color: &Colorizer) {
+    let packages = ECHO_QUEUE
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default();
+    if !packages.is_empty() {
         echo_summary(&packages, color);
     }
 }

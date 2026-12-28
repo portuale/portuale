@@ -70,6 +70,9 @@ pub(crate) struct RunUnmergePretendArgs<'a> {
     /// regrouped by `cat/pn`. Only `--depclean`'s topologically-sorted
     /// cleanlist sets this; a plain `--unmerge`/`-C` is always unordered.
     pub(crate) preserve_order: bool,
+    /// `--deselect` is not `n`: removal drops the packages' `world` entries
+    /// and any `@set` targets from `world_sets`.
+    pub(crate) clean_world: bool,
     /// `false` for a non-`--pretend` run: the header is suppressed and the
     /// removal runs after the display. `true` for `-pC` and for the
     /// `--depclean`/`--prune` preview reuse.
@@ -100,6 +103,16 @@ pub(crate) struct RunUnmergePretendArgs<'a> {
         Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
+/// Built-in `@` targets whose set kind supports merging but not unmerging.
+/// Custom file-based sets and `@preserved-rebuild` support unmerging.
+// Portage: _emerge/actions.py, expand_set_arguments
+fn set_refuses_unmerge(target: &str) -> bool {
+    matches!(
+        target,
+        "@world" | "@selected" | "@system" | "@installed" | "@profile"
+    )
+}
+
 /// Per `(category, package)`: the selected and the protected versions.
 type PerCpSelection = HashMap<(String, String), (Vec<String>, Vec<String>)>;
 
@@ -119,6 +132,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         config,
         repos,
         preserve_order,
+        clean_world,
         pretend,
         json,
         ask,
@@ -145,8 +159,15 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         return ExitCode::from(1);
     }
 
+    if safety_note && let Some(set) = targets.iter().find(|t| set_refuses_unmerge(t)) {
+        let name = &set[1..];
+        eprintln!("emerge: the given set '{name}' does not support unmerge operations");
+        eprintln!("emerge: pass specific package atoms or a custom set to unmerge instead");
+        return ExitCode::from(1);
+    }
+
     // The depclean-safety note prints for every genuine top-level `-C` run
-    // (pretend or real), before anything else: Portage prints it in
+    // (pretend or real), before the unmerge display: Portage prints it in
     // `run_action` exactly when `action == "unmerge"` -- never for
     // `--rage-clean` (or the depclean/prune/clean display reuse).
     // Each line is Portage's `ewarn` rendering: the ` * ` span in WARN
@@ -167,38 +188,33 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     // Expand every `@set` target into member atoms first, so the
     // vdb-matching loop below only ever sees ordinary atoms.
     // Portage: _emerge/actions.py, unmerge
+    let sets = package_sets(root, config_root, repos, config);
     let mut expanded: Vec<String> = Vec::new();
     // The sets passed as `-C` targets are excluded from the "still listed
     // in package sets" check below (their members are being removed anyway).
-    let mut active_sets: HashSet<String> = HashSet::new();
+    let mut active_sets: Vec<String> = Vec::new();
     for target in targets {
-        if let Some(name) = target.strip_prefix('@') {
-            active_sets.insert(name.to_string());
+        if let Some(name) = target.strip_prefix('@')
+            && !active_sets.iter().any(|n| n == name)
+        {
+            active_sets.push(name.to_string());
         }
         match *target {
-            "@world" | "@selected" => match expand_selected(root, config_root) {
-                Ok(atoms) => expanded.extend(atoms),
+            set if set.starts_with('@') => match sets.expand_set(&set[1..]) {
+                Ok(set) => expanded.extend(set.atoms),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("emerge: {e}");
                     return ExitCode::from(1);
                 }
             },
-            "@profile" => expanded.extend(config.profile_packages.iter().cloned()),
-            "@system" => expanded.extend(config.system_packages.iter().cloned()),
-            "@installed" => expanded.extend(installed_set_atoms(root)),
-            "@preserved-rebuild" => expanded.extend(portage_repo::preserved_rebuild_atoms(root)),
-            other if other.starts_with('@') => {
-                let mut seen = HashSet::new();
-                match resolve_custom_set(config_root, &other[1..], &mut seen) {
-                    Ok(out) => expanded.extend(out.atoms),
-                    Err(e) => {
-                        eprintln!("{e}");
-                        return ExitCode::from(1);
-                    }
-                }
-            }
             other => match resolve_vdb_path_arg(other, root) {
                 Ok(Some(atom)) => expanded.push(atom),
+                Ok(None) if other.contains('*') && !is_valid_package_atom(other) => {
+                    match expand_wildcard_target(other, root) {
+                        Ok(atoms) => expanded.extend(atoms),
+                        Err(code) => return code,
+                    }
+                }
                 Ok(None) => expanded.push(other.to_string()),
                 Err(code) => return code,
             },
@@ -218,8 +234,8 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         color,
     });
 
-    // The one package `unmerge` always refuses to select, moving it to
-    // `protected` with an eerror note.
+    // Under `ROOT=/`, unmerge refuses to select `sys-apps/portage`, moving it
+    // to `protected` with an eerror note.
     // Portage: unmerge.py, _unmerge_display
     let portage_self = ("sys-apps".to_string(), "portage".to_string());
 
@@ -249,8 +265,9 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     }
 
     // `sys-apps/portage` self-protection: move it from `selected` to
-    // `protected` with the note.
-    if let Some((selected, protected)) = per_cp.get_mut(&portage_self)
+    // `protected` with the note, only for the running root.
+    if root == Path::new("/")
+        && let Some((selected, protected)) = per_cp.get_mut(&portage_self)
         && !selected.is_empty()
     {
         for v in selected.drain(..) {
@@ -281,11 +298,10 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     // package a user-editable set still lists would be re-pulled on the
     // next `@world` update, so it's flagged (minus the higher-slot cover).
     // Portage: unmerge.py, _unmerge_display
-    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(config_root, root)
-    {
+    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(&sets, root) {
         Ok(sets) => sets
             .into_iter()
-            .filter(|(name, _)| !active_sets.contains(name))
+            .filter(|(name, _)| !active_sets.iter().any(|n| n == name))
             .collect(),
         Err(e) => {
             eprintln!("emerge: {e}");
@@ -381,10 +397,13 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             load_average,
             ordered,
             unmerge_deps,
+            clean_world,
+            active_sets: &active_sets,
         });
     }
-    if json {
-        print_removal_json(root, config, &removal_list);
+    if json && let Err(e) = print_removal_json(root, config, &removal_list) {
+        eprintln!("!!! {e}");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }
@@ -639,6 +658,7 @@ pub(crate) struct ParallelUnmergeArgs<'a> {
     pub(crate) color: &'a Colorizer,
     pub(crate) jobs: usize,
     pub(crate) load_average: Option<f64>,
+    pub(crate) clean_world: bool,
 }
 
 fn append_failure_log(path: &Path, error: &str) {
@@ -669,6 +689,7 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
         color,
         jobs,
         load_average,
+        clean_world,
     } = args;
     let cpvs: Vec<String> = removal_list
         .iter()
@@ -737,7 +758,11 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
             deferred_delete: None,
         });
         drop(section);
-        let status = removed.and_then(|()| deselect_from_world(root, category, &package));
+        let status = if clean_world {
+            removed.and_then(|()| deselect_from_world(root, category, &package))
+        } else {
+            removed
+        };
         if let Err(e) = &status {
             append_failure_log(&log_path, e);
         }
@@ -777,6 +802,60 @@ pub(crate) fn parallel_failure_report(scheduler: &UnmergeScheduler) -> (String, 
     (report, retval)
 }
 
+/// Expand an unmerge target containing `*` like Portage's `action_uninstall`:
+/// keep the installed packages matching the wildcard atom, and turn each into
+/// the `cat/pkg` atom the unmerge selection matches (versioned for `=*`, with
+/// slot and repo when the wildcard carried them).
+/// Portage: _emerge/actions.py, action_uninstall
+fn expand_wildcard_target(target: &str, root: &Path) -> Result<Vec<String>, ExitCode> {
+    let opts = portage_dep::AtomOptions {
+        eapi: portage_dep::AtomEapi::None,
+        allow_wildcard: true,
+        allow_repo: Some(true),
+        allow_build_id: None,
+    };
+    let Ok(ext_atom) = portage_dep::parse_atom_with(target, &opts, "") else {
+        eprintln!("!!! '{target}' is not a valid package atom.");
+        eprintln!("!!! Please check ebuild(5) for full details.");
+        return Err(ExitCode::from(1));
+    };
+    let mut out = Vec::new();
+    let installed = portage_repo::all_installed_packages(root);
+    for pkg in installed.iter() {
+        let cpv = pkg.cpv();
+        if !portage_dep::match_from_list(target, &[cpv.as_str()]).is_some_and(|m| !m.is_empty()) {
+            continue;
+        }
+        let cp = format!("{}/{}", pkg.category, pkg.package);
+        let mut atom = if ext_atom.operator == portage_dep::Operator::EqGlob {
+            format!("={cp}-{}", pkg.version)
+        } else {
+            cp
+        };
+        let mut need_metadata = false;
+        if let Some(slot) = &ext_atom.slot {
+            atom = format!("{atom}:{slot}");
+            need_metadata = true;
+        }
+        if let Some(repo) = &ext_atom.repo {
+            atom = format!("{atom}::{repo}");
+            need_metadata = true;
+        }
+        if need_metadata {
+            let repo =
+                portage_repo::installed_pkg_repo(root, &pkg.category, &pkg.package, &pkg.version);
+            let candidate = format!("{}::{repo}", pkg.match_str(root));
+            if !portage_dep::match_from_list(&atom, &[candidate.as_str()])
+                .is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
+        }
+        out.push(atom);
+    }
+    Ok(out)
+}
+
 /// Arguments of [`execute_unmerge`].
 pub(crate) struct ExecuteUnmergeArgs<'a> {
     pub(crate) removal_list: &'a [(String, String, String)],
@@ -804,6 +883,10 @@ pub(crate) struct ExecuteUnmergeArgs<'a> {
     pub(crate) ordered: bool,
     pub(crate) unmerge_deps:
         Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
+    /// `--deselect` is not `n`: clean removed packages from the world files.
+    pub(crate) clean_world: bool,
+    /// `@name` set targets given to this removal, dropped from `world_sets`.
+    pub(crate) active_sets: &'a [String],
 }
 
 pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
@@ -822,11 +905,13 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         load_average,
         ordered,
         unmerge_deps,
+        clean_world,
+        active_sets,
     } = args;
     // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
-    let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
+    let portage_tmpdir = portage_repo::portage_tmpdir_from_env_or_config(config);
     let mut options = ebuild_merge::MergeOptions::from_env(shell, debug);
     // `FEATURES=unmerge-orphans` keeps what the resolved `CONFIG_PROTECT`
     // protects, not the process env's value.
@@ -877,6 +962,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             color,
             jobs,
             load_average,
+            clean_world,
         }) {
             return code;
         }
@@ -924,7 +1010,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
                 eprintln!("emerge: {e}");
                 return ExitCode::from(1);
             }
-            if let Err(e) = deselect_from_world(root, category, package) {
+            if clean_world && let Err(e) = deselect_from_world(root, category, package) {
                 // The package itself is already removed above, so the notice prints.
                 // Portage: post_emerge.py, post_emerge
                 display_news_notice_if_any(repos, root, config, color);
@@ -933,31 +1019,16 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             }
         }
     }
-    // Hand each removed package's `pkg_prerm`/`pkg_postrm` elog output to
-    // the `echo`/`save`/`save_summary` modules.
-    // Portage: dblink.py, unmerge
-    let items: Vec<(String, std::path::PathBuf)> = removal_list
-        .iter()
-        .map(|(category, package, version)| {
-            let pf = format!("{package}-{version}");
-            let t_dir = portage_tmpdir
-                .join("portage")
-                .join(category)
-                .join(&pf)
-                .join("temp");
-            (format!("{category}/{pf}"), t_dir)
-        })
-        .collect();
-    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
-        logdir: &crate::elog::logdir(root),
-        root_display: &root.display().to_string(),
-        items: &items,
-        phases: Some(&["prerm", "postrm"]),
-        color,
-        split_elog: resolved_features
-            .split_whitespace()
-            .any(|t| t == "split-elog"),
-    });
+    if clean_world
+        && !active_sets.is_empty()
+        && let Err(e) = deselect_sets_from_world(root, active_sets)
+    {
+        eprintln!("emerge: {e}");
+        return ExitCode::from(1);
+    }
+    // Elog messages were queued per package before each `cleanrm`;
+    // flush them here like the post-unmerge summary.
+    crate::elog::flush_echo_summary(color);
 
     // After the removal, regenerate any stale GNU info directory index,
     // then warn about any library the removal preserved -- unless this is
@@ -1021,6 +1092,28 @@ pub(crate) fn deselect_from_world(
     let db = portage_vdb::for_root(root);
     let mut txn = db.begin_write().map_err(|e| e.to_string())?;
     txn.set_world(&portage_vdb::World { atoms: current })
+        .map_err(|e| e.to_string())?;
+    txn.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Drop the `@name` references a removal targeted from `world_sets`, leaving
+/// every other world atom and set alone.
+/// Portage: _emerge/unmerge.py, unmerge
+fn deselect_sets_from_world(root: &Path, active_sets: &[String]) -> Result<(), String> {
+    let lock = ebuild_merge::root_unmerge_lock(root);
+    let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut current = read_world_sets(root)?;
+    let before = current.len();
+    current.retain(|name| !active_sets.iter().any(|active| active == name));
+    if current.len() == before {
+        return Ok(());
+    }
+    current.sort();
+    current.dedup();
+    let db = portage_vdb::for_root(root);
+    let mut txn = db.begin_write().map_err(|e| e.to_string())?;
+    txn.set_world_sets(&portage_vdb::WorldSets { sets: current })
         .map_err(|e| e.to_string())?;
     txn.commit().map_err(|e| e.to_string())?;
     Ok(())
@@ -1142,4 +1235,25 @@ pub(crate) fn resolve_cleanup_args(
         }
     }
     Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_refuses_unmerge;
+
+    #[test]
+    fn set_refuses_unmerge_only_for_merge_only_builtin_sets() {
+        for target in ["@world", "@selected", "@system", "@installed", "@profile"] {
+            assert!(set_refuses_unmerge(target), "{target}");
+        }
+        for target in [
+            "@myset",
+            "@preserved-rebuild",
+            "@unavailable",
+            "dev-libs/a",
+            "system",
+        ] {
+            assert!(!set_refuses_unmerge(target), "{target}");
+        }
+    }
 }

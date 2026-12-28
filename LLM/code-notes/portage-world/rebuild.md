@@ -25,3 +25,6 @@ rebuilds over the kept set.
 - `slot_operator` returns the holds as `StaleBindings::holdable`; `analyse` tries each one (see `lib.md`, `fn analyse`). A refusal stays in `refused` until a hold is accepted; once it is, the provider does not move, so the binding is not stale and the consumer is no longer refused.
 - `World::held_by_rebuilds` names a hold through `HeldByRebuild::kept`; `plan_world::held_line` prints "which the plan keeps". No rebuild row, no `R`: the consumer's own text is not stale (charter property 3), and the hold is on the header (property 5, #777's rule that a hold is never silent).
 - `slot_operator` takes `(root, config_root)` because the route reads the tree through `Categories::load_quiet`.
+
+## fn Scan::judge, recorded pins outside the walk (#1460)
+- 2026-12-28: the waiver of #769 holds for every kept consumer, not only a walked one. A recorded pin the tree ebuild lets go makes a rebuild (it re-records the dependencies), also when the tree no longer names the provider at all. Before, such a consumer outside the walk was only named and stayed broken (`outpin`). Charter property 1; the default solver does the same.

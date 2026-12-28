@@ -62,16 +62,16 @@ Masked-dependency reports.
 - S4 (#341) split of `masked_candidates_for_atom`'s match/visible/rows body so the `--usepkgonly` binary pool reuses it: same version/slot filter, same all-masked-or-None gate, same descending-version cpv-deduped rows.
 - S9 (#341): the match runs per candidate via `parse_match_atom` + `match_atom_matches_candidate` (not per string) because binpkg-multi-instance builds share one candidate string — only the equal-build-id instance may report an `=`+build-id atom.
 
-## fn all_binary_masked_report
+## fn all_binary_masked_report_with_respect_use
 - S4 (#341): binary-only twin of `all_masked_report` for `--usepkgonly`, where ebuilds are ineligible rather than masked. When every version-matching binary is masked the block lists the binary rows (Portage's `_show_unsatisfied_dep` over the binary pool; S0 cell `F-binary-rewritten` shows the binary row under the same "All ebuilds" header). `None` when no binary matches or some match is visible. Wired only at the top-level unsatisfied step; `--usepkg` (ebuild fallback alive) keeps the ebuild-side report. Remote-binrepo rows are not included (no S0 cell).
 - #402: now a no-gate convenience over `all_binary_masked_report_with_respect_use` (inactive gate: byte-identical rows); kept because the `masked_deps` tests pin the no-gate shape directly.
 
-## struct BinaryRespectUseGate
+## struct BinaryGate (now in `binary_gate.rs`)
 - #402: the same-version ebuild pool selection compared against (`&[]` under `--usepkgonly`/a dropped ebuild db, where selection saw no ebuilds) plus the three flags gating selection's `retain` (`binpkg_respect_use || newuse || changed_use`, `pretend.rs:1243`).
 - #420: widened with the `--binpkg-changed-deps` side (`changed_deps: Option<BinaryChangedDepsGate>`, `None` when `binpkg_changed_deps_active` is off), same `root`/`repos`/`with_bdeps` selection's second `retain` runs with (`pretend.rs:1267`).
 
 ## struct BinaryChangedDepsGate
-- #420: the `--binpkg-changed-deps` side of `BinaryRespectUseGate`: the report re-derives selection's `binary_deps_changed` rejection with identical inputs, so report and selection cannot drift (the recorded-rejects alternative would have touched the hot path; the re-derivation is pure).
+- #420: the `--binpkg-changed-deps` side of `BinaryGate`: the report re-derives selection's `binary_deps_changed` rejection with identical inputs, so report and selection cannot drift (the recorded-rejects alternative would have touched the hot path; the re-derivation is pure).
 
 ## fn all_binary_masked_report_with_respect_use
 - #402: a version-matching binary that is `is_visible` but rejected by the gate reports `use flag configuration mismatch` instead of vanishing into the plain miss (S0 `b03-use-bid2-respect`, re-run live on host 3.0.82.2 2026-10-19: one cpv-deduped row for both builds, rc 1). Portage models the mismatch as a mask, not a miss: built pkgs whose `ignored_binaries` carry `respect_use` get exactly that reason, and only when no other mask fires (`depgraph.py:6658-6663`, the `elif ... not mreasons` chain in `_show_unsatisfied_dep`; rows deduped by cpv in `show_masked_packages`, `depgraph.py:12453`). A selectable match (visible and gate-ok) still silences the report, and a non-visible binary keeps its own `candidate_masking_reasons` row — the mismatch row never overrides another mask. The installable set is unchanged (the `retain` sites are untouched); only the masked builder sees the dropped binaries. The ebuild pool (`masked_candidates_for_atom`) is unaffected — `all_masked_report` still delegates with no gate.
@@ -105,10 +105,13 @@ Masked-dependency reports.
 - Portage `_show_unsatisfied_dep` collects every masked match into `masked_packages` whatever is visible; the visible matches only decide whether the USE block wins. When the USE block would be all `Missing IUSE:` rows and some masked match declares every required flag (`masked_with_iuse`, D:6918-6929), Portage prints the masked block (D:7015-7043). Here a visible match that lacks a required flag no longer silences the rows under that same condition, so the masked report exists for the display. Everywhere else the any-visible rule stands.
 
 ## fn masked_rows_for_pool_inner (user-patches elif, backlog #509)
-- Portage's `elif ... user_patches` (`depgraph.py:6690-6695`): a visible binary the filter dropped reports `user patches`, after `respect_use` and `changed_deps`. Gated on `BinaryRespectUseGate.user_patches` (default-on flag threaded from `--binpkg-respect-user-patches`, `=n` disables); ebuild pools never match (the `Binary` source check). Covered by `test_509_*` pmtest pins and the `mask_reason_is_user_patches_after_changed_deps` unit leg.
+- Portage's `elif ... user_patches` (`depgraph.py:6690-6695`): a visible binary the filter dropped reports `user patches`, after `respect_use` and `changed_deps`. Gated on `BinaryGate.user_patches` (default-on flag threaded from `--binpkg-respect-user-patches`, `=n` disables); ebuild pools never match (the `Binary` source check). Covered by `test_509_*` pmtest pins and the `mask_reason_is_user_patches_after_changed_deps` unit leg.
 
 ## fn render_all_masked_block (binary header, backlog #509)
 - Under `--usepkgonly` the binary pool aborts with Portage's own header `All binary packages that could satisfy` (`depgraph.py:7018-7023`; oracle shape 03). The `binary` flag threads through `all_binary_masked_report_with_respect_use` (`binary_header`) and `usepkg_dropped_binary_report` (`usepkgonly` mode, same header rule); the ebuild-side `all_masked_report` keeps `All ebuilds`. Five existing pins moved with the header (`test_s4_binary_rewritten_*`, `test_s9_build_id_*`, `test_t348_s5_binpkg_*`, `test_changed_deps_top_level_*`, `test_s3_bid_*`); their oracles had pinned only the mask rows, and the header is now Portage-verified.
+
+## fn usepkg_dropped_binary_report
+- #416/#1394: the `--usepkg-exclude`/`--usepkg-include` drop of the only binaries that match the atom. Portage keeps them in the pool as masked (`_show_unsatisfied_dep` `break`), and the old Portage shape printed each as `- <cpv>::<repo> (masked by: )`; owner decision for #1394: the row names the option that dropped it, so the mask reason is `--usepkg-exclude` (or `--usepkg-include` when a non-matching include list dropped it), not Portage's empty reason, satisfying charter property 5. `None` when no version-matching binary was dropped. `top_level_unsatisfied` calls it with local binaries plus the remote pool under `--getbinpkg` so remote-only drops report the block (`test_1394_usepkg_exclude_reports_masked.py`).
 
 ## fn is_all_masked_abort_report (binary header, backlog #509)
 - Accepts both headers, matched at a line start: the user-patches abort prepends the ignored block ahead of the header. Only used for the abort-path resolution notice (`pretend/gates.rs`); success paths never carry the text.
@@ -124,3 +127,9 @@ Masked-dependency reports.
 
 ## 3.0.84 MASKED_USE
 - `atom_all_use_unmasked` treats a flag masked by `MASKED_USE` as masked (it joins the `mask` side of the mask/force probe); `CandidateUseProbe` carries the conditional usemask. `use_unsat` and `dep_chain` include the candidate's conditional usemask in their untouchable set, so "Change USE" suggestions never offer a masked flag.
+
+## fn use_change_note
+- A masked candidate that also misses a `[use]` of the asking dependency says so: `It also needs USE +x`, and `, which breaks its REQUIRED_USE: x? ( y )` when it does (backlog #1251). Portage does not print this in the masked block; charter property 5: unmasking alone would only lead to the next failure.
+
+## fn candidate_masking_reasons (`-arch`)
+2026-12-28: an `-arch` keyword is named as such (`-amd64 keyword`), after `~arch`; Portage says `missing keyword`, which hides that the maintainer knows the package does not work there.

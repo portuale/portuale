@@ -108,6 +108,13 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - Hand-sorted into Portage's `keys.sort()` order (see [`sort_stanza_fields_for_write`]); the sort call is a no-op guard so a future field lands ordered too. `REPO_REVISIONS` sorts between `RDEPEND` and `REQUIRES` (`RDEPEND` < `REPO_...` < `REQUIRES`: `D` < `E`, `P` < `Q`).
 
 ## fn write_packages_index_entry
+- Backlog #1362 (2026-12-26): now `pub(crate)` (called by `record_downloaded_binpkg_index`
+  below). Purely refactored into smaller helpers so the writer and the new
+  stanza removal share one header/gzip write path: `read_packages_blocks` (reads
+  header block + trimmed entry blocks under the lock) and `write_packages_blocks`
+  (which calls `packages_header_text` for the header text and `sync_packages_gz`
+  for the `Packages.gz` write/remove). Header/sort/format behaviour unchanged;
+  function body went from 115 to 39 lines, all helpers <= 50 lines.
 - Index format per `portage_repo::read_packages_index`: `KEY: value` lines, blank-line-separated blocks, first block a header.
 - Lock order is Portage's: `os.makedirs(self.pkgdir, exist_ok=True)` *then* acquire (`bintree.py:2057-2059`).
 - Dedup matches `_inject_file` (`bintree.py:2237-2247`): primarily by `PATH` (a different `PATH` -- e.g. a different `BUILD_ID` under multi-instance -- is genuinely different and survives, letting multiple builds of the same `CPV` coexist), falling back to `CPV` alone only with no `PATH`.
@@ -142,6 +149,8 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - Ports `_allocate_filename_multi` (`bintree.py:2620-2626`).
 
 ## fn allocate_binpkg_build_id
+- Now `pub(crate)` (backlog #1362) so `emerge_getbinpkg::allocated_download_rel`
+  shares the exact same multi-instance `BUILD_ID` search instead of duplicating it.
 - Ports `_allocate_filename_multi`'s search (`bintree.py:2607-2669`): Portage's `_max_build_id` equivalent; the `while True` "avoid races" retry loop narrowed to existence checks (no `open(..., "x")` placeholder dance for a single-process CLI that never races itself).
 - Starts one past the highest `BUILD_ID` already used by this `cp/pf` (scanning `<pkgdir>/<cat>/<pn>/<pf>-*.<suffix>`, Portage's own `_max_build_id` equivalent -- portuale has no long-lived `bindbapi` to consult instead, so this re-derives it from the filesystem each call), then increments past any that's since become occupied.
 
@@ -153,7 +162,8 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - #326 S4 (`{JOBS}` for the native gpkg compressor); #328 (global fallback).
 
 ## fn invoke_dyn_package
-- Packaging writes into the build's own log (`existing_build_log` in `misc_functions.rs`): `__dyn_package`'s `extra_env` carries no `FEATURES`, so placing a log there again ignored `split-log`/`compress-build-logs` and left a second flat file per package in `PORTAGE_LOGDIR` (fs-test run `/Portuale/2026-12-22T02:00:04-00:00`). A parallel build passes its log as `captured_log`, so nothing reaches the terminal. Portage: `_emerge/EbuildBinpkg.py` shares the build's `PORTAGE_LOG_FILE`.
+- Packaging writes into the build's own log (`existing_build_log` in `misc_functions.rs`): `__dyn_package`'s `extra_env` carries no package-config `FEATURES` (only the quickpkg xpak `xattr` token below), so placing a log there again ignored `split-log`/`compress-build-logs` and left a second flat file per package in `PORTAGE_LOGDIR` (fs-test run `/Portuale/2026-12-22T02:00:04-00:00`). A parallel build passes its log as `captured_log`, so nothing reaches the terminal. Portage: `_emerge/EbuildBinpkg.py` shares the build's `PORTAGE_LOG_FILE`.
+- `xattr_feature` (backlog #1153): the unmodified `bin/misc-functions.sh` tries to add `--xattrs` to the xpak tar when `FEATURES` contains `xattr` (`bin/misc-functions.sh:583-586`), but `quickpkg`'s scratch ebuild lives outside any repo, so `phase_standalone_base_env` (`resolve_standalone_config` requires `repo_root_for`) resolves no `FEATURES` and `features_string(extra_env)` fell back to the empty process env. `quickpkg_from_vdb` resolves the config's `FEATURES` and passes its `xattr` presence here; when set and `BINPKG_FORMAT == "xpak"` the phase env gets exactly `FEATURES="xattr"` (not the whole list: enabling sandbox or clobbering the gpkg helper's own feature set would be an unrelated change). Portage stores xattrs only when `FEATURES=xattr` (`vartree.py:2276`, `tar_contents` `:6667-6678`); gpkg never stores them (`gpkg.py:_quickpkg`).
 - Ports `EbuildBinpkg._start`'s condition verbatim: `if "binpkg-multi-instance" in self.settings.features: self.settings["BUILD_ID"] = str(build_id)` (`EbuildBinpkg.py:47-48`). Previously only the index entry carried `BUILD_ID`, so `binpkg::populate_local_pkgdir`'s filename-inference fallback was silently doing the archive's job; exporting it also gives `__generate_packdebug` the debug tarball name it needs under `FEATURES=packdebug` (`bin/misc-functions.sh:557-558`).
 - `PORTAGE_PYTHONPATH` over `PORTAGE_PYM_PATH` is `bin/misc-functions.sh`'s own `PYTHONPATH=${PORTAGE_PYTHONPATH:-${PORTAGE_PYM_PATH}}`.
 - gpkg compressor env: `gpkg._get_binary_cmd` reads `BINPKG_COMPRESS`, `BINPKG_COMPRESS_FLAGS[_<NAME>]`, `${PORTAGE_BZIP2_COMMAND}` via `varexpand` from the helper's rebuilt settings -- by construction identical to the helper's own files-only rebuild (the `BINPKG_COMPRESS`/`FLAGS` values here are files-only for `gpkg` per the Q6 rule; `PORTAGE_BZIP2_COMMAND` keeps the calling env, whitelisted, never filtered).
@@ -170,16 +180,21 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - `Ok(None)` when the archive path exists is portuale's own conservative cut (`bin/quickpkg` overwrites). fifo/device skip is the same `CAP_MKNOD` limitation as the merge side's `create_special_node`.
 - Stanza assembly: the same archive-metadata source `_pkgindex_entry` (`bintree.py:2289-2313`) reads; `EAPI` verbatim unless `"0"` (the vdb `EAPI` file always exists); `REPO_REVISIONS` verbatim when carried (Portage writes `build-info/REPO_REVISIONS` whenever `PORTAGE_REPO_REVISIONS` is non-empty, `phase-functions.sh:769`, so even sync-less repos record `"{}"`); `repository` verbatim as `REPO` (`repository` is in Portage's stanza aux-key set, `bindbapi._aux_cache_keys`, `bintree.py:96-124`, emitted translated last after `MTIME`); no `PF`/`CATEGORY` lines (neither is in the aux-key set -- the n203 probe's Portage quickpkg stanza carries neither although the vdb has both; backlog #188's "extras match Portage" claim was wrong). `REPO` is never inherited from the header in the shapes portuale writes: Portage drops a stanza value equal to a non-empty header value (`_pkgindex_inherited_keys`, `bintree.py:630`, `getbinpkg.py:164-168`), but the header default for `repository` is `""` (`bintree.py:633-636`), `_update_pkgindex_header` never sets it (only `_pkgindex_header_keys`, which excludes it), and portuale's header carries only `TIMESTAMP`+`VERSION` -- so the guard's `if v` is always falsy and `REPO` is always written, like Portage's fresh-index shape (the n203 probe ends `..., MTIME, REPO: l32`).
 - Temp-file-then-rename: Portage's `bin/quickpkg` does it too (`binpkg_tmpfile = bintree.pkgdir + cpv + ".tbz2." + str(portage.getpid())`, later `bintree.inject` renamed).
-- `FEATURES=unmerge-backup`'s pre-unmerge binpkg of the **installed** package, built from its files under `${ROOT}` per `CONTENTS` rather than from a fresh `src_install`. Stages the installed tree into `${PORTAGE_BUILDDIR}/image` and a verbatim copy of the vdb dir into `${PORTAGE_BUILDDIR}/build-info`, then runs the same unmodified `__dyn_package` the `ebuild <file> package` / `--buildpkgonly` paths already use. A `$PKGDIR/Packages` entry is written from the vdb's own recorded dependency metadata (not md5-cache -- the package may no longer be in any repo). `include_config=False`: a CONFIG_PROTECT'd (not -MASK'd) file is left out of the image.
+- `FEATURES=unmerge-backup`'s pre-unmerge binpkg of the **installed** package, built from its files under `${ROOT}` per `CONTENTS` rather than from a fresh `src_install`. Stages the installed tree into `${PORTAGE_BUILDDIR}/image` and a verbatim copy of the vdb dir into `${PORTAGE_BUILDDIR}/build-info`, then runs the same unmodified `__dyn_package` the `ebuild <file> package` / `--buildpkgonly` paths already use. A `$PKGDIR/Packages` entry is written from the vdb's own recorded dependency metadata (not md5-cache -- the package may no longer be in any repo). `include_config=False`: a CONFIG_PROTECT'd (not -MASK'd) file is left out of the image. An installed path named by `CONTENTS` that is missing (`ENOENT`) is reported as `Missing file from local system: "<path>"` and skipped, like Portage's `gpkg._quickpkg` / `tar_contents`; the backup still builds and the removal proceeds (backlog #1345, #1347).
 - Under `FEATURES=binpkg-multi-instance` the archive is written to `_allocate_filename_multi`'s `<pkgdir>/<cat>/<pn>/<pf>-<build_id>.<suffix>` (Portage `bin/quickpkg` -> `bintree.inject` -> `getname(..., allocate_new=True)`); otherwise the bare `<cat>/<pf>.<ext>`.
 - Temp-file-then-rename, same dance as `package_after_install`: Portage `bin/quickpkg` does this too (its own `binpkg_tmpfile = bintree.pkgdir + cpv + ".tbz2." + str(portage.getpid())`, later `bintree.inject` renamed), so a failed compressor never leaves a corrupt archive at `binpkg_path` (the `if binpkg_path.exists() { return Ok(None) }` check above means this only ever runs when nothing was there before -- but leaving a corrupt file behind would still poison the next `--getbinpkg`/`--usepkg` scan of this pkgdir).
 - `PATH` is always written (as in `package_after_install`; also needed for `populate_local_pkgdir`'s mtime-staleness fast path to find this entry at all), derived from `binpkg_path` relative to `$PKGDIR` so the multi-instance `<cat>/<pn>/<pf>-<id>.<suffix>` subdir path is carried through.
+- Resolves `FEATURES` from `resolve_unmerge_config(&options.config_root, root)` to tell `invoke_dyn_package` whether the xpak tar should carry `--xattrs` (backlog #1153, see `invoke_dyn_package`). Same reasoning as `package_makeopts` above: the scratch ebuild has no repo above it.
 
 ## fn stage_contents_for_quickpkg
-- Split out of `quickpkg_from_vdb` (#339 M1): the per-CONTENTS-line staging into the image. The fifo/device skip and the CONFIG_PROTECT rule are described under `quickpkg_from_vdb` above.
+- Split out of `quickpkg_from_vdb` (#339 M1): the per-CONTENTS-line staging into the image. The fifo/device skip and the CONFIG_PROTECT rule are described under `quickpkg_from_vdb` above. Returns the `ENOENT` paths it skipped (for the caller's `Missing file from local system: "<path>"` report; #1345, #1347). Any other `lstat` failure still returns the error.
+- Installed metadata is preserved on the staged image (backlogs #1329, #1330, #1153): Portage's `tar_contents` (`lib/portage/dbapi/vartree.py:6614-6620`) takes mode, uid, gid and mtime from the live `os.lstat`, and `gpkg._quickpkg` (`gpkg.py:1466-1501`) does the same. Previously directories were created by `create_dir_all` and files by `std::fs::copy`, which only copies content and mode: under `quickpkg`'s default umask 0077 (`bin/quickpkg`) every directory was stored 0700, and under `emerge -C`'s umask every directory took 0755 instead of 0750/1777 (#1330); ownership, mtime and xattrs of files were rooted at the caller's and the copy time (#1153).
+- Two-pass: `ensure_staged_dir` creates every directory and records every ancestor between it and `image`; after all files, links and dirs are staged, `apply_staged_dir_metadata` restores directory metadata deepest-first (`BTreeSet` reverse order, so a restrictive mode never blocks a child). `apply_staged_metadata` sets owner (`lchown_or_chown`), the source's mode bits (after chown, which clears setuid/setgid), mtime (`set_file_mtime`) and all xattrs (`helpers::copy_xattr`); `apply_symlink_metadata` sets `lchown` and mtime without following. A CONTENTS entry already gone from the live tree (`ENOENT`) is skipped before staging (and reported by the caller), so neither its directory nor its metadata is created, like Portage's ENOENT skip in `tar_contents` / `gpkg._quickpkg`.
+- The xattr copy always lands in the image; whether the archive stores it is decided by the format/feature: xpak only under `FEATURES=xattr` (`tar --xattrs`), gpkg never. That matches Portage's `vartree.py:2276` and `gpkg._quickpkg`.
 
 ## fn stage_quickpkg_file
 - Installed names sharing an inode are staged linked (#1117), so the archive carries hard-link members as Portage's `quickpkg` does (`tarfile.add` detects them by inode). Only paths in this package's own `CONTENTS` are joined.
+- Metadata (`apply_staged_metadata`) is applied only on the copy branch; every later name is a hard link to the already-staged inode, so the whole inode group carries it.
 
 ## fn copy_dir_recursive
 - Stages the vdb dir as `${PORTAGE_BUILDDIR}/build-info` for `quickpkg_from_vdb`; files, symlinks-as-symlinks, subdirs.
@@ -271,3 +286,48 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 
 ## 3.0.84 MASKED_USE metadata
 - Built-binpkg and quickpkg `Packages` stanzas read `MASKED_USE` from build-info/vdb (falling back to md5-cache) and write it between `LICENSE` and `MD5`, omitted when empty like every default-valued key (`bintree._pkgindex_entry`).
+
+## fn remove_packages_index_path (backlog #1363, 2026-12-26)
+- Removes every stanza in `<pkgdir>/Packages` with a line exactly
+  `PATH: <rel_path>`, under `PortageLockfile::acquire_new_lockfile(&Packages)`
+  (read-modify-write under the lock like `write_packages_index_entry`), writing
+  through `write_packages_blocks` so header `TIMESTAMP`/`PACKAGES`/`VERSION` and
+  `Packages.gz` stay in sync. No-op returning `Ok(())` without rewriting (or
+  touching mtime of) `Packages` when the file is absent or no stanza matches.
+  Called by `emerge_getbinpkg::discard_refused_download` after a GPG-refused
+  download is unlinked from `$PKGDIR`.
+
+## fn record_downloaded_binpkg_index (backlog #1362, 2026-12-26)
+- Writes (or replaces by `PATH`) the stanza of a binpkg file that was downloaded
+  into `$PKGDIR`, preserving every other stanza verbatim via `write_packages_index_entry`
+  (dedup by `PATH` matches Portage `_inject_file` when both `PATH`s are non-empty).
+- `SIZE`, `MTIME` and the four `_pkgindex_hashes` (`pkgindex_digests`: `MD5`,
+  `SHA1`, `BLAKE2B`, `SHA512`) are computed from the file bytes on disk (never
+  copied from the remote index, though download already verified them against
+  the index); the remaining metadata comes from `read_gpkg_metadata` /
+  `read_xpak_metadata` of the landed file. Header snapshot is
+  `portage_profile::pkgindex_header(config).parent` so `FEATURES`/`compress-index`
+  match a local build's header and `Packages.gz` is maintained.
+- `downloaded_stanza_entry` builds the map from `DOWNLOADED_STANZA_META_KEYS`
+  (Portage `_aux_cache_keys` minus computed `BUILD_ID`/`SIZE`/`_mtime_`/`MD5`, plus
+  `REPO_REVISIONS` from `_init_aux_keys`), `REPO` (from `REPO` or `repository` in
+  metadata), `CPV`, `PATH`, `SIZE`, `MTIME`, `BUILD_ID` (`stanza_build_id`) and
+  digests; fields are sorted with `sort_stanza_fields_for_write` and pass through
+  `omit_stanza_default` (so `SLOT: 0` and `EAPI: 0` are omitted on write, like
+  Portage's `PackageIndex.write`).
+
+## fn stanza_build_id (backlog #1362, 2026-12-26)
+- Pure: for a multi-instance relative path `<cat>/<pn>/<pf>-<id>.gpkg.tar` (or
+  `.xpak`, i.e. `parent().parent()` non-empty) whose stem after `pf` is `-<digits>`,
+  returns `<id>` from the file name; otherwise returns the archive's embedded
+  `BUILD_ID`. Matches portuale's own `portage-binpkg::local_index::scan_binpkg_file`
+  multi-instance rule (filename `PF` + `-<id>` -> `BUILD_ID` = `<id>`), so a later
+  `-K` has `entry.build_id` matching this stanza under `indexed_binpkg` and
+  `local_index_record`. Unit-tested in `ebuild_package::tests` (including
+  `dev-libs/a/a-1.gpkg.tar` not being mistaken for a numbered instance).
+
+## fn read_packages_blocks
+- 2026-12-27: only a missing file is an empty index. Any other read error is returned: both callers write back what they read, so an unreadable `Packages` used to lose every entry but the new one. Bytes that are not UTF-8 are replaced, for the same reason.
+
+## fn binpkg_build_ids
+- The directory scan of `allocate_binpkg_build_id`, split out so that `emerge_getbinpkg::allocated_download_rel` can also look at the files already there. The former "increment past an occupied name" loop is gone: the highest id plus one is free by construction.

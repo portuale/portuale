@@ -133,9 +133,9 @@ per-tmp-dir guard, not to the basetemp. Keep basetemps under `/var/tmp`, delete 
 ones only, and never one a live suite is using.
 
 ```
-../pmtest/scripts/pytest-parallel.sh          # whole suite, 8 workers, ~13 min on ~5200 tests, rebuilds the binary
-JOBS=n ../pmtest/scripts/pytest-parallel.sh   # change workers; extra args go to pytest
-python3 -m pytest pytests-contract-suite -q   # serial fallback, ~8 min
+../pmtest/scripts/pytest-parallel.sh          # whole suite, 8 workers, ~5 min on 5656 tests, rebuilds the binary
+JOBS=n ../pmtest/scripts/pytest-parallel.sh   # change workers (16 is fastest here, ~3.5 min); extra args go to pytest
+python3 -m pytest pytests-contract-suite -q   # serial fallback
 ```
 
 ## Traps

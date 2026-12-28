@@ -1,7 +1,6 @@
 //! Solves slot conflicts directly, without backtracking.
 
 use crate::*;
-use std::ops::ControlFlow;
 
 /// Unconditional direct solve of solvable slot conflicts (no backtracking
 /// gate: the capture says `backtrack: 0/0`, zero retries, yet reconciled).
@@ -39,10 +38,11 @@ pub(crate) struct DirectSolveOutput {
 pub(crate) enum DirectSolveNode {
     NonConflict,
     Instance(usize, usize),
+    Indirect(usize),
     OrTuple(usize),
 }
 
-/// Whether `atom_text` accepts conflict `c`'s instance `inst_idx`.
+/// Whether the atom of `parent` accepts conflict `c`'s instance `inst_idx`.
 /// `for_skipped` selects Portage's plain-match form used for the
 /// missed-update recording (no `is_arg_parent` gate there).
 // Portage: depgraph.py, _solve_non_slot_operator_slot_conflicts (parent, atom matching)
@@ -50,9 +50,10 @@ pub(crate) fn direct_solve_atom_matches(
     input: &DirectSolveInput<'_>,
     c: &SlotConflict,
     inst_idx: usize,
-    atom_text: &str,
+    parent: &SlotConflictParent,
     arg_mode: bool,
 ) -> bool {
+    let atom_text = parent.atom.as_str();
     let inst = &c.instances[inst_idx];
     if arg_mode && inst.installed {
         return false;
@@ -101,10 +102,17 @@ pub(crate) fn direct_solve_atom_matches(
     if portage_dep::match_from_list(&probe_atom, &[probe.as_str()]).is_none_or(|m| m.is_empty()) {
         return false;
     }
-    let use_deps = atom.use_deps.unwrap_or_default();
-    if use_deps.is_empty() {
+    if atom.use_deps.is_none_or(|deps| deps.is_empty()) {
         return true;
     }
+    let (pc, pp, pv) = parent_identity(&parent.parent_cpv).unwrap_or_default();
+    let use_deps = ParentUse {
+        gate: input.gate,
+        config: input.config,
+        root: input.root,
+        entries: input.entries,
+    }
+    .use_deps((&pc, &pp, &pv), atom_text);
     let (enabled, declared) = direct_solve_instance_use(input, &c.category, &c.package, inst);
     portage_dep::use_deps_satisfied_union(
         &use_deps,
@@ -217,25 +225,48 @@ pub(crate) fn direct_solve_slot_conflicts(input: DirectSolveInput<'_>) -> Direct
             }
         }
     }
-    // All conflict members, for the non-conflict test: a parent naming a
-    // conflict instance draws a package-to-package edge instead of the
-    // sink substitution.
+    let indirect_indices = indirect_entries(&input);
+    let indirect_pos: HashMap<usize, usize> = indirect_indices
+        .iter()
+        .enumerate()
+        .map(|(id, &idx)| (idx, id))
+        .collect();
+    let graph = build_conflict_graph(BuildConflictGraphArgs {
+        input: &input,
+        indirect_indices: &indirect_indices,
+        indirect_pos: &indirect_pos,
+        order: &order,
+    });
     let mut removed: Vec<(String, String, String, String)> = Vec::new();
     let mut skipped: Vec<SkippedUpdate> = Vec::new();
     let mut surviving: Vec<SlotConflict> = Vec::new();
-    'conflict: for (ci, c) in input.conflicts.iter().enumerate() {
-        if solve_one_conflict(SolveOneConflictArgs {
+    for (ci, c) in input.conflicts.iter().enumerate() {
+        if graph.skipped_conflicts[ci] {
+            surviving.push(c.clone());
+            continue;
+        }
+        finish_conflict(FinishConflictArgs {
             c,
             input: &input,
-            surviving: &mut surviving,
-            order: &order,
+            forced: &graph.forced,
             ci,
+            surviving: &mut surviving,
             removed: &mut removed,
             skipped: &mut skipped,
-        })
-        .is_break()
-        {
-            continue 'conflict;
+        });
+    }
+    for (id, &entry_idx) in indirect_indices.iter().enumerate() {
+        if graph.forced.contains(&DirectSolveNode::Indirect(id)) {
+            continue;
+        }
+        let e = &input.entries[entry_idx];
+        if let Some(version) = merge_bound_version(&e.outcome) {
+            removed.push((
+                e.category.clone(),
+                e.package.clone(),
+                version.clone(),
+                String::new(),
+            ));
         }
     }
     // Blocks in first-recorded order; parents inside one block are sorted
@@ -268,28 +299,36 @@ pub(crate) fn direct_solve_slot_conflicts(input: DirectSolveInput<'_>) -> Direct
     }
 }
 
-/// The values [`solve_one_conflict`] reads from its caller.
-pub(crate) struct SolveOneConflictArgs<'a> {
-    pub(crate) c: &'a SlotConflict,
-    pub(crate) input: &'a DirectSolveInput<'a>,
-    pub(crate) surviving: &'a mut Vec<SlotConflict>,
-    pub(crate) order: &'a HashMap<(usize, usize), usize>,
-    pub(crate) ci: usize,
-    pub(crate) removed: &'a mut Vec<(String, String, String, String)>,
-    pub(crate) skipped: &'a mut Vec<SkippedUpdate>,
+/// A merge-bound binary parent with a visible ebuild replacement in its slot:
+/// the conflict must reach the slot-conflict ABI probe, not the direct solve.
+fn binary_parent_has_ebuild(input: &DirectSolveInput<'_>, pc: &str, pp: &str, pv: &str) -> bool {
+    let Some(entry) = input.entries.iter().find(|e| {
+        e.source == CandidateSource::Binary
+            && e.category == pc
+            && e.package == pp
+            && merge_bound_version(&e.outcome).map(String::as_str) == Some(pv)
+    }) else {
+        return false;
+    };
+    let Some(slot) = entry.slot.as_deref() else {
+        return false;
+    };
+    input.gate.repo_candidates(pc, pp).ok().is_some_and(|cs| {
+        cs.iter().any(|c| {
+            c.source == CandidateSource::Ebuild
+                && c.slot == slot
+                && vercmp_ordering(&c.version, pv) != std::cmp::Ordering::Less
+                && is_visible(c, pc, pp, input.config)
+                && !input
+                    .excluded
+                    .iter()
+                    .any(|ex| matches_cli_option_atom(ex, &format!("{pc}/{pp}-{}", c.version)))
+        })
+    })
 }
 
-/// Solve one slot conflict: protect, remove or skip its instances; Break means the conflict survives as it is.
-pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<()> {
-    let SolveOneConflictArgs {
-        c,
-        input,
-        surviving,
-        order,
-        ci,
-        removed,
-        skipped,
-    } = args;
+/// Whether a conflict is held for the rebuild path instead of direct solve.
+fn conflict_held_for_rebuild(c: &SlotConflict, input: &DirectSolveInput<'_>) -> bool {
     // Slot-operator rebuild conflicts and need-rebuild-trailer conflicts
     // never enter the direct solve; they survive as-is.
     let stuck_rebuild_parent = c.instances.iter().flat_map(|i| &i.parents).any(|p| {
@@ -308,7 +347,7 @@ pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<
             .iter()
             .any(|(v, _, _)| v == &pv)
         {
-            return false;
+            return binary_parent_has_ebuild(input, &pc, &pp, &pv);
         }
         let cpv = format!("{pc}/{pp}-{pv}");
         input
@@ -317,53 +356,55 @@ pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<
             .any(|ex| matches_cli_option_atom(ex, &cpv))
             || useoldpkg_atom_matches(&pc, &pp, &pv)
     });
-    if stuck_rebuild_parent
+    stuck_rebuild_parent
         || input
             .replace_cps
             .contains(&(c.category.clone(), c.package.clone()))
+}
+
+/// The graph node of one conflict parent: a conflict instance, an indirect
+/// entry, or the shared non-conflict sink.
+fn conflict_parent_node(
+    p: &SlotConflictParent,
+    input: &DirectSolveInput<'_>,
+    indirect_indices: &[usize],
+) -> DirectSolveNode {
+    let Some((pc, pp, pv)) = parent_identity(&p.parent_cpv) else {
+        // A top-level `(Argument)` pull: no package parent, so the shared sink.
+        return DirectSolveNode::NonConflict;
+    };
+    if let Some((mci, mii)) = member_of(&(pc.clone(), pp.clone()), &pv, p.installed, input) {
+        return DirectSolveNode::Instance(mci, mii);
+    }
+    if !p.installed
+        && let Some(id) = indirect_indices.iter().position(|&idx| {
+            let e = &input.entries[idx];
+            e.category == pc
+                && e.package == pp
+                && merge_bound_version(&e.outcome).is_some_and(|v| *v == pv)
+        })
     {
-        surviving.push(c.clone());
-        return ControlFlow::Break(());
+        return DirectSolveNode::Indirect(id);
     }
-    let arg_mode = direct_solve_arg_mode(input, c);
-    // Edges: (parent node, matched instance indices).
-    let mut edges: Vec<(DirectSolveNode, Vec<usize>)> = Vec::new();
-    let mut protect_all = false;
-    for (ii, inst) in c.instances.iter().enumerate() {
-        let _ = ii;
-        for p in &inst.parents {
-            let parent_node = match parent_identity(&p.parent_cpv) {
-                Some((pc, pp, pv)) => member_of(&(pc.clone(), pp.clone()), &pv, p.installed, input)
-                    .map_or(DirectSolveNode::NonConflict, |(mci, mii)| {
-                        DirectSolveNode::Instance(mci, mii)
-                    }),
-                // A top-level `(Argument)` pull: no package parent, so the
-                // shared sink; its atom still matches normally below.
-                None => DirectSolveNode::NonConflict,
-            };
-            let mut matched: Vec<usize> = Vec::new();
-            for (jj, _) in c.instances.iter().enumerate() {
-                if direct_solve_atom_matches(input, c, jj, &p.atom, arg_mode) {
-                    matched.push(jj);
-                }
-            }
-            if matched.is_empty() {
-                // No instance matches: protect the whole conflict from
-                // removal instead of solving it wrong.
-                protect_all = true;
-            } else if matched.len() > 1 {
-                matched.sort_by_key(|jj| order.get(&(ci, *jj)).copied().unwrap_or(usize::MAX));
-                edges.push((parent_node, matched));
-            } else {
-                edges.push((parent_node, matched));
-            }
-        }
-    }
-    // Children adjacency for the forced exploration.
-    let mut children: HashMap<DirectSolveNode, Vec<DirectSolveNode>> = HashMap::new();
-    // or_tuple bodies, by edge index.
-    let mut tuples: Vec<Vec<(usize, usize)>> = Vec::new();
-    for (parent, matched) in &edges {
+    DirectSolveNode::NonConflict
+}
+
+/// Edges for one conflict: `parent -> matched instance` (or its `or_tuple`).
+struct AddConflictEdgesArgs<'a> {
+    ci: usize,
+    edges: &'a [(DirectSolveNode, Vec<usize>)],
+    children: &'a mut HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
+    tuples: &'a mut Vec<Vec<(usize, usize)>>,
+}
+
+fn add_conflict_edges(args: AddConflictEdgesArgs<'_>) {
+    let AddConflictEdgesArgs {
+        ci,
+        edges,
+        children,
+        tuples,
+    } = args;
+    for (parent, matched) in edges {
         if matched.len() > 1 {
             let id = tuples.len();
             tuples.push(matched.iter().map(|jj| (ci, *jj)).collect());
@@ -378,18 +419,253 @@ pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<
                 .push(DirectSolveNode::Instance(ci, matched[0]));
         }
     }
-    let forced = protect_forced_instances(ProtectForcedInstancesArgs {
-        protect_all,
+}
+
+/// The values [`add_indirect_edges`] reads from its caller.
+struct AddIndirectEdgesArgs<'a> {
+    input: &'a DirectSolveInput<'a>,
+    indirect_indices: &'a [usize],
+    indirect_pos: &'a HashMap<usize, usize>,
+    children: &'a mut HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
+}
+
+/// Edges from each indirect entry's parents to the entry.
+fn add_indirect_edges(args: AddIndirectEdgesArgs<'_>) {
+    let AddIndirectEdgesArgs {
+        input,
+        indirect_indices,
+        indirect_pos,
+        children,
+    } = args;
+    for (id, &entry_idx) in indirect_indices.iter().enumerate() {
+        for parent_idx in parent_entries_of(input.entries, entry_idx) {
+            let parent_node =
+                match entry_conflict_instance(&input.entries[parent_idx], input.conflicts) {
+                    Some((ci, ii)) => DirectSolveNode::Instance(ci, ii),
+                    None => indirect_pos
+                        .get(&parent_idx)
+                        .map_or(DirectSolveNode::NonConflict, |&pid| {
+                            DirectSolveNode::Indirect(pid)
+                        }),
+                };
+            let child = DirectSolveNode::Indirect(id);
+            let list = children.entry(parent_node).or_default();
+            if !list.contains(&child) {
+                list.push(child);
+            }
+        }
+    }
+}
+
+/// The values [`propagate_forced`] reads from its caller.
+struct PropagateForcedArgs<'a> {
+    children: &'a HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
+    tuples: &'a [Vec<(usize, usize)>],
+    order: &'a HashMap<(usize, usize), usize>,
+    seeds: Vec<DirectSolveNode>,
+}
+
+/// Every graph node the forced seeds reach. An `or_tuple` waits until the
+/// plain edges are exhausted, then forces one member unless one is already
+/// forced: the one that leaves the fewest conflicts with two forced versions,
+/// the first pulled among equals.
+fn propagate_forced(args: PropagateForcedArgs<'_>) -> HashSet<DirectSolveNode> {
+    let PropagateForcedArgs {
+        children,
+        tuples,
+        order,
+        seeds,
+    } = args;
+    let mut forced: HashSet<DirectSolveNode> = HashSet::new();
+    let mut pending_tuples = force_reachable(children, &mut forced, seeds);
+    while let Some(id) = pending_tuples.pop() {
+        let node = |m: &(usize, usize)| DirectSolveNode::Instance(m.0, m.1);
+        let members = &tuples[id];
+        if members.iter().any(|m| forced.contains(&node(m))) {
+            continue;
+        }
+        let chosen = members.iter().min_by_key(|m| {
+            let mut trial = forced.clone();
+            force_reachable(children, &mut trial, vec![node(m)]);
+            let rank = order.get(m).copied().unwrap_or(usize::MAX);
+            (doubly_forced_conflicts(&trial), rank)
+        });
+        let start = chosen.map(node).into_iter().collect();
+        pending_tuples.extend(force_reachable(children, &mut forced, start));
+    }
+    forced
+}
+
+/// Forces `start` and all its plain edges reach; returns the `or_tuple`s met
+/// for the first time.
+fn force_reachable(
+    children: &HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
+    forced: &mut HashSet<DirectSolveNode>,
+    start: Vec<DirectSolveNode>,
+) -> Vec<usize> {
+    let mut unexplored = start;
+    let mut tuples_met = Vec::new();
+    while let Some(node) = unexplored.pop() {
+        if !forced.insert(node.clone()) {
+            continue;
+        }
+        if let DirectSolveNode::OrTuple(id) = node {
+            tuples_met.push(id);
+        } else {
+            unexplored.extend(children.get(&node).into_iter().flatten().cloned());
+        }
+    }
+    tuples_met
+}
+
+/// How many conflicts have two or more forced instances.
+fn doubly_forced_conflicts(forced: &HashSet<DirectSolveNode>) -> usize {
+    let mut per_conflict: HashMap<usize, usize> = HashMap::new();
+    for node in forced {
+        if let DirectSolveNode::Instance(ci, _) = node {
+            *per_conflict.entry(*ci).or_default() += 1;
+        }
+    }
+    per_conflict.values().filter(|n| **n > 1).count()
+}
+
+/// Parent edges for one conflict, plus whether any parent matched nothing
+/// (which protects the whole conflict from removal).
+fn collect_conflict_edges(
+    c: &SlotConflict,
+    input: &DirectSolveInput<'_>,
+    indirect_indices: &[usize],
+    arg_mode: bool,
+) -> (Vec<(DirectSolveNode, Vec<usize>)>, bool) {
+    let mut edges: Vec<(DirectSolveNode, Vec<usize>)> = Vec::new();
+    let mut protect_all = false;
+    for inst in &c.instances {
+        for p in &inst.parents {
+            let parent_node = conflict_parent_node(p, input, indirect_indices);
+            let mut matched: Vec<usize> = Vec::new();
+            for (jj, _) in c.instances.iter().enumerate() {
+                if direct_solve_atom_matches(input, c, jj, p, arg_mode) {
+                    matched.push(jj);
+                }
+            }
+            if matched.is_empty() {
+                // No instance matches: protect the whole conflict from
+                // removal instead of solving it wrong.
+                protect_all = true;
+            } else {
+                edges.push((parent_node, matched));
+            }
+        }
+    }
+    (edges, protect_all)
+}
+
+/// The values [`build_conflict_graph`] reads from its caller.
+struct BuildConflictGraphArgs<'a> {
+    input: &'a DirectSolveInput<'a>,
+    indirect_indices: &'a [usize],
+    indirect_pos: &'a HashMap<usize, usize>,
+    order: &'a HashMap<(usize, usize), usize>,
+}
+
+/// The graph verdict: which conflicts are held for the rebuild path, and the
+/// forced nodes after one shared propagation.
+struct ConflictGraph {
+    skipped_conflicts: Vec<bool>,
+    forced: HashSet<DirectSolveNode>,
+}
+
+fn build_conflict_graph(args: BuildConflictGraphArgs<'_>) -> ConflictGraph {
+    let BuildConflictGraphArgs {
+        input,
+        indirect_indices,
+        indirect_pos,
+        order,
+    } = args;
+    let mut skipped_conflicts = vec![false; input.conflicts.len()];
+    let mut protect_all_conflicts = vec![false; input.conflicts.len()];
+    let mut children: HashMap<DirectSolveNode, Vec<DirectSolveNode>> = HashMap::new();
+    let mut tuples: Vec<Vec<(usize, usize)>> = Vec::new();
+    for (ci, c) in input.conflicts.iter().enumerate() {
+        if conflict_held_for_rebuild(c, input) {
+            skipped_conflicts[ci] = true;
+            continue;
+        }
+        let arg_mode = direct_solve_arg_mode(input, c);
+        let (edges, protect_all) = collect_conflict_edges(c, input, indirect_indices, arg_mode);
+        if protect_all {
+            protect_all_conflicts[ci] = true;
+        }
+        add_conflict_edges(AddConflictEdgesArgs {
+            ci,
+            edges: &edges,
+            children: &mut children,
+            tuples: &mut tuples,
+        });
+    }
+    add_indirect_edges(AddIndirectEdgesArgs {
+        input,
+        indirect_indices,
+        indirect_pos,
+        children: &mut children,
+    });
+    let seeds = graph_seeds(input, &skipped_conflicts, &protect_all_conflicts);
+    let forced = propagate_forced(PropagateForcedArgs {
         children: &children,
         tuples: &tuples,
         order,
-        c,
-        ci,
+        seeds,
     });
+    ConflictGraph {
+        skipped_conflicts,
+        forced,
+    }
+}
+
+/// Initial forced nodes: the non-conflict sink and every instance of a
+/// skipped or protected conflict.
+fn graph_seeds(
+    input: &DirectSolveInput<'_>,
+    skipped_conflicts: &[bool],
+    protect_all_conflicts: &[bool],
+) -> Vec<DirectSolveNode> {
+    let mut seeds = vec![DirectSolveNode::NonConflict];
+    for (ci, c) in input.conflicts.iter().enumerate() {
+        if skipped_conflicts[ci] || protect_all_conflicts[ci] {
+            for jj in 0..c.instances.len() {
+                seeds.push(DirectSolveNode::Instance(ci, jj));
+            }
+        }
+    }
+    seeds
+}
+
+/// The values [`finish_conflict`] reads from its caller.
+struct FinishConflictArgs<'a> {
+    c: &'a SlotConflict,
+    input: &'a DirectSolveInput<'a>,
+    forced: &'a HashSet<DirectSolveNode>,
+    ci: usize,
+    surviving: &'a mut Vec<SlotConflict>,
+    removed: &'a mut Vec<(String, String, String, String)>,
+    skipped: &'a mut Vec<SkippedUpdate>,
+}
+
+/// Pair one conflict's instances against the forced set and keep any survivors.
+fn finish_conflict(args: FinishConflictArgs<'_>) {
+    let FinishConflictArgs {
+        c,
+        input,
+        forced,
+        ci,
+        surviving,
+        removed,
+        skipped,
+    } = args;
     let mut dropped_versions: Vec<String> = Vec::new();
     pair_instance_with_others(PairInstanceWithOthersArgs {
         c,
-        forced: &forced,
+        forced,
         ci,
         dropped_versions: &mut dropped_versions,
         removed,
@@ -408,88 +684,101 @@ pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<
         rest.resolved_version = rest.instances[0].version.clone();
         surviving.push(rest);
     }
-    ControlFlow::Continue(())
 }
 
-/// The values [`protect_forced_instances`] reads from its caller.
-pub(crate) struct ProtectForcedInstancesArgs<'a> {
-    pub(crate) protect_all: bool,
-    pub(crate) children: &'a HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
-    pub(crate) tuples: &'a [Vec<(usize, usize)>],
-    pub(crate) order: &'a HashMap<(usize, usize), usize>,
-    pub(crate) c: &'a SlotConflict,
-    pub(crate) ci: usize,
+/// The version a graph entry's outcome names.
+fn graph_entry_version(e: &GraphEntry) -> Option<&str> {
+    match &e.outcome {
+        PretendOutcome::New { version }
+        | PretendOutcome::AlreadyInstalled { version }
+        | PretendOutcome::Reinstall { version, .. }
+        | PretendOutcome::Uninstall { version } => Some(version),
+        PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => Some(to),
+        PretendOutcome::NoVisibleCandidate => None,
+    }
 }
 
-/// Explore from the non-conflict sink and protect every instance a forced edge reaches.
-pub(crate) fn protect_forced_instances(
-    args: ProtectForcedInstancesArgs<'_>,
-) -> HashSet<DirectSolveNode> {
-    let ProtectForcedInstancesArgs {
-        protect_all,
-        children,
-        tuples,
-        order,
-        c,
-        ci,
-    } = args;
-    let mut forced: HashSet<DirectSolveNode> = HashSet::new();
-    if !protect_all {
-        forced.insert(DirectSolveNode::NonConflict);
-        let mut unexplored = vec![DirectSolveNode::NonConflict];
-        let mut explored: HashSet<DirectSolveNode> = HashSet::new();
-        let mut pending_tuples: Vec<usize> = Vec::new();
-        while let Some(node) = unexplored.pop() {
-            if let Some(kids) = children.get(&node) {
-                for child in kids {
-                    if !explored.insert(child.clone()) {
-                        continue;
-                    }
-                    forced.insert(child.clone());
-                    match child {
-                        DirectSolveNode::Instance(_, _) => unexplored.push(child.clone()),
-                        DirectSolveNode::OrTuple(id) => pending_tuples.push(*id),
-                        DirectSolveNode::NonConflict => {}
-                    }
-                }
-            }
-        }
-        // `or_tuple`s resolve only once every plain package had its chance:
-        // an already-forced member satisfies the dependency, otherwise the
-        // first-pulled member wins.
-        while let Some(id) = pending_tuples.pop() {
-            let members = &tuples[id];
-            if members
-                .iter()
-                .any(|m| forced.contains(&DirectSolveNode::Instance(m.0, m.1)))
-            {
-                continue;
-            }
-            let mut first = members.clone();
-            first.sort_by_key(|m| order.get(m).copied().unwrap_or(usize::MAX));
-            if let Some(winner) = first.first() {
-                forced.insert(DirectSolveNode::Instance(winner.0, winner.1));
-                unexplored.push(DirectSolveNode::Instance(winner.0, winner.1));
-            }
-        }
-        // Dependencies of forced packages join the set.
-        while let Some(node) = unexplored.pop() {
-            if let Some(kids) = children.get(&node) {
-                for child in kids {
-                    if explored.insert(child.clone()) {
-                        forced.insert(child.clone());
-                        unexplored.push(child.clone());
-                    }
-                }
-            }
-        }
-    } else {
-        // Protected: every instance is forced, nothing is removed.
-        for (jj, _) in c.instances.iter().enumerate() {
-            forced.insert(DirectSolveNode::Instance(ci, jj));
+/// Which conflict instance a graph entry represents, if any.
+fn entry_conflict_instance(e: &GraphEntry, conflicts: &[SlotConflict]) -> Option<(usize, usize)> {
+    let installed = matches!(e.outcome, PretendOutcome::AlreadyInstalled { .. });
+    let version = graph_entry_version(e)?;
+    conflicts.iter().enumerate().find_map(|(ci, c)| {
+        c.instances.iter().enumerate().find_map(|(ii, inst)| {
+            (c.category == e.category
+                && c.package == e.package
+                && inst.version == version
+                && inst.installed == installed)
+                .then_some((ci, ii))
+        })
+    })
+}
+
+/// Merge-bound entries needed only by conflict packages or by other such
+/// entries, in entry order. A requested package is never one of them.
+fn indirect_entries(input: &DirectSolveInput<'_>) -> Vec<usize> {
+    let mut parents: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (idx, e) in input.entries.iter().enumerate() {
+        for cp in selected_dep_cps(e) {
+            parents.entry(cp).or_default().push(idx);
         }
     }
-    forced
+    let mut losing: HashSet<usize> = HashSet::new();
+    let mut open: Vec<(usize, &[usize])> = Vec::new();
+    for (idx, e) in input.entries.iter().enumerate() {
+        let cp = (e.category.clone(), e.package.clone());
+        if entry_conflict_instance(e, input.conflicts).is_some() {
+            losing.insert(idx);
+        } else if merge_bound_version(&e.outcome).is_some()
+            && !input.top_level.contains(&cp)
+            && let Some(wanted_by) = parents.get(&cp)
+        {
+            open.push((idx, wanted_by));
+        }
+    }
+    let mut out = Vec::new();
+    // Repeat until nothing changes, so the visiting order does not matter.
+    loop {
+        let before = out.len();
+        open.retain(|(idx, wanted_by)| {
+            let mut others = wanted_by.iter().filter(|p| *p != idx).peekable();
+            let only_losing = others.peek().is_some() && others.all(|p| losing.contains(p));
+            if only_losing {
+                losing.insert(*idx);
+                out.push(*idx);
+            }
+            !only_losing
+        });
+        if out.len() == before {
+            break;
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// The selected dependency categories/packages of an entry, in declaration order.
+fn selected_dep_cps(e: &GraphEntry) -> Vec<(String, String)> {
+    e.deps
+        .iter()
+        .filter(|d| d.is_followed())
+        .map(|d| (d.category.clone(), d.package.clone()))
+        .collect()
+}
+
+/// Entry indices whose selected dependency edges point at `child_idx`'s `cat/pkg`.
+fn parent_entries_of(entries: &[GraphEntry], child_idx: usize) -> Vec<usize> {
+    let child = &entries[child_idx];
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, e)| {
+            *idx != child_idx
+                && e.deps.iter().any(|d| {
+                    d.is_followed() && d.category == child.category && d.package == child.package
+                })
+        })
+        .map(|(idx, _)| idx)
+        .collect()
 }
 
 /// The values [`pair_instance_with_others`] reads from its caller.
@@ -556,7 +845,7 @@ pub(crate) fn pair_instance_with_others(args: PairInstanceWithOthersArgs<'_>) {
                 continue;
             }
             for p in &other.parents {
-                if direct_solve_atom_matches(input, c, jj, &p.atom, false) {
+                if direct_solve_atom_matches(input, c, jj, p, false) {
                     continue;
                 }
                 // The skipped block renders the full display; the notice

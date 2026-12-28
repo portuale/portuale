@@ -64,7 +64,6 @@ fn use_dep_on_an_ebuild_and_an_equal_use_dep_parent_change_together() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 1);
     assert_eq!(
         got.changes,
         vec![vec![
@@ -92,7 +91,6 @@ fn ebuild_with_foo_against_installed_without_it_turns_foo_off_on_both() {
     };
     let got = solve_slot_conflicts(&[conflict]);
     assert_eq!(got.conflict_count, 1);
-    assert_eq!(got.solution_count, 1);
     assert_eq!(
         got.changes,
         vec![vec![
@@ -121,7 +119,6 @@ fn two_solutions_reduce_to_one_change() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 2);
     assert_eq!(
         got.changes,
         vec![vec![
@@ -131,11 +128,10 @@ fn two_solutions_reduce_to_one_change() {
     );
 }
 
-/// The shape of case 6 with `L` also asking `bar?`: the first candidate
-/// turns `bar` off on `K`, which is already off, so Portage rejects it
-/// (quirk Q21) and the explanation suggests the spurious `+bar`.
+/// The shape of case 6 with `L` also asking `bar?`: `bar` is already off on
+/// `K`, so turning `foo` off is enough and no `+bar` is suggested.
 #[test]
-fn turning_off_a_flag_that_is_already_off_invalidates_the_candidate() {
+fn a_flag_that_is_already_off_needs_no_change() {
     let ebuild = node("sci-libs/K-1", "0", false, &["foo", "bar"], &["foo"]);
     let installed = node("sci-libs/K-1", "0", true, &["foo", "bar"], &[]);
     let l = node("sci-libs/L-1", "0", false, &["bar"], &[]);
@@ -148,11 +144,10 @@ fn turning_off_a_flag_that_is_already_off_invalidates_the_candidate() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 1);
     assert_eq!(
         got.changes,
         vec![vec![
-            change("sci-libs/K-1", &[("foo", false), ("bar", true)]),
+            change("sci-libs/K-1", &[("foo", false)]),
             change("sci-libs/M-1", &[("foo", false)]),
         ]]
     );
@@ -175,7 +170,6 @@ fn flags_missing_from_iuse_leave_no_solution() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 0);
     assert!(got.changes.is_empty());
 }
 
@@ -205,7 +199,6 @@ fn version_conflicts_have_no_solution() {
     };
     for conflict in [eq, range] {
         let got = solve_slot_conflicts(&[conflict]);
-        assert_eq!(got.solution_count, 0);
         assert!(got.changes.is_empty());
     }
 }
@@ -227,7 +220,6 @@ fn mixed_use_and_version_parents_have_no_solution() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 0);
     assert!(got.changes.is_empty());
 }
 
@@ -246,7 +238,7 @@ fn argument_parents_on_two_sub_slots_have_no_solution() {
         ],
     };
     let got = solve_slot_conflicts(&[conflict]);
-    assert_eq!(got.solution_count, 0);
+    assert!(got.changes.is_empty());
 }
 
 fn solvable_conflict(n: usize) -> HandlerConflict {
@@ -276,7 +268,6 @@ fn version_pinned_conflict() -> HandlerConflict {
 #[test]
 fn search_goes_past_the_all_ebuild_configuration_with_few_conflicts() {
     let got = solve_slot_conflicts(&[solvable_conflict(1), version_pinned_conflict()]);
-    assert_eq!(got.solution_count, 1);
     assert_eq!(
         got.changes,
         vec![vec![change("dev-libs/S1-1", &[("foo", true)])]]
@@ -293,7 +284,6 @@ fn search_stops_after_the_first_configuration_with_more_than_four_conflicts() {
         .collect();
     let got = solve_slot_conflicts(&conflicts);
     assert_eq!(got.conflict_count, 5);
-    assert_eq!(got.solution_count, 0);
     assert!(got.changes.is_empty());
 }
 

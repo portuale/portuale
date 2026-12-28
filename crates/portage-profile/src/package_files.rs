@@ -180,7 +180,10 @@ pub(crate) fn parse_package_accept_keywords_lines(lines: &[String]) -> Vec<(Stri
         let Some(atom) = parts.next() else {
             continue;
         };
-        let keywords: Vec<String> = parts.map(String::from).collect();
+        let keywords: Vec<String> = parts
+            .take_while(|token| !token.starts_with('#'))
+            .map(String::from)
+            .collect();
         result.push((atom.to_string(), keywords));
     }
     result
@@ -215,60 +218,69 @@ pub(crate) fn parse_license_groups_lines(lines: &[String]) -> HashMap<String, Ve
     groups
 }
 
-/// Expands one license token against `groups`: plain names pass
-/// through; `@group` (optionally negated) expands recursively, silently
-/// literal on cycles or unknown groups.
-// Portage: LicenseManager._expandLicenseToken
-pub(crate) fn expand_license_token(
-    token: &str,
-    groups: &HashMap<String, Vec<String>>,
-) -> Vec<String> {
-    fn expand(
-        token: &str,
-        groups: &HashMap<String, Vec<String>>,
-        traversed: &mut HashSet<String>,
-    ) -> Vec<String> {
-        let (negate, license_name) = match token.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, token),
-        };
-        let Some(group_name) = license_name.strip_prefix('@') else {
-            return vec![token.to_string()];
-        };
-        let mut result: Vec<String> = if traversed.contains(group_name) {
-            vec![format!("@{group_name}")]
-        } else if let Some(members) = groups.get(group_name) {
-            traversed.insert(group_name.to_string());
-            let mut out = Vec::new();
-            for member in members {
-                // A group's member list never contains a "-"-negated entry.
-                if !member.starts_with('-') {
-                    out.extend(expand(member, groups, traversed));
-                }
-            }
-            traversed.remove(group_name);
-            out
-        } else {
-            vec![format!("@{group_name}")]
-        };
-        if negate {
-            result = result.iter().map(|t| format!("-{t}")).collect();
-        }
-        result
-    }
-    expand(token, groups, &mut HashSet::new())
-}
-
-/// Expands every token in `tokens` against `groups`, in order.
-// Portage: LicenseManager.expandLicenseTokens
-pub(crate) fn expand_license_tokens(
+/// Expands every token in `tokens` against `groups`, in order, reporting
+/// circular and undefined group references in `warnings`.
+// Portage: LicenseManager, _expandLicenseToken / expandLicenseTokens
+pub(crate) fn expand_license_tokens_reporting(
     tokens: &[String],
     groups: &HashMap<String, Vec<String>>,
+    warnings: &mut Vec<ProfileWarning>,
 ) -> Vec<String> {
+    let mut undefined = HashSet::new();
     tokens
         .iter()
-        .flat_map(|t| expand_license_token(t, groups))
+        .flat_map(|t| {
+            expand_license_group(t, groups, &mut HashSet::new(), &mut undefined, warnings)
+        })
         .collect()
+}
+
+fn expand_license_group(
+    token: &str,
+    groups: &HashMap<String, Vec<String>>,
+    traversed: &mut HashSet<String>,
+    undefined: &mut HashSet<String>,
+    warnings: &mut Vec<ProfileWarning>,
+) -> Vec<String> {
+    let (negate, license_name) = match token.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, token),
+    };
+    let Some(group_name) = license_name.strip_prefix('@') else {
+        return vec![token.to_string()];
+    };
+    let mut result: Vec<String> = if traversed.contains(group_name) {
+        warnings.push(ProfileWarning {
+            rank: WARN_RANK_LICENSE,
+            text: format!("Circular license group reference detected in '{group_name}'"),
+        });
+        vec![format!("@{group_name}")]
+    } else if let Some(members) = groups.get(group_name) {
+        traversed.insert(group_name.to_string());
+        let mut out = Vec::new();
+        for member in members {
+            // A group's member list never contains a "-"-negated entry.
+            if !member.starts_with('-') {
+                out.extend(expand_license_group(
+                    member, groups, traversed, undefined, warnings,
+                ));
+            }
+        }
+        traversed.remove(group_name);
+        out
+    } else {
+        if !groups.is_empty() && undefined.insert(group_name.to_string()) {
+            warnings.push(ProfileWarning {
+                rank: WARN_RANK_LICENSE,
+                text: format!("Undefined license group '{group_name}'"),
+            });
+        }
+        vec![format!("@{group_name}")]
+    };
+    if negate {
+        result = result.iter().map(|t| format!("-{t}")).collect();
+    }
+    result
 }
 
 /// `package.use`: `<atom-or-wildcard> <use-token...>` per line, purely

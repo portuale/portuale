@@ -374,7 +374,7 @@ pub(crate) fn render_merge_rows(args: RenderMergeRowsArgs<'_>) {
                 "{}/{}-{}",
                 orphan.owner_category, orphan.owner_package, orphan.owner_version
             ),
-            !quiet,
+            RowLayout::new(quiet, columns),
             "",
             color,
             &orphan.conflict,
@@ -821,9 +821,6 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         autounmask_only,
         pretend,
         autounmask_continue,
-        backtrack_max,
-        buildpkgonly,
-        nodeps,
         ..
     } = opts;
     let verbose = verbose > 0;
@@ -879,14 +876,12 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         if has_unsolvable_blockers(result) {
             return Some(ExitCode::from(1));
         }
-        // Same slot-conflict rule as the text path (see `failure_gates` for the
-        // full grounding): a recorded conflict fails the run unless an escape
-        // holds (`--autounmask-only`, or backtracking disabled plus
-        // `--buildpkgonly`/`--nodeps`).
-        if !autounmask_only
-            && !result.slot_conflicts.is_empty()
-            && !(backtrack_max == 0 && (buildpkgonly || nodeps))
-        {
+        // Same slot-conflict rule as the text path; `--autounmask-only`
+        // reports and exits 0.
+        if !autounmask_only && slot_conflict_refuses(opts, result) {
+            return Some(ExitCode::from(1));
+        }
+        if changes_quickpkg_source(result) {
             return Some(ExitCode::from(1));
         }
         // An aborted resolve exits 1 in every output format.
@@ -898,24 +893,42 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
     None
 }
 
-/// The notice for targets satisfied by package.provided.
-pub(crate) fn show_pprovided_notice(result: &GraphResult, color: &Colorizer) {
-    // Printed to stderr, before the merge list. The "pulled in by" ref is
-    // always `'args'` (no `SetArg` tracking); the `@world`/`@selected`
-    // solution text is never reached (see `GraphEntry::pprovided_atoms`).
-    // Portage: _emerge/depgraph.py, display_problems
-    if !result.pprovided_atoms.is_empty() {
-        eprint!("{}", color.c("BAD", "\nWARNING: "));
-        if result.pprovided_atoms.len() > 1 {
-            eprintln!("Requested packages will not be merged because they are listed in");
-        } else {
-            eprintln!("A requested package will not be merged because it is listed in");
-        }
-        eprintln!("package.provided:\n");
-        for atom in &result.pprovided_atoms {
-            eprintln!("  {} pulled in by 'args'", color.c("INFORM", atom));
-        }
-        eprintln!();
+/// The notice for targets satisfied by package.provided, printed before the
+/// merge list. A world entry can be cleaned up, so it also says how.
+/// `argument_sets` maps a set member to its set path (`@world @selected`).
+// Portage: _emerge/depgraph.py, display_problems
+pub(crate) fn show_pprovided_notice(
+    result: &GraphResult,
+    argument_sets: &HashMap<String, String>,
+    color: &Colorizer,
+) {
+    if result.pprovided_atoms.is_empty() {
+        return;
+    }
+    eprint!("{}", color.c("BAD", "\nWARNING: "));
+    if result.pprovided_atoms.len() > 1 {
+        eprintln!("Requested packages will not be merged because they are listed in");
+    } else {
+        eprintln!("A requested package will not be merged because it is listed in");
+    }
+    eprintln!("package.provided:\n");
+    let mut in_world = false;
+    for atom in &result.pprovided_atoms {
+        let set = argument_sets
+            .get(atom)
+            .and_then(|path| path.rsplit(' ').next())
+            .map_or("args", |set| set.trim_start_matches('@'));
+        in_world |= matches!(set, "selected" | "world");
+        eprintln!("  {} pulled in by '{set}'", color.c("INFORM", atom));
+    }
+    eprintln!();
+    if in_world {
+        eprintln!("This problem can be solved in one of the following ways:\n");
+        eprintln!("  A) Use emaint to clean offending packages from world (if not installed).");
+        eprintln!("  B) Uninstall offending packages (cleans them from world).");
+        eprintln!("  C) Remove offending entries from package.provided.\n");
+        eprintln!("The best course of action depends on the reason that an offending");
+        eprintln!("package.provided entry exists.\n");
     }
 }
 

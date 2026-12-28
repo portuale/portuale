@@ -350,6 +350,8 @@ impl<'a> ResolveCtx<'a> {
         &self,
         entries: &[GraphEntry],
     ) -> HashSet<(String, String)> {
+        // The other root's rows replace nothing here.
+        let entries = &*entries_of_root(self, entries, false);
         if !self.slot_op_reachable.is_empty() {
             let live = self.live_slot_op_reachable(entries);
             return self.slot_op_reachable.difference(&live).cloned().collect();
@@ -392,11 +394,25 @@ impl<'a> ResolveCtx<'a> {
         super::feedback::live_reachable_consumers(self, entries)
     }
 
+    /// The target root, and the running root when it is another one.
+    pub(crate) fn roots(&self) -> Vec<&'a Path> {
+        std::iter::once(self.root)
+            .chain(self.cross_root())
+            .collect()
+    }
+
     /// The running root this walk resolves build-time groups against, if it
     /// differs from the target root.
     pub(crate) fn cross_root(&self) -> Option<&'a Path> {
         self.root_deps_running_root
             .filter(|r| r.as_os_str() != self.root.as_os_str())
+    }
+
+    /// The root a graph node is merged into (Portage's `Package.root_config`).
+    pub(crate) fn node_root(&self, targets_running_root: bool) -> &'a Path {
+        self.cross_root()
+            .filter(|_| targets_running_root)
+            .unwrap_or(self.root)
     }
 
     /// Whether Portage is in complete mode on a pass with these `entries`: the
@@ -432,6 +448,43 @@ impl<'a> ResolveCtx<'a> {
         package: &str,
     ) -> Result<std::sync::Arc<Vec<Candidate>>, Error> {
         self.gate().repo_candidates(category, package)
+    }
+
+    /// The visible ebuilds of `category/package` and, as the options allow,
+    /// its visible binary packages this run would use.
+    pub(crate) fn usable_candidates(
+        &self,
+        category: &str,
+        package: &str,
+        config: &portage_profile::Config,
+    ) -> Vec<Candidate> {
+        let mut ebuilds: Vec<Candidate> = Vec::new();
+        if !self.usepkgonly
+            && let Ok(listed) = self.repo_candidates(category, package)
+        {
+            ebuilds.extend(listed.iter().cloned());
+        }
+        let mut binaries: Vec<Candidate> = Vec::new();
+        if self.usepkg || self.usepkgonly || self.getbinpkg {
+            binaries = list_binary_candidates(&self.local_binpkg, category, package);
+        }
+        if self.getbinpkg {
+            binaries.extend(list_remote_binary_candidates(
+                &config.binrepos,
+                self.root,
+                &self.local_binpkg,
+                category,
+                package,
+            ));
+        }
+        let gate = BinaryGate::of_ctx(self, &ebuilds);
+        binaries.retain(|b| {
+            gate.rejection(b, (category, package), config, &[])
+                .is_none()
+        });
+        ebuilds.extend(binaries);
+        ebuilds.retain(|c| is_visible(c, category, package, config));
+        ebuilds
     }
 
     pub(crate) fn new(req: &'a ResolveRequest) -> Result<Self, Error> {

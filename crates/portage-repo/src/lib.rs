@@ -14,6 +14,7 @@ mod merge_order;
 mod resolver_trace;
 mod solver_bridge;
 
+mod binary_gate;
 mod binary_index;
 mod binpkg_use;
 mod buildpkg_proactive;
@@ -33,6 +34,7 @@ mod installed;
 mod license;
 mod maintainers;
 mod manifest_settings;
+mod mask_notices;
 mod masked_deps;
 mod metadata_cache;
 pub mod needed_elf;
@@ -119,12 +121,14 @@ pub(crate) fn test_categories(repos: &[crate::RepoConfig]) -> std::collections::
 #[cfg(test)]
 mod tests;
 
+pub use binary_gate::*;
 pub use binary_index::*;
 pub use binpkg_use::*;
 pub use buildpkg_proactive::BuildpkgProactive;
 pub(crate) use buildpkg_proactive::{ProactiveRebuildArgs, proactive_rebuild_wanted};
 pub use candidates::*;
 pub use categories::*;
+pub use config_match::matches_cli_option_atom;
 pub(crate) use config_match::*;
 pub(crate) use dep_chain::*;
 pub(crate) use dep_validate::*;
@@ -142,6 +146,7 @@ pub use stale_pins::stale_pinned_closure;
 pub use license::installed_license_accepted;
 pub use maintainers::*;
 pub use manifest_settings::*;
+pub use mask_notices::*;
 pub use masked_deps::*;
 pub use metadata_cache::*;
 pub use paths::*;
@@ -155,7 +160,7 @@ pub use updates::*;
 pub use use_display::*;
 pub use use_flags::*;
 pub(crate) use use_unsat::*;
-pub use user_patches::*;
+pub(crate) use user_patches::*;
 pub use visibility::*;
 pub use visibility_use_flip::*;
 

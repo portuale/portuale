@@ -125,8 +125,14 @@ pub(crate) fn fold_package_use(args: FoldPackageUseArgs<'_>) -> Result<(), Error
     };
 
     // `configdict["env.d"]["USE"]`: the lowest USE_ORDER tier, from
-    // `<eroot>/etc/profile.env`. Practically always empty.
+    // `<eroot>/etc/profile.env`. Its USE_EXPAND variables expand in that
+    // same tier after its USE tokens.
     config.envd_use_tokens = read_envd_use_tokens(eroot);
+    append_envd_use_expand_tokens(
+        &mut config.envd_use_tokens,
+        &config.envd_vars,
+        &config.use_expand,
+    );
 
     config.package_use = parse_package_use_lines(&profile_use_lines, false);
     config.package_use_user = parse_package_use_lines(&user_use_lines, true);

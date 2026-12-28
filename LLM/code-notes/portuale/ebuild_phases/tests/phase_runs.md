@@ -13,10 +13,12 @@ Phase-run integration tests (subprocess-driven). Context moved out of the code c
 - From feat#157 S6 / #151: `has_version`/`best_version` in a phase go through the tracked `bin/portageq-wrapper` shim to the native `portuale portageq`, on the files tree and (with the feature) on a sqlite database, whether or not `3rdparty/portage` is present. Only the sqlite block adds variants.
 - An empty ROOT-owned database: samepkg is only "installed" on the files tree, so a native helper reading the wrong backend would answer differently. Fresh builddir per variant: a finished phase leaves its `.pretended` marker behind and is then skipped.
 - `has_version` without `-r` reads the vdb at ROOT: an existing but empty tree answers 1 (a missing one exits 64).
+- #1152: this test and `replacing_the_running_binary_mid_run_keeps_later_phases_working` use the fixture tree as ROOT and start `portuale ebuild` with `env_clear`; without an empty `PORTAGE_LOGDIR` the direct ebuild's foreground log goes to `<ROOT>/var/log/portuale` inside `../pmtest/fixtures`. Both children now clear `PORTUALE_LOGDIR` and `PORTAGE_LOGDIR`, like `self_exe::hermetic_portuale`.
 
 ## fn replacing_the_running_binary_mid_run_keeps_later_phases_working
 - #331: replacing the running binary's file mid-run must not break the later phases. `pkg_setup` atomically replaces `PORTUALE_BIN` (a private copy of the release binary, the way `cargo build` or a merge of a new portuale does), then `src_unpack` calls `has_version` through `portageq-wrapper`. Before the fix the second phase got `PORTUALE_BIN=<path> (deleted)` from `current_exe()` and the shim died with `No such file or directory`. Portage has no self-exec: its helpers are files under `PORTAGE_BIN_PATH` that a portage merge replaces in place, and later phases run the new files, which is what a path resolved once gives too.
 - An external `cp`, not `std::fs::copy`: a sibling test thread that forks while this process holds the copy open for writing would keep that fd until its exec, and exec'ing the copy then fails with ETXTBSY.
+- #1152: its child also runs against the fixtures as ROOT, so it clears `PORTUALE_LOGDIR` and `PORTAGE_LOGDIR`.
 
 ## fn portage_ipc_daemon_in_the_calling_env_never_reaches_a_phase
 - #326 S2/D6: `PORTAGE_IPC_DAEMON=1` in the calling environment must not reach the phase, so `has_version` keeps going through `portageq-wrapper` (`phase-helpers.sh:911-915`) and answers for real. (Without the drop, the phase would take the `ebuild-ipc` branch and die on its 127.)

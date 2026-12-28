@@ -4,6 +4,7 @@
 Files: `catalyst_prepare.rs` (`--prepare`), `catalyst_snapshot.rs` (`-s`), `catalyst.rs` (options, `--check`, `--show-config`), `catalyst_spec.rs` (spec reader), `catalyst_conf.rs` (`catalyst.conf`), `catalyst_keys.rs` (generated key tables), `catalyst_plan.rs` (`--plan`, `--explain`).
 
 ## fn run
+- Split (pure move) into `Report` (`emit`, `fail`), `load_config_layers`, `run_snapshot_action`, `process_spec`, `run_prepare_step` and `run_finish_step`.
 - Actions: `--check` (default with `-f`), `--show-config`, `--plan`, `--explain TARGET`; they combine. `-c` may repeat (later files win); without it `<root>/etc/catalyst/catalyst.conf` is used if it exists (`--show-config` insists on it).
 - Options catalyst has and this applet answers "is not done" (exit 2): `-a`, `-p`, `-P`, `-T`, `-F`, `--enter-chroot`. Accepted and ignored: `-d -v --log-level --log-file --color --nocolor --trace --profile`, `--unversioned-cachedir`; `--versioned-cachedir` changes the cache paths of `--plan`. `-C key=value` does not exist in 4.2.0 and is refused.
 - Exit 0 clean (warnings do not count), 1 an `error` finding, 2 usage, unreadable file, action not done.

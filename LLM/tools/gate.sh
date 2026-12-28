@@ -68,8 +68,8 @@ grep -E '^test .* \.\.\. FAILED$' "$OUT/test.txt" | sed 's/^/  /'
 
 git -C ../pmtest checkout -- fixtures/
 git -C ../pmtest clean -fdq fixtures/
-(cd ../pmtest && python3 -m pytest pytests-contract-suite -q -rfE -p no:cacheprovider \
-    --basetemp="$OUT/pytest") >"$OUT/contract.txt" 2>&1
+JOBS=16 ../pmtest/scripts/pytest-parallel.sh -rfE --basetemp="$OUT/pytest" \
+    >"$OUT/contract.txt" 2>&1
 echo "contract rc=$?"
 tail -1 "$OUT/contract.txt" | sed 's/^/  /'
 grep -E '^(FAILED|ERROR) ' "$OUT/contract.txt" | sed 's/^/  /'

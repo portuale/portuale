@@ -63,9 +63,26 @@ pub struct Candidate {
     /// carry `""` (never filtered). Lowercase hex, like Portage.
     // Portage: Package.py, `user_patches`
     pub user_patches: String,
+    /// The `CHOST` this binary was built for; empty for ebuilds and for a
+    /// record that does not say.
+    pub chost: String,
 }
 
 impl Candidate {
+    /// The flags a built candidate was built with, sorted, when one of its
+    /// license, `PROPERTIES` or `RESTRICT` conditionals depends on them.
+    pub(crate) fn recorded_use(&self) -> Vec<&str> {
+        let conditional = [&self.license, &self.properties, &self.restrict]
+            .iter()
+            .any(|value| value.contains('?'));
+        let Some(built) = self.binary_use.as_ref().filter(|_| conditional) else {
+            return Vec::new();
+        };
+        let mut flags: Vec<&str> = built.iter().map(String::as_str).collect();
+        flags.sort_unstable();
+        flags
+    }
+
     /// The string an atom is matched against: `cat/pkg-ver:slot/sub::repo`.
     /// The only place that formats it from a `Candidate`; `match_str_lint`
     /// rejects hand-built copies, which once dropped the sub-slot.
@@ -95,6 +112,7 @@ impl Candidate {
             eapi: _,          // field-ok: grammar selection, not matched
             binary_deps: _,   // field-ok: --binpkg-changed-deps data, not matched
             user_patches: _,  // field-ok: --binpkg-respect-user-patches data, not matched
+            chost: _,         // field-ok: a mask reason, not an atom property
         } = self;
         format!("{category}/{package}-{version}:{slot}/{sub_slot}::{repo_name}")
     }
@@ -305,6 +323,7 @@ pub(crate) fn list_candidates_uncached(
                         build_time: None,
                         eapi,
                         user_patches: String::new(),
+                        chost: String::new(),
                         binary_deps: HashMap::new(),
                     });
                 }
@@ -335,6 +354,7 @@ pub(crate) fn list_candidates_uncached(
                 build_id: None,
                 build_time: None,
                 user_patches: String::new(),
+                chost: String::new(),
                 // Every cache entry carries `EAPI` (egencache writes it);
                 // without one the ebuild predates the format: EAPI 0.
                 eapi: metadata
@@ -377,12 +397,12 @@ impl CategoryGate<'_> {
         }
     }
 
-    /// Portage's `!!! '<cp>' has a category that is not listed in ...` line
-    /// for one unlisted cp. The path renders the config root with exactly
+    /// The notice for one cp whose category is not listed. The path renders the config root with exactly
     /// one trailing slash, like Portage's normalised `%s` substitution.
     pub fn unlisted_category_line(&self, category: &str, package: &str) -> String {
         format!(
-            "\n!!! '{category}/{package}' has a category that is not listed in {}etc/portage/categories",
+            "\n!!! '{category}/{package}' has a category that no repository lists in profiles/categories.\n\
+             !!! To use it anyway, add '{category}' to {}etc/portage/categories",
             root_with_trailing_slash(self.config_root)
         )
     }

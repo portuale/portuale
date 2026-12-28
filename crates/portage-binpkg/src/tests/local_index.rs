@@ -96,16 +96,54 @@ fn populate_local_pkgdir_aborts_on_fatal_files() {
     let scratch = ScratchDir::new("scan-fatal").unwrap();
     let pkgdir = scratch.path();
     fs::create_dir_all(pkgdir.join("dev-libs")).unwrap();
-    // Every xpak read error is Fatal (`read_xpak_metadata`).
-    fs::write(
-        pkgdir.join("dev-libs/fatalpkg-1.0.tbz2"),
-        b"not an xpak binpkg",
-    )
-    .unwrap();
+    // A real I/O/read failure inside gpkg metadata is still Fatal: a
+    // structurally valid container whose inner `metadata.tar` is not a tar.
+    let manifest = format!(
+        "{}{}{}",
+        data_line("gpkg-1", b""),
+        data_line("metadata.tar", b"not a tar"),
+        data_line("image.tar", b""),
+    );
+    let (_guard, g) = build_gpkg(
+        "fatalpkg-1.0",
+        &[
+            ("gpkg-1", b""),
+            ("metadata.tar", b"not a tar"),
+            ("image.tar", b""),
+        ],
+        Some(&manifest),
+    );
+    fs::copy(&g, pkgdir.join("dev-libs/fatalpkg-1.0.gpkg.tar")).unwrap();
 
     let err =
         populate_local_pkgdir(pkgdir, true, false).expect_err("a fatal file must abort the scan");
-    assert!(err.contains("fatalpkg-1.0.tbz2"), "{err}");
+    assert!(err.contains("fatalpkg-1.0.gpkg.tar"), "{err}");
+}
+
+#[test]
+fn populate_local_pkgdir_skips_malformed_unindexed_xpak_files() {
+    let scratch = ScratchDir::new("scan-skip-xpak").unwrap();
+    let pkgdir = scratch.path();
+    fs::create_dir_all(pkgdir.join("dev-libs/broken")).unwrap();
+    fs::copy(
+        fixture("pkgdir/dev-libs/packagepkg-1.0.tbz2"),
+        pkgdir.join("dev-libs/packagepkg-1.0.tbz2"),
+    )
+    .unwrap();
+    fs::write(pkgdir.join("dev-libs/broken-1.0.tbz2"), b"not an xpak").unwrap();
+    fs::write(
+        pkgdir.join("dev-libs/broken/broken-1.0-1.xpak"),
+        b"not an xpak",
+    )
+    .unwrap();
+
+    let entries = populate_local_pkgdir(pkgdir, true, false)
+        .expect("malformed xpak files must not abort the scan");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(
+        entries[0].get("CPV").map(String::as_str),
+        Some("dev-libs/packagepkg-1.0")
+    );
 }
 
 #[test]

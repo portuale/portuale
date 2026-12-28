@@ -7,7 +7,6 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::common::portuale_binary;
 use crate::tree::Ebuild;
@@ -38,12 +37,16 @@ pub fn fill(
         );
         return;
     };
-    static RUNS: AtomicU32 = AtomicU32::new(0);
-    let n = RUNS.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("sestante-eix-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let dir = match tempfile::Builder::new().prefix("sestante-eix-").tempdir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            let _ = writeln!(warn, "eix-update: warning: temporary directory: {e}");
+            return;
+        }
+    };
+    let scratch = dir.path();
     let wanted: Vec<&Ebuild> = todo.iter().map(|&i| &ebuilds[i]).collect();
-    if let Err(e) = regen(&exe, root, repos, &wanted, &scratch) {
+    if let Err(e) = regen(&exe, root, repos, &wanted, scratch) {
         let _ = writeln!(warn, "eix-update: warning: sourcing ebuilds failed: {e}");
     }
     let mut failed = 0;
@@ -66,7 +69,6 @@ pub fn fill(
             "eix-update: warning: {failed} ebuilds could not be sourced; listed with what the cache says, if anything"
         );
     }
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 /// True when the entry carries an `_md5_` that no longer matches the ebuild

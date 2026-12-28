@@ -16,6 +16,9 @@ The state and result of one resolver pass.
 ## field PassResult::parent_flip_rescued
 - Backlog #217: the `'parent_flip` off-arm records the flip and fails instead of the overlay. Portage's counterpart collects the flip post-failure (`_apply_parent_use_changes`, `depgraph.py:5820`), so the `_success_without_autounmask` tail is pre-empted and the "terminated early" notice prints.
 
+## field PassResult::rebuild_if_refusal
+- #1216: set by `step_rebuild_if_restart` when a rebuild is needed and `--backtrack=0` allows no restart. The driver turns it into `Error::Detail` (rc 1) right after `collect_feedback`.
+
 ## field PassResult::abi_rebuilds
 - #24 S3. Stashed by `collect_feedback`. `None` = the scan did not run for this pass (the `get_best_run` re-pass, which never goes through `collect_feedback`). Portage's `_forced_rebuilds`.
 
@@ -96,3 +99,6 @@ The state and result of one resolver pass.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): The atoms each owner's `||` groups chose on the disjunctive stack, keyed `(category, package, version, targets_running_root)`; marks `DepEdge::walk_chosen` (#625).
+
+## fn owner_is_merging_binary (#1263, #1264)
+- True when the queuing owner cp has a merge-bound binary entry in this pass's entries. Used by the two slot-collision forgiveness sites so only installed consumers get the rebuild-trigger forgiveness.

@@ -108,8 +108,8 @@ pub(crate) fn new_protect_filename(dest: &Path, newmd5: &str) -> Result<PathBuf,
 }
 
 /// Portage's `dblink._new_backup_path`: the first `dest.backup.NNNN` (from
-/// `0000`) with no file, symlink or directory yet. Used where a symlink
-/// would otherwise overwrite a directory.
+/// `0000`) with no file, symlink or directory yet. Used where a merge target
+/// of the wrong type cannot be replaced (file/directory, symlink/directory).
 /// Portage: lib/portage/dbapi/vartree.py, dblink._new_backup_path
 pub(crate) fn new_backup_path(dest: &Path) -> PathBuf {
     let dest_str = dest.display().to_string();
@@ -210,6 +210,30 @@ pub(crate) fn carry_xattrs(
     Ok(())
 }
 
+/// Removes the set-user-ID and set-group-ID bits from a regular file
+/// that has another hard link, so the surviving link cannot run the old
+/// binary with elevated privileges. A single-link file, a non-regular
+/// file, and a file without those bits keep their mode.
+/// Portage: lib/portage/dbapi/vartree.py, _unmerge_pkgfiles (`unlink`)
+pub(crate) fn drop_setid_bits_if_hardlinked(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                || e.raw_os_error() == Some(libc::ENOTDIR) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let mode = meta.permissions().mode();
+    if !meta.file_type().is_file() || meta.nlink() < 2 || mode & 0o6000 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & !0o6000))
+}
+
 /// Portage's `movefile` atomic replacement for a regular file: copy to a
 /// temporary, apply owner/mode/mtime, then rename over `dest`, never
 /// writing through the live inode (an in-place copy would rewrite running
@@ -239,6 +263,7 @@ pub(crate) fn replace_file_atomic(
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
         set_file_mtime(&tmp, mtime).map_err(|e| format!("{}: {e}", tmp.display()))?;
         carry_xattrs(src, &tmp, dest, xattrs)?;
+        drop_setid_bits_if_hardlinked(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         std::fs::rename(&tmp, dest)
             .map_err(|e| format!("{} -> {}: {e}", tmp.display(), dest.display()))
     })();
@@ -265,6 +290,7 @@ pub(crate) fn replace_symlink_atomic(
             std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
         lchown_or_chown(&tmp, src_meta.uid(), src_meta.gid(), true)?;
         set_symlink_file_times(&tmp, mtime).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        drop_setid_bits_if_hardlinked(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         std::fs::rename(&tmp, dest)
             .map_err(|e| format!("{} -> {}: {e}", tmp.display(), dest.display()))
     })();
@@ -315,8 +341,8 @@ pub(crate) fn protect_decision(args: ProtectDecisionArgs<'_>) -> Result<(PathBuf
         // Portage's `dest_mode is None` (the live destination is missing).
         if matched.is_some() {
             // A previous instance recorded this path, so divert into a fresh
-            // `._cfgNNNN_` sibling instead of re-creating a removed path.
-            cfgfiledict.insert(abs_path.to_string(), src_md5.to_string());
+            // `._cfgNNNN_` sibling instead of re-creating a removed path. The
+            // config memory is not updated for a missing destination.
             return Ok((new_protect_filename(dest, src_md5)?, true));
         }
         return Ok((dest.to_path_buf(), true));

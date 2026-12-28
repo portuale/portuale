@@ -26,7 +26,6 @@
 //!   `rpath`, `needed`. Removal is `remove_all(id)`.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::thread::ThreadId;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -220,16 +219,13 @@ impl WriteTxn for RedbTxn<'_> {
         self.op(true, |t| put_pending(t, key, name, data, FILE_MODE))
     }
 
-    /// Reads `src` whole; its permission bits come with it (the mtime does
-    /// not). The error names `src`.
+    /// Reads `src` whole and stores its bytes with the readable entry-file
+    /// mode (Portage `shutil.copyfile`; the source mode does not carry).
     fn copy_entry_file(&mut self, key: &EntryKey, name: &str, src: &Path) -> Result<()> {
         self.op(true, |t| {
             pending(t, key)?;
             let data = std::fs::read(src).map_err(|e| Error::io(src, e))?;
-            let mode = std::fs::metadata(src)
-                .map_err(|e| Error::io(src, e))?
-                .mode();
-            put_pending(t, key, name, &data, mode)
+            put_pending(t, key, name, &data, FILE_MODE)
         })
     }
 

@@ -14,6 +14,20 @@ pub(crate) struct PreserveLibsOnUnmergeArgs<'a> {
     pub(crate) is_replacement: bool,
 }
 
+/// Prints Portage's `>>> needed` lines for the libraries an unmerge keeps,
+/// root-prefixed like `dblink.getcontents()` keys.
+// Portage: vartree.py, dblink._prune_plib_registry
+fn print_needed_unmerge_libs(root: &Path, contents_text: &str, preserved: &BTreeSet<String>) {
+    let index = ContentsIndex::new(root, contents_text);
+    for path in preserved {
+        let Some((matched, obj_type)) = index.find(root, path) else {
+            continue;
+        };
+        let abs = root.join(matched.trim_start_matches('/'));
+        println!(">>> needed   {obj_type} {}", abs.display());
+    }
+}
+
 /// Unregisters this package's registry entry, then re-registers libraries still needed
 /// under the package being removed. Replacement mode only unregisters and returns empty.
 /// Returns the preserved paths for the caller to exclude from file removal.
@@ -102,12 +116,13 @@ pub(crate) fn preserve_libs_on_unmerge_into(
             .map(|(_, path)| path.to_string())
             .collect();
 
-        let owner_entries = owner_entries_with_preserved_orphans(root, &registry_preserved);
+        let owner_entries = owner_entries_with_preserved_orphans(root, &registry_preserved)?;
         let map = crate::needed_elf::rebuild(root, &owner_entries);
         let defpath =
             crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
 
-        let old_owner_is_owner = |p: &str| owns_path_pf(root, category, pf, p);
+        let index = ContentsIndex::new(root, contents_text);
+        let old_owner_is_owner = |p: &str| index.owns(root, p);
         let new_owner_is_owner = |_: &str| false;
 
         crate::needed_elf::find_libs_to_preserve(crate::needed_elf::FindLibsToPreserveArgs {
@@ -130,6 +145,7 @@ pub(crate) fn preserve_libs_on_unmerge_into(
         paths: &[],
     });
     if !is_replacement && !preserved.is_empty() {
+        print_needed_unmerge_libs(root, contents_text, &preserved);
         let paths_vec: Vec<String> = preserved.iter().cloned().collect();
         register_preserved_libs(RegisterPreservedLibsArgs {
             registry: &mut registry,
@@ -156,11 +172,14 @@ pub(crate) fn preserve_libs_on_unmerge_into(
 /// The libraries the `removed` packages (`(category, pf)`) own that a file
 /// outside them still links against, per package in `removed` order: what
 /// their unmerges, taken together, would have to preserve.
+///
+/// # Errors
+/// The installed packages cannot be listed.
 // Portage: vartree.py, dblink._find_libs_to_preserve
 pub(crate) fn libs_still_linked(
     root: &Path,
     removed: &[(String, String)],
-) -> Vec<BTreeSet<String>> {
+) -> Result<Vec<BTreeSet<String>>, String> {
     let owned: Vec<HashSet<String>> = removed
         .iter()
         .map(|(category, pf)| {
@@ -173,7 +192,7 @@ pub(crate) fn libs_still_linked(
     let all: HashSet<&str> = owned.iter().flatten().map(String::as_str).collect();
     let old_contents: Vec<String> = all.iter().map(|p| p.to_string()).collect();
     let owner_entries =
-        owner_entries_with_preserved_orphans(root, &read_plib_registry(root).preserved_libs());
+        owner_entries_with_preserved_orphans(root, &read_plib_registry(root).preserved_libs())?;
     let map = crate::needed_elf::rebuild(root, &owner_entries);
     let defpath =
         crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
@@ -186,7 +205,7 @@ pub(crate) fn libs_still_linked(
             old_owner_is_owner: &|p: &str| all.contains(p),
             new_owner_is_owner: &|_: &str| false,
         });
-    owned
+    Ok(owned
         .iter()
         .map(|paths| {
             linked
@@ -195,7 +214,7 @@ pub(crate) fn libs_still_linked(
                 .cloned()
                 .collect()
         })
-        .collect()
+        .collect())
 }
 
 /// Every registered preserved-library path, keyed by owning cpv.
@@ -220,7 +239,7 @@ pub(crate) struct FindUnusedPreservedLibsArgs<'a> {
 #[cfg(test)]
 pub(crate) fn find_unused_preserved_libs(
     args: FindUnusedPreservedLibsArgs<'_>,
-) -> BTreeMap<String, BTreeSet<String>> {
+) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let FindUnusedPreservedLibsArgs {
         root,
         unmerge_no_replacement,
@@ -252,9 +271,12 @@ pub(crate) struct FindUnusedPreservedLibsInArgs<'a> {
 }
 
 /// [`find_unused_preserved_libs`] over an explicit in-memory registry.
+///
+/// # Errors
+/// The installed packages cannot be listed, so no library is known unused.
 pub(crate) fn find_unused_preserved_libs_in(
     args: FindUnusedPreservedLibsInArgs<'_>,
-) -> BTreeMap<String, BTreeSet<String>> {
+) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let FindUnusedPreservedLibsInArgs {
         root,
         registry,
@@ -266,7 +288,7 @@ pub(crate) fn find_unused_preserved_libs_in(
     } = args;
     let plib_dict = registry.preserved_libs();
     if plib_dict.is_empty() {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
 
     let owner_entries = linkage_owner_entries(
@@ -275,7 +297,7 @@ pub(crate) fn find_unused_preserved_libs_in(
         exclude_cpvs,
         replacement_preserved,
         replacement_needed,
-    );
+    )?;
     let map = crate::needed_elf::rebuild(root, &owner_entries);
     let defpath =
         crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
@@ -326,7 +348,7 @@ pub(crate) fn find_unused_preserved_libs_in(
             cpv_lib_map.entry(cpv.clone()).or_default().insert(path);
         }
     }
-    cpv_lib_map
+    Ok(cpv_lib_map)
 }
 
 /// Arguments of [`prune_unused_preserved_libs`].
@@ -397,7 +419,7 @@ pub(crate) fn prune_unused_preserved_libs_into(
         exclude_cpvs,
         replacement_preserved,
         replacement_needed,
-    });
+    })?;
 
     let mut removed: Vec<String> = Vec::new();
     let mut parent_dirs: BTreeSet<PathBuf> = BTreeSet::new();

@@ -1111,6 +1111,7 @@ fn suggested_use_flip_skips_a_flip_that_breaks_required_use() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };

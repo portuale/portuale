@@ -50,3 +50,6 @@ Dependency priorities, the edges they label and the ignore rungs.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): On a `||` branch the walk itself chose for this group (#625).
+
+## fn DepEdge::is_followed
+The one spelling of `alt.is_none() || walk_chosen`, which six places repeated. `resolve/cycles.rs` keeps its own test against the kept edges.

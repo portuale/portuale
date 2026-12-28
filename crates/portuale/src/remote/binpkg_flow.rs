@@ -287,6 +287,7 @@ pub(crate) struct RunBinpkgFlowArgs<'a> {
     pub(crate) install_mask_prunes_usr_share: bool,
     pub(crate) regen_features: Option<&'a str>,
     pub(crate) regen_bzip2: Option<&'a str>,
+    pub(crate) hooks: HookSource<'a>,
 }
 
 /// One binpkg end to end (bundle, stream, unpack, phases, merge,
@@ -306,6 +307,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
         install_mask_prunes_usr_share,
         regen_features,
         regen_bzip2,
+        hooks,
     } = args;
     let staging = TempDir::new("portuale-remote-bundle").keep();
     if let Err(message) = std::fs::create_dir_all(&staging) {
@@ -318,6 +320,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
         gpg: &crate::binpkg::GpgVerify::from_env(),
         install_mask,
         install_mask_prunes_usr_share,
+        hooks: Some(hooks),
     }) {
         Ok(staged) => staged,
         Err(message) => {
@@ -428,6 +431,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
             pn: &staged.pn,
             new_pf: &staged.pf,
             new_mainslot: mainslot,
+            hooks,
         });
         for pf in &shipment.shipped {
             println!(
@@ -610,11 +614,19 @@ pub(crate) fn run_bundle_stage(
             return ExitCode::from(1);
         }
     };
-    let (_repos, config) = match crate::pretend::load_repos_and_config(&config_dir, env_root.path())
+    let (repos, config) = match crate::pretend::load_repos_and_config(&config_dir, env_root.path())
     {
         Ok(loaded) => loaded,
         Err(message) => {
             eprintln!("mrg: --remote-binpkg: cannot resolve the client config: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let case_insensitive = crate::global_updates::settings_for(&config).case_insensitive;
+    let moves = match client_pending_moves(ctx, control, &repos, case_insensitive) {
+        Ok(moves) => moves,
+        Err(message) => {
+            eprintln!("mrg: --remote-binpkg: package moves: {message}");
             return ExitCode::from(1);
         }
     };
@@ -628,6 +640,12 @@ pub(crate) fn run_bundle_stage(
         eprintln!("{message}");
         return ExitCode::from(1);
     }
+    if let Some(moves) = &moves
+        && let Err(message) = carry_out_moves(ctx, control, moves)
+    {
+        eprintln!("mrg: --remote-binpkg: package moves: {message}");
+        return ExitCode::from(1);
+    }
     match run_binpkg_flow(RunBinpkgFlowArgs {
         ctx,
         control,
@@ -639,6 +657,10 @@ pub(crate) fn run_bundle_stage(
         install_mask_prunes_usr_share,
         regen_features: Some(&regen_features),
         regen_bzip2: Some(&regen_bzip2),
+        hooks: HookSource {
+            config: &config,
+            config_root: &config_dir,
+        },
     }) {
         Ok(_) => ExitCode::from(0),
         Err(message) => {

@@ -20,3 +20,6 @@ Adds the chosen candidate to the graph, with its autounmask suggestions.
 
 ## progress counter (#977 S2)
 - `push_graph_entry` bumps `nodes` just before the entry push, the S0-measured site. Guarded by `ctx.progress`, so an uncounted run pays one `Option` test.
+
+## fn replaced_installed
+#1451: reads the root the node is merged into. It read the target root for every node: a package new on the running root was shown as `NS` with the target's version, and an update there without its old version. `resolve_root_deps_build_entries` uses it too.

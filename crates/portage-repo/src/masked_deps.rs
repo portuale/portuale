@@ -281,9 +281,7 @@ pub(crate) fn highest_available_candidate_ignoring_use(
 }
 
 /// Human reason strings for a candidate that is *not* [`is_visible`] -- the
-/// `(masked by: …)` text after each `- <cpv>` line. `package.mask`, the
-/// `KEYWORDS` string and the `LICENSE` string match Portage verbatim;
-/// `PROPERTIES`/`RESTRICT` render as the bare key name.
+/// `(masked by: …)` text after each `- <cpv>` line. Each says what to accept.
 // Portage: getmaskingstatus._getmaskingstatus, _get_masking_status
 pub(crate) fn candidate_masking_reasons(
     candidate: &Candidate,
@@ -316,41 +314,29 @@ pub(crate) fn candidate_masking_reasons(
         reasons.push("package.mask".to_string());
     }
 
-    if !license_accepted(candidate, category, package, &candidate_str, config) {
-        let missing = missing_licenses(candidate, category, package, &candidate_str, config);
-        reasons.push(if missing.is_empty() {
-            "LICENSE".to_string()
-        } else {
-            format!("{} license(s)", missing.join(" "))
+    match missing_licenses(candidate, category, package, &candidate_str, config) {
+        Ok(missing) if missing.is_empty() => {}
+        Ok(missing) => reasons.push(format!("{} license(s)", missing.join(" "))),
+        Err(e) => reasons.push(format!("invalid: LICENSE: {e}")),
+    }
+
+    for which in [MetadataKey::Properties, MetadataKey::Restrict] {
+        let refused = refused_tokens(&MetadataKeyArgs {
+            candidate,
+            category,
+            package,
+            candidate_str: &candidate_str,
+            config,
+            which,
+        })
+        .map(|tokens| tokens.join(" "));
+        reasons.extend(match (which, refused) {
+            (_, Ok(tokens)) if tokens.is_empty() => None,
+            (MetadataKey::Properties, Ok(tokens)) => Some(format!("{tokens} properties")),
+            (MetadataKey::Restrict, Ok(tokens)) => Some(format!("{tokens} in RESTRICT")),
+            (MetadataKey::Properties, Err(e)) => Some(format!("invalid: PROPERTIES: {e}")),
+            (MetadataKey::Restrict, Err(e)) => Some(format!("invalid: RESTRICT: {e}")),
         });
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        reasons.push("PROPERTIES".to_string());
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
-        reasons.push("RESTRICT".to_string());
     }
 
     // The reason reads the effective KEYWORDS (profile `package.keywords`
@@ -372,17 +358,22 @@ pub(crate) fn candidate_masking_reasons(
         accept_keywords: &config.accept_keywords,
         package_accept_keywords: &config.package_accept_keywords,
     }) {
-        // Portage stacks KEYWORDS incrementally first, which drops every
-        // `-arch` token, so a `-arch` alone reads as `missing keyword`.
-        let kmask = eff_keywords
+        // `-arch` says the package is known not to work there; no keyword
+        // says nobody tried.
+        let kmask = ['~', '-']
             .iter()
-            .find_map(|k| {
-                k.strip_prefix('~')
-                    .filter(|a| config.accept_keywords.contains(*a))
-                    .map(|a| format!("~{a}"))
+            .find_map(|mark| {
+                eff_keywords.iter().find(|k| {
+                    k.strip_prefix(*mark)
+                        .is_some_and(|a| config.accept_keywords.contains(a))
+                })
             })
-            .unwrap_or_else(|| "missing".to_string());
+            .map_or("missing", String::as_str);
         reasons.push(format!("{kmask} keyword"));
+    }
+
+    if !chost_accepted(config, &candidate.chost) {
+        reasons.push(format!("CHOST: {}", candidate.chost));
     }
 
     // `invalid` reasons go last, after the masking-status ones.
@@ -421,22 +412,31 @@ pub struct MaskedDepReport {
 
 /// What Portage's `show_masked_packages` prints under one masked row: the
 /// `package.mask` file and the comment above the matching entry, and the
-/// path of each license the row still needs accepting.
+/// path of each license the row still needs accepting. Unlike Portage, also the
+/// USE changes the row needs besides its unmasking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MaskedRowNotes {
     pub mask_comment: Option<(PathBuf, Vec<String>)>,
     pub licenses: Vec<(String, PathBuf)>,
+    pub use_changes: Option<String>,
 }
 
 /// The notes of each row in `rows`, looked up in `pool` (the candidates the
-/// rows were built from) by version and repo.
+/// rows were built from) by version and repo. `atom` is the dependency that asks
+/// for them.
 // Portage: depgraph.py, show_masked_packages (getmaskingreason, _getMissingLicenses, findLicensePath)
 pub(crate) fn masked_row_notes(
     pool: &[Candidate],
     repos: &[RepoConfig],
     rows: &[(String, Vec<String>)],
+    atom: Option<&str>,
     config: &portage_profile::Config,
 ) -> Vec<MaskedRowNotes> {
+    // drop-ok: the rows were matched with it, and only a note is lost
+    let use_deps = atom
+        .and_then(portage_dep::parse_atom)
+        .and_then(|atom| atom.use_deps)
+        .unwrap_or_default();
     rows.iter()
         .map(|(cpv, reasons)| {
             if reasons.iter().any(|r| r.starts_with("EAPI ")) {
@@ -463,15 +463,37 @@ pub(crate) fn masked_row_notes(
                 .filter(|(_, comment)| !comment.is_empty());
             let cpv_str = c.match_str(&category, &package);
             let licenses = missing_licenses(c, &category, &package, &cpv_str, config)
+                .unwrap_or_default()
                 .into_iter()
                 .filter_map(|l| find_license_path(repos, &l).map(|p| (l, p)))
                 .collect();
             MaskedRowNotes {
                 mask_comment,
                 licenses,
+                use_changes: use_change_note(c, (&category, &package), &use_deps, config),
             }
         })
         .collect()
+}
+
+/// What `use_deps` ask of a masked `candidate`: unmasking it alone would only
+/// lead to the next failure.
+fn use_change_note(
+    candidate: &Candidate,
+    (category, package): (&str, &str),
+    use_deps: &[portage_dep::UseDep],
+    config: &portage_profile::Config,
+) -> Option<String> {
+    let changes = needed_use_changes(candidate, category, package, use_deps, config)?;
+    let (_, use_flags) = candidate_iuse_and_use(candidate, category, package, config)?;
+    let cp = (category, package);
+    let broken = constraints_broken_by(candidate, cp, &changes, &use_flags, config)
+        .map(|constraints| format!(", which breaks its REQUIRED_USE: {constraints}"));
+    Some(format!(
+        "It also needs USE {}{}",
+        signed_flags(&changes),
+        broken.unwrap_or_default()
+    ))
 }
 
 /// Portage's `portdbapi.findLicensePath`: the first readable
@@ -498,6 +520,9 @@ pub fn show_masked_packages(rows: &[(String, Vec<String>)], notes: &[MaskedRowNo
     for (i, (cpv, reasons)) in rows.iter().enumerate() {
         out.push_str(&format!("- {cpv} (masked by: {})\n", reasons.join(", ")));
         let n = notes.get(i).unwrap_or(&none);
+        if let Some(changes) = &n.use_changes {
+            out.push_str(&format!("  {changes}\n"));
+        }
         if let Some((path, comment)) = &n.mask_comment
             && !shown_comments.contains(&comment)
         {
@@ -585,35 +610,6 @@ fn masked_rows_for_pool(
     masked_rows_for_pool_inner(candidates, atom_str, atom, config, None)
 }
 
-/// The `--binpkg-respect-use`/`--newuse`/`--changed-use` gate for
-/// [`all_binary_masked_report_with_respect_use`]: the same-version ebuild
-/// pool selection compared against (`&[]` under `--usepkgonly`, where
-/// selection saw no ebuilds — mirroring `resolve_pretend`'s empty pool),
-/// plus the three flags gating selection's `retain`.
-pub(crate) struct BinaryRespectUseGate<'a> {
-    pub(crate) respect_use: bool,
-    pub(crate) newuse: bool,
-    pub(crate) changed_use: bool,
-    /// `--binpkg-respect-user-patches` (default on): a visible binary whose
-    /// recorded `USER_PATCHES` disagrees with the local patch set reports
-    /// `user patches`, the `elif` after `changed deps`.
-    pub(crate) user_patches: bool,
-    pub(crate) ebuilds: &'a [Candidate],
-    /// The `--binpkg-changed-deps` inputs selection's second `retain` read
-    /// (`None` when `binpkg_changed_deps_active` is off, so a kept binary
-    /// stays selectable here too).
-    pub(crate) changed_deps: Option<BinaryChangedDepsGate<'a>>,
-}
-
-/// The `--binpkg-changed-deps` side of [`BinaryRespectUseGate`]: the same
-/// `root`/`repos`/`with_bdeps` selection's `binary_deps_changed` check ran
-/// with, so the report re-derives the identical rejection.
-pub(crate) struct BinaryChangedDepsGate<'a> {
-    pub(crate) root: &'a Path,
-    pub(crate) with_bdeps: bool,
-    pub(crate) gate: CategoryGate<'a>,
-}
-
 /// The `- <cpv>` text of a masked row: bare when EAPI-masked or the
 /// repo is unknown, `::repo` otherwise (Portage's `show_masked_packages`
 /// appends the repo only `if repo:`, and prints EAPI-masked rows bare).
@@ -649,7 +645,7 @@ fn masked_rows_for_pool_inner(
     atom_str: &str,
     atom: &portage_dep::Atom,
     config: &portage_profile::Config,
-    use_gate: Option<&BinaryRespectUseGate<'_>>,
+    use_gate: Option<&BinaryGate<'_>>,
 ) -> Option<Vec<(String, Vec<String>)>> {
     // Version/slot filter, USE and visibility ignored. The match runs
     // per candidate (not per string): binpkg-multi-instance builds share
@@ -666,7 +662,6 @@ fn masked_rows_for_pool_inner(
     if masked.is_empty() {
         return None;
     }
-    let respect_use_active = use_gate.is_some_and(|g| g.respect_use || g.newuse || g.changed_use);
     // Descending version.
     masked.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
     // Portage `masked_with_iuse`: when a masked match declares every
@@ -691,70 +686,15 @@ fn masked_rows_for_pool_inner(
             if masked_with_iuse && lacks_iuse(c) {
                 continue;
             }
-            let mismatched = respect_use_active
-                && use_gate.is_some_and(|g| {
-                    let ebuild_at_version = g
-                        .ebuilds
-                        .iter()
-                        .find(|e| e.source == CandidateSource::Ebuild && e.version == c.version);
-                    !binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
-                        candidate: c,
-                        ebuild_at_version,
-                        category: &atom.category,
-                        package: &atom.package,
-                        config,
-                        newuse: g.newuse,
-                        changed_use: g.changed_use,
-                        respect_use: g.respect_use,
-                    })
-                });
-            if mismatched {
-                let output_cpv = output_cpv_for_masked_row(
-                    c,
-                    atom,
-                    &["use flag configuration mismatch".to_string()],
-                );
-                if seen.insert(output_cpv.clone()) {
-                    out.push((
-                        output_cpv,
-                        vec!["use flag configuration mismatch".to_string()],
-                    ));
-                }
-                continue;
-            }
-            // Portage's `elif ... changed_deps`: a visible binary selection
-            // dropped for stale baked deps reports `changed deps`.
-            let deps_changed = use_gate.is_some_and(|g| {
-                g.changed_deps.as_ref().is_some_and(|d| {
-                    binary_deps_changed(BinaryDepsChangedArgs {
-                        root: d.root,
-                        candidate: c,
-                        category: &atom.category,
-                        package: &atom.package,
-                        with_bdeps: d.with_bdeps,
-                        gate: d.gate,
-                    })
-                })
+            let rejected = use_gate.and_then(|g| {
+                let cp = (atom.category.as_str(), atom.package.as_str());
+                g.rejection(c, cp, config, &asked_use_tokens(atom))
             });
-            if deps_changed {
-                let output_cpv = output_cpv_for_masked_row(c, atom, &["changed deps".to_string()]);
+            if let Some(rejected) = rejected {
+                let reasons = vec![rejected.mask_reason().to_string()];
+                let output_cpv = output_cpv_for_masked_row(c, atom, &reasons);
                 if seen.insert(output_cpv.clone()) {
-                    out.push((output_cpv, vec!["changed deps".to_string()]));
-                }
-                continue;
-            }
-            // Portage's `elif ... user_patches` (depgraph.py:6690-6695): a
-            // visible binary the filter dropped for disagreeing with the
-            // local patch set reports `user patches` next.
-            let patches_mismatched = use_gate.is_some_and(|g| {
-                g.user_patches
-                    && c.source == CandidateSource::Binary
-                    && !binary_user_patches_ok(c, &atom.category, &atom.package, config)
-            });
-            if patches_mismatched {
-                let output_cpv = output_cpv_for_masked_row(c, atom, &["user patches".to_string()]);
-                if seen.insert(output_cpv.clone()) {
-                    out.push((output_cpv, vec!["user patches".to_string()]));
+                    out.push((output_cpv, reasons));
                 }
                 continue;
             }
@@ -791,43 +731,11 @@ pub(crate) fn all_masked_report(
     let masked = masked_candidates_for_atom(gate, atom_str, config)?;
     let atom = portage_dep::parse_atom(atom_str)?;
     let pool = gate.repo_candidates(&atom.category, &atom.package).ok()?;
-    let notes = masked_row_notes(&pool, gate.repos, &masked, config);
+    let notes = masked_row_notes(&pool, gate.repos, &masked, Some(atom_str), config);
     render_all_masked_block(xinfo, masked, &notes, set_member_of, false)
 }
 
-/// Binary-only twin of [`all_masked_report`] for `--usepkgonly`, where
-/// ebuilds are ineligible rather than masked: when every version-matching
-/// binary is masked, the block lists the binary rows (Portage's
-/// `_show_unsatisfied_dep` over the binary pool). `None` when no binary
-/// matches by version, or when some match is actually visible (then the
-/// resolve proceeds, or the ebuild-side paths below report).
-// Portage: S0 cell `F-binary-rewritten` (`emerge -pv --usepkgonly=y
-// app-misc/t341-good` against the rewritten `RDEPEND`).
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn all_binary_masked_report(
-    binaries: &[Candidate],
-    atom_str: &str,
-    config: &portage_profile::Config,
-    xinfo: &str,
-) -> Option<String> {
-    all_binary_masked_report_with_respect_use(AllBinaryMaskedReportArgs {
-        binaries,
-        atom_str,
-        config,
-        xinfo,
-        gate: BinaryRespectUseGate {
-            respect_use: false,
-            newuse: false,
-            changed_use: false,
-            user_patches: false,
-            ebuilds: &[],
-            changed_deps: None,
-        },
-        binary_header: true,
-    })
-}
-
-/// [`all_binary_masked_report`] with the respect-use gate threaded through:
+/// Binary-only twin of [`all_masked_report`]. With the respect-use gate,
 /// a binary selection rejected for its USE still reports
 /// `use flag configuration mismatch` instead of vanishing into the plain
 /// `no binary packages` miss, and one rejected for stale baked deps reports
@@ -842,7 +750,7 @@ pub(crate) struct AllBinaryMaskedReportArgs<'a> {
     pub(crate) atom_str: &'a str,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) xinfo: &'a str,
-    pub(crate) gate: BinaryRespectUseGate<'a>,
+    pub(crate) gate: BinaryGate<'a>,
     /// `--usepkgonly` mode: the binary pool aborts with the `binary
     /// packages` header; under `--getbinpkg` alone the
     /// ebuild header stands.
@@ -863,7 +771,7 @@ pub(crate) fn all_binary_masked_report_with_respect_use(
     let atom = portage_dep::parse_atom(atom_str)?;
     let masked = masked_rows_for_pool_inner(binaries, atom_str, &atom, config, Some(&gate))?;
     let repos = gate.changed_deps.as_ref().map_or(&[][..], |g| g.gate.repos);
-    let notes = masked_row_notes(binaries, repos, &masked, config);
+    let notes = masked_row_notes(binaries, repos, &masked, Some(atom_str), config);
     render_all_masked_block(xinfo, masked, &notes, None, binary_header)
 }
 
@@ -872,7 +780,7 @@ pub(crate) struct BinaryMaskedRowsArgs<'a> {
     pub(crate) binaries: &'a [Candidate],
     pub(crate) atom_str: &'a str,
     pub(crate) config: &'a portage_profile::Config,
-    pub(crate) gate: BinaryRespectUseGate<'a>,
+    pub(crate) gate: BinaryGate<'a>,
 }
 
 /// The version-matching-but-masked rows for one binary pool: `None` when the
@@ -990,13 +898,14 @@ pub(crate) fn masked_rows_for_dep(args: MaskedRowsForDepArgs<'_>) -> Vec<(String
         binaries: &binaries,
         atom_str,
         config,
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: binpkg_respect_use,
             newuse,
             changed_use,
             user_patches: binpkg_respect_user_patches,
             ebuilds: &ebuilds,
             changed_deps,
+            ebuild_required: use_ebuild_visibility().then_some(gate),
         },
     }) {
         merged = merge_masked_rows(merged, rows);
@@ -1005,8 +914,8 @@ pub(crate) fn masked_rows_for_dep(args: MaskedRowsForDepArgs<'_>) -> Vec<(String
 }
 
 /// The `--usepkg-exclude`/`--usepkg-include` drop of the only binaries that match the
-/// atom: Portage keeps them in the pool as masked with no reason, so the block lists each
-/// as `- <cpv>::<repo> (masked by: )`. `None` when no version-matching binary was dropped.
+/// atom: the block lists each dropped binary with the option that dropped it as its
+/// mask reason. `None` when no version-matching binary was dropped.
 // Portage: lib/_emerge/depgraph.py, _show_unsatisfied_dep (usepkg-exclude/include `break`)
 pub(crate) fn usepkg_dropped_binary_report(
     binaries: &[Candidate],
@@ -1042,7 +951,20 @@ pub(crate) fn usepkg_dropped_binary_report(
     dropped.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
     let rows = dropped
         .into_iter()
-        .map(|c| (output_cpv_for_masked_row(c, &atom, &[]), Vec::new()))
+        .map(|c| {
+            let candidate_str = c.match_str(&atom.category, &atom.package);
+            let excluded = filters
+                .0
+                .iter()
+                .any(|ex| matches_cli_option_atom(ex, &candidate_str));
+            let reason = if excluded {
+                "--usepkg-exclude"
+            } else {
+                "--usepkg-include"
+            };
+            let reasons = vec![reason.to_string()];
+            (output_cpv_for_masked_row(c, &atom, &reasons), reasons)
+        })
         .collect();
     render_all_masked_block(xinfo, rows, &[], None, usepkgonly)
 }
@@ -1097,7 +1019,7 @@ fn render_all_masked_block(
 }
 
 /// Whether `msg` is the top-level "all masked" abort block built by
-/// [`all_masked_report`]/[`all_binary_masked_report`]: the only resolver
+/// [`all_masked_report`]/[`all_binary_masked_report_with_respect_use`]: the only resolver
 /// `Err` raised after resolution started, so the only one whose exit path
 /// prints the resolution notice (351-ABORT). The dependency-path masked
 /// disclosures share the sentence but never travel as `Err`.

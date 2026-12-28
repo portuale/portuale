@@ -242,7 +242,7 @@ fn run_single_phase_actually_runs_pkg_prerm_and_pkg_postrm() {
     .expect("run_single_phase should not itself error");
     assert_eq!(postrm_status, 0);
 
-    let t_dir = portage_tmpdir.join("portage/dev-libs/standalonephasepkg-1.0/temp");
+    let t_dir = portage_tmpdir.join("portage/._unmerge_/dev-libs/standalonephasepkg-1.0/temp");
     assert!(
         t_dir.join("pkg-prerm-ran").is_file(),
         "pkg_prerm must actually run"

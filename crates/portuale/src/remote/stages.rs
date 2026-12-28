@@ -111,11 +111,15 @@ pub(crate) struct UnmergeScriptArgs<'a> {
     pub(crate) portuale_bin: &'a str,
     /// Whether to turn `preserve-libs` on for the client's unmerge.
     pub(crate) keep_libs: bool,
+    /// Shell exports carrying the resolved client config for the helper.
+    pub(crate) env_exports: &'a str,
+    /// The package's hook files on the client; the script deletes them.
+    pub(crate) hook_dir: Option<&'a str>,
 }
 
 /// The client script that unmerges one installed package, for an
-/// `[uninstall]` row: the shipped binary's `ebuild <vdb ebuild> unmerge`,
-/// the same call the merge driver makes for a replaced instance. Prints
+/// `[uninstall]` row or a removal: the shipped binary removes it as a local
+/// run does. Prints
 /// `UNMERGE=ok` or `UNMERGE=gone` (nothing installed any more) and exits 0,
 /// or prints `UNMERGE=failed <why>` and exits 1.
 pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
@@ -130,32 +134,32 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
         mask_list,
         portuale_bin,
         keep_libs,
+        env_exports,
+        hook_dir,
     } = args;
-    let features = if keep_libs {
-        "export FEATURES=\"${FEATURES:+$FEATURES }preserve-libs\"\n"
-    } else {
-        ""
-    };
+    let hooks = hook_dir.map_or_else(String::new, |dir| {
+        format!(
+            "{HOOK_ENV_SH}export MRG_HOOK_ROOT={dir} PORTAGE_CONFIGROOT={dir}\n\
+             trap 'rm -rf \"$MRG_HOOK_ROOT\"' EXIT\nhook_env \"$MRG_HOOK_ROOT\"\n",
+            dir = sh_quote(dir)
+        )
+    });
     format!(
         concat!(
+            "{hooks}",
             "CAT={category}\nPKG={package}\nPF={pf}\nWORKDIR={workdir}\n",
             "OLDVDB={vdb}/\"$CAT\"/\"$PF\"\n",
             "if [ ! -d \"$OLDVDB\" ]; then echo \"UNMERGE=gone\"; exit 0; fi\n",
             "if [ ! -f \"$OLDVDB/CONTENTS\" ] || [ ! -f \"$OLDVDB/$PF.ebuild\" ]; then\n",
             "  echo \"UNMERGE=failed no CONTENTS or ebuild in $PF\"; exit 1\n",
             "fi\n",
-            "STAGE=\"$WORKDIR/unmerge-$PF\"\n",
-            "OLDEBUILD=\"$STAGE/$CAT/$PKG/$PF.ebuild\"\n",
-            "if ! mkdir -p \"${{OLDEBUILD%/*}}\" || ! cp \"$OLDVDB/$PF.ebuild\" \"$OLDEBUILD\"; then\n",
-            "  echo \"UNMERGE=failed cannot stage the vdb ebuild\"; exit 1\n",
-            "fi\n",
             "export PORTAGE_PYM_PATH=/\n",
             "unset PORTAGE_IPC_DAEMON\n",
-            "{features}",
+            "{env_exports}",
             "ROOT={root} PORTAGE_TMPDIR=\"$WORKDIR\" CONFIG_PROTECT={protect} \\\n",
-            "  CONFIG_PROTECT_MASK={mask} {bin} ebuild \"$OLDEBUILD\" unmerge\n",
+            "  CONFIG_PROTECT_MASK={mask} {bin} __helper remote-unmerge \\\n",
+            "  {root} {category} {package} {pf} {keep_libs}\n",
             "rc=$?\n",
-            "rm -rf \"$STAGE\"\n",
             "if [ \"$rc\" = 0 ]; then echo \"UNMERGE=ok\"; else echo \"UNMERGE=failed exit $rc\"; exit 1; fi\n",
         ),
         vdb = sh_quote(vdb),
@@ -167,7 +171,9 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
         protect = sh_quote(protect_list),
         mask = sh_quote(mask_list),
         bin = sh_quote(portuale_bin),
-        features = features,
+        keep_libs = if keep_libs { "1" } else { "0" },
+        env_exports = env_exports,
+        hooks = hooks,
     )
 }
 
@@ -179,6 +185,8 @@ pub(crate) struct RunUnmergeStageArgs<'a> {
     pub(crate) package: &'a str,
     pub(crate) pf: &'a str,
     pub(crate) keep_libs: bool,
+    pub(crate) env_exports: &'a str,
+    pub(crate) hooks: HookSource<'a>,
 }
 
 /// Unmerges one installed package on the client.
@@ -196,9 +204,19 @@ pub(crate) fn run_unmerge_stage(args: RunUnmergeStageArgs<'_>) -> Result<bool, S
         package,
         pf,
         keep_libs,
+        env_exports,
+        hooks,
     } = args;
     let (vdb, _) = client_vdb_placement(ctx);
     let portuale_bin = client_bin_abs(ctx)?.to_string();
+    let hook_dir = ship_removal_hooks(RemovalHooksArgs {
+        ctx,
+        control,
+        source: hooks,
+        vdb: &vdb,
+        category,
+        pf,
+    })?;
     let script = unmerge_script(UnmergeScriptArgs {
         vdb: &vdb,
         root: &ctx.root,
@@ -210,6 +228,8 @@ pub(crate) fn run_unmerge_stage(args: RunUnmergeStageArgs<'_>) -> Result<bool, S
         mask_list: &ctx.config_protect_mask,
         portuale_bin: &portuale_bin,
         keep_libs,
+        env_exports,
+        hook_dir: hook_dir.as_deref(),
     });
     let output = run_script_stdin(ctx, control, &script)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -581,6 +601,7 @@ pub(crate) struct ShipOldHookEnvsArgs<'a> {
     pub(crate) pn: &'a str,
     pub(crate) new_pf: &'a str,
     pub(crate) new_mainslot: &'a str,
+    pub(crate) hooks: HookSource<'a>,
 }
 
 /// Stage every same-slot installed version's saved env for the merge
@@ -598,6 +619,7 @@ pub(crate) fn ship_old_hook_envs(args: ShipOldHookEnvsArgs<'_>) -> OldHookShipme
         pn,
         new_pf,
         new_mainslot,
+        hooks,
     } = args;
     let mut shipment = OldHookShipment {
         shipped: Vec::new(),
@@ -619,7 +641,7 @@ pub(crate) fn ship_old_hook_envs(args: ShipOldHookEnvsArgs<'_>) -> OldHookShipme
             "  rest=${{cpf#\"$PKG-\"}}\n",
             "  case \"$rest\" in [0-9]*) ;; *) continue;; esac\n",
             "  [ \"$cpf\" = {newpf} ] && continue\n",
-            "  slot=$(cat \"$d/SLOT\" 2>/dev/null | cut -d/ -f1)\n",
+            "  slot=$(cat \"$d/SLOT\" 2>/dev/null)\n",
             "  echo \"OLDPF=$cpf SLOT=${{slot:-unknown}}\"\n",
             "done\n",
         ),
@@ -649,8 +671,14 @@ pub(crate) fn ship_old_hook_envs(args: ShipOldHookEnvsArgs<'_>) -> OldHookShipme
         }
         // Unknown slots ship anyway (fail-open toward staging; the
         // driver decides what to replace).
-        if slot != "unknown" && slot != new_mainslot {
+        if slot != "unknown" && slot.split('/').next() != Some(new_mainslot) {
             continue;
+        }
+        let shipped = hooks
+            .files_for(category, &pf, &slot)
+            .and_then(|files| files.ship(ctx, control, &format!("{unit_dir}/old-hooks/{pf}")));
+        if let Err(message) = shipped {
+            shipment.warnings.push(format!("{pf}: hooks: {message}"));
         }
         let old_bz2 = format!("{vdbroot}/{pf}/environment.bz2");
         match pull_file(ctx, control, &old_bz2) {

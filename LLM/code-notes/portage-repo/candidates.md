@@ -49,3 +49,6 @@ Ebuild candidates for a package.
 
 ## 3.0.84 MASKED_USE metadata
 - `Candidate.masked_use` carries the raw `MASKED_USE` md5-cache key (ebuild) or `Packages` index field (binary); it is interpreter data for later slices, populated in `list_candidates_uncached` and `build_binary_candidates`. Unsupported-EAPI minimal candidates and test literals carry `""`.
+
+## impl CategoryGate::unlisted_category_line
+2026-12-28: our words. Portage names `etc/portage/categories` as if the category had to be there; the usual place is a repository's `profiles/categories`, the user file is the way round it.

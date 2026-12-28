@@ -66,6 +66,20 @@ pub(crate) fn step_slot_conflict_abi(
             gate: ctx.gate(),
             update: ctx.update,
         });
+        // Binary parents are masked (their ebuild takes over); installed
+        // parents are seeded into the replace set.
+        let binary_filed = if fresh.binary_masks.is_empty() {
+            false
+        } else {
+            let masks = crate::resolve::peel::with_siblings(ctx, config, pass, fresh.binary_masks);
+            file_unsat_probe_results(
+                &mut *grown,
+                std::collections::BTreeMap::new(),
+                masks,
+                ctx.usepkgonly,
+                ctx.root,
+            )
+        };
         // A child is only ever filed together with its parent, so the parent
         // set is the whole guard.
         if !fresh.parents.is_empty() {
@@ -88,6 +102,11 @@ pub(crate) fn step_slot_conflict_abi(
             grown
                 .probe_replaced
                 .extend(fresh.display_only.iter().cloned());
+            return Some(PassDecision::Feedback(BacktrackFeedback::Config {
+                params: Box::new(std::mem::take(grown)),
+            }));
+        }
+        if binary_filed {
             return Some(PassDecision::Feedback(BacktrackFeedback::Config {
                 params: Box::new(std::mem::take(grown)),
             }));

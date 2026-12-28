@@ -43,8 +43,8 @@ pub(crate) fn resolve_initial_outcome(
         atom_root,
     } = args;
     // Complete mode: the deep re-walk may only pick a package already in the
-    // graph or installed, never anything new (installed match settles
-    // `AlreadyInstalled`; nothing installed drops the node). Before
+    // graph or installed (installed match settles `AlreadyInstalled`; nothing
+    // installed drops the node, unless a merge needs it). Before
     // `resolve_pretend`, not after: resolving every installed package fully
     // is the work Portage's cheap check avoids. No-op unless the CLI's
     // complete pass populated `complete_locked_merges`; top-level atoms
@@ -54,6 +54,19 @@ pub(crate) fn resolve_initial_outcome(
         && !ctx.complete_locked_merges.is_empty()
         && owner.is_some()
         && !ctx.complete_locked_merges.contains(key);
+    let installed = |atom: &str| {
+        let version = complete_locked
+            .then(|| best_installed_for_atom(atom_root, atom, &key.0, &key.1))
+            .flatten()?;
+        Some(PretendOutcome::AlreadyInstalled { version })
+    };
+    // A package this walk merges needs all its dependencies, new ones too: only
+    // the unmet dependency of a package that stays as it is may be dropped.
+    let droppable = complete_locked
+        && !state.entries.iter().any(|e| {
+            owner.as_ref() == Some(&(e.category.clone(), e.package.clone()))
+                && merge_bound_cpv(e).is_some()
+        });
     // A locked merge keeps its first-walk node instead of re-resolving from
     // installed (which never wants an update and would demote it to kept).
     // The pick is verified against the pulling atom and the pass
@@ -94,11 +107,10 @@ pub(crate) fn resolve_initial_outcome(
     // Portage `_minimize_children`: per cp with two or more distinct picks,
     // re-point an atom whose pick another selection also satisfies at that
     // one (installed first, ascending). The collapse point: the owner's
-    // contiguous same-cp siblings resolve as a group and pin every member.
-    // `||`-chosen atoms stay out, like the per-disjunction call.
+    // contiguous same-cp siblings resolve as a group and pin every member,
+    // plain and `||`-chosen alike but never mixed.
     // Portage: depgraph.py, _minimize_children
     if let Some(o) = owner.as_ref()
-        && !from_disjunction
         && !state.minimize_pins.contains_key(&(
             o.clone(),
             current_atom.to_string(),
@@ -111,7 +123,10 @@ pub(crate) fn resolve_initial_outcome(
             item_targets_running_root,
         )];
         for it in state.queue.iter() {
-            if it.owner.as_ref() != Some(o) || it.depth != depth || it.from_disjunction {
+            if it.owner.as_ref() != Some(o)
+                || it.depth != depth
+                || it.from_disjunction != from_disjunction
+            {
                 break;
             }
             // One group per resolving root: the roots have their own installed
@@ -131,11 +146,10 @@ pub(crate) fn resolve_initial_outcome(
         if group.len() >= 2 {
             let mut picks: Vec<(String, PretendOutcome)> = Vec::new();
             for (a, bh, running) in &group {
-                let mut out = if complete_locked {
-                    match best_installed_for_atom(ctx.root, a, &key.0, &key.1) {
-                        Some(v) => PretendOutcome::AlreadyInstalled { version: v },
-                        None => continue,
-                    }
+                let mut out = if let Some(out) = installed(a) {
+                    out
+                } else if droppable {
+                    continue;
                 } else {
                     resolve_queue_atom(ResolveQueueAtomArgs {
                         ctx,
@@ -205,11 +219,10 @@ pub(crate) fn resolve_initial_outcome(
     });
     let outcome = if let Some(pinned) = pinned {
         pinned
-    } else if complete_locked {
-        match best_installed_for_atom(ctx.root, current_atom, &key.0, &key.1) {
-            Some(v) => PretendOutcome::AlreadyInstalled { version: v },
-            None => return Ok(ControlFlow::Break(())),
-        }
+    } else if let Some(out) = installed(current_atom) {
+        out
+    } else if droppable {
+        return Ok(ControlFlow::Break(()));
     } else {
         resolve_queue_atom(ResolveQueueAtomArgs {
             ctx,

@@ -65,6 +65,7 @@ pub(crate) fn assemble_pass_result(
         parent_atoms: state.parent_atoms,
         installed_walked: state.installed_walked,
         cycle_solved_by_use: state.cycle_solved_by_use,
+        rebuild_if_refusal: None,
     };
     Ok(pass)
 }

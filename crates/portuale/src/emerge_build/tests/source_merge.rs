@@ -826,11 +826,10 @@ fn run_build_scheduler_keep_going_skips_a_failed_builds_dependents() {
 }
 
 #[test]
-fn a_hard_failure_kills_still_running_builds_instead_of_waiting_them_out() {
-    // Once any package fails without `--keep-going`, still-running builds are
-    // killed rather than waited out. `schedbad` fails almost instantly while
-    // `schedslow` sleeps 120s; both start together as independent leaves
-    // under `jobs=2`, so the run must finish well under 120s.
+fn a_hard_failure_lets_running_builds_finish_and_merges_them() {
+    // Without `--keep-going`, a failure stops new dispatch but running builds
+    // finish and merge. `schedbad` fails almost instantly, `schedcycb` builds
+    // for two seconds, and `schedok` waits for a slot that must not open.
     let config_root = fixtures_root();
     let repos = find_repos(&config_root).unwrap();
     let root = tempdir();
@@ -843,27 +842,32 @@ fn a_hard_failure_kills_still_running_builds_instead_of_waiting_them_out() {
             version: "1.0".into(),
         },
     );
-    let slow = source_entry(
-        "schedslow",
+    let running = source_entry(
+        "schedcycb",
         PretendOutcome::New {
             version: "1.0".into(),
         },
     );
-    let entries = vec![bad, slow];
+    let later = source_entry(
+        "schedok",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let entries = vec![bad, running, later];
 
     let options = ebuild_merge::MergeOptions {
         distdir: distdir.path().to_path_buf(),
         config_root: config_root.clone(),
         ..ebuild_merge::MergeOptions::default()
     };
-    let started = std::time::Instant::now();
     let err = run_source_merge(RunSourceMergeArgs {
         entries: &entries,
         repos: &repos,
         root: &root,
         portage_tmpdir: &portage_tmpdir,
         options: &options,
-        keep_going: false, // keep_going
+        keep_going: false,
         buildpkg: None,
         buildpkg_exclude: &[],
         jobs: 2,
@@ -873,19 +877,18 @@ fn a_hard_failure_kills_still_running_builds_instead_of_waiting_them_out() {
     })
     .expect_err("schedbad's own failure must fail the whole run");
     assert!(is_reported_failure(&err.message), "{err}");
-    // Generously bounded for loaded machines: well under schedslow's 120s
-    // sleep, proving the scheduler didn't just wait it out.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(60),
-        "run_source_merge took {:?}, schedslow's sleep should have been killed",
-        started.elapsed()
+        root.join("var/db/pkg/dev-libs/schedcycb-1.0/CONTENTS")
+            .is_file(),
+        "the running schedcycb build must finish and merge"
     );
-
-    let marker =
-        portage_tmpdir.join("portage/dev-libs/schedslow-1.0/temp/schedslow-slept-to-completion");
     assert!(
-        !marker.exists(),
-        "schedslow's own sleep must have been killed, not left to finish"
+        !root.join("var/db/pkg/dev-libs/schedbad-1.0").exists(),
+        "the failed schedbad must not merge"
+    );
+    assert!(
+        !root.join("var/db/pkg/dev-libs/schedok-1.0").exists(),
+        "no new build may start after the failure"
     );
 
     let _ = fs::remove_dir_all(&root);
@@ -1020,6 +1023,54 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
     // The failure is not a phase failure, so it is returned for the `emerge:`
     // line; the dropped dependents are announced, not folded into the message.
     assert_eq!(err.message, "dep boom");
+}
+
+#[test]
+fn run_merge_loop_after_pretend_drops_the_failed_package_and_dependents() {
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "child".into())];
+    let child = source_entry(
+        "child",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let good = source_entry(
+        "good",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+        implicit_iuse: Default::default(),
+    };
+    let mut merged: Vec<String> = Vec::new();
+    let err = run_merge_loop_after_pretend(
+        &[bad, child, good],
+        true,
+        &report,
+        &[(0, "bad: pkg_pretend failed (1)".into())],
+        |_, e, _| {
+            merged.push(e.package.clone());
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(merged, vec!["good".to_string()]);
+    assert_eq!(err.message, "bad: pkg_pretend failed (1)");
 }
 
 /// A real `@world` plan holds every installed package the deep walk touched, so
@@ -1680,7 +1731,7 @@ fn merge_one_source_entry_skip_pretend_skips_a_dying_pretend() {
         skip_pretend: false,
     })
     .expect_err("a dying pretend fails without the up-front pass");
-    assert!(err.contains("merge failed"), "{err}");
+    assert!(err.contains("build failed"), "{err}");
     merge_one_source_entry(MergeOneSourceEntryArgs {
         entry: &entry,
         repos: &repos,

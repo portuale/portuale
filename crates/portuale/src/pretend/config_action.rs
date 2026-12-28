@@ -46,44 +46,30 @@ pub(crate) fn run_config_action(args: RunConfigActionArgs<'_>) -> ExitCode {
     let raw = atom_args[0];
 
     let matches: Vec<(String, String, String)> = if !raw.contains('/') {
-        let mut found: Vec<(String, String, String)> = Vec::new();
-        for (cat, pkg, version, _slot) in installed_cp_versions(root) {
-            if pkg == *raw {
-                found.push((cat, pkg, version));
+        let all_cp: Vec<String> = installed_cp_versions(root)
+            .iter()
+            .map(|(c, p, _, _)| format!("{c}/{p}"))
+            .collect();
+        match dep_expand_token(raw, &all_cp) {
+            DepExpand::Qualified(q) => installed_atom_matches(root, &q),
+            DepExpand::Ambiguous(names) => {
+                eprintln!("\n!!! The short package name \"{raw}\" is ambiguous. Please specify");
+                eprintln!("!!! one of the following fully-qualified package names instead:\n");
+                for n in names {
+                    println!("    {n}");
+                }
+                return ExitCode::from(1);
             }
+            DepExpand::NoMatch | DepExpand::Unchanged => Vec::new(),
         }
-        let cats: HashSet<&String> = found.iter().map(|(c, _, _)| c).collect();
-        if cats.len() > 1 {
-            eprintln!("\n!!! The short package name \"{raw}\" is ambiguous. Please specify");
-            eprintln!("!!! one of the following fully-qualified package names instead:\n");
-            let mut names: Vec<String> =
-                cats.into_iter().map(|c| format!("    {c}/{raw}")).collect();
-            names.sort();
-            for n in names {
-                println!("{n}");
-            }
-            return ExitCode::from(1);
-        }
-        found
     } else {
-        let Some(atom) = parse_atom(raw) else {
+        if parse_atom(raw).is_none() {
             eprintln!("!!! '{raw}' is not a valid package atom.");
             eprintln!("!!! Please check ebuild(5) for full details.");
             eprintln!("!!! (Did you specify a version but forget to prefix with '='?)");
             return ExitCode::from(1);
-        };
-        portage_repo::installed_candidates(root, &atom.category, &atom.package)
-            .into_iter()
-            .filter(|(version, slot, sub_slot)| {
-                let cs = format!(
-                    // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                    "{}/{}-{version}:{slot}/{sub_slot}",
-                    atom.category, atom.package
-                );
-                match_from_list(raw, &[cs.as_str()]).is_some_and(|m| !m.is_empty())
-            })
-            .map(|(version, _slot, _sub)| (atom.category.clone(), atom.package.clone(), version))
-            .collect()
+        }
+        installed_atom_matches(root, raw)
     };
 
     println!();
@@ -161,6 +147,25 @@ pub(crate) fn run_config_action(args: RunConfigActionArgs<'_>) -> ExitCode {
     } else {
         ExitCode::from(rc.clamp(0, 255) as u8)
     }
+}
+
+/// Installed versions whose `cat/pkg` and slot match `atom_str`.
+fn installed_atom_matches(root: &Path, atom_str: &str) -> Vec<(String, String, String)> {
+    let Some(atom) = parse_atom(atom_str) else {
+        return Vec::new();
+    };
+    portage_repo::installed_candidates(root, &atom.category, &atom.package)
+        .into_iter()
+        .filter(|(version, slot, sub_slot)| {
+            let cs = format!(
+                // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+                "{}/{}-{version}:{slot}/{sub_slot}",
+                atom.category, atom.package
+            );
+            match_from_list(atom_str, &[cs.as_str()]).is_some_and(|m| !m.is_empty())
+        })
+        .map(|(version, _slot, _sub)| (atom.category.clone(), atom.package.clone(), version))
+        .collect()
 }
 
 /// The databases Portage's similar-name search and `cp_exists` check read besides the

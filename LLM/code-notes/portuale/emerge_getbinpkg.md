@@ -22,7 +22,7 @@
 - Ports Portage `bintree._populate_remote`'s `except OSError` pair (`bintree.py:1793-1798`): the leading-blank-line `!!! [<name>] Error fetching binhost package info from '<url>'` line plus the `!!! [<name>] <detail>` line and its trailing blank line, as one stderr block. `detail` is Portage's `str(err)` -- the `HTTP Error 500: Internal Server Error` shape for a 500 (see `wget_http_error`), the fetch summary otherwise.
 
 ## fn binhost_no_timestamp_warning
-- Ports Portage `bintree._populate_remote_repo`'s no-`TIMESTAMP` drop (`bintree.py:1722-1732`): `\n\n!!! [<name>] Binhost package index  has no TIMESTAMP field.\n` on stderr. The double space is Portage's own implicit concatenation (`"index " " has no ..."`). An unparseable stamp takes the same arm (Portage only tests falsiness there) rather than Portage's `int()` `ValueError` unwind.
+- Ports Portage `bintree._populate_remote_repo`'s no-`TIMESTAMP` drop (`bintree.py:1722-1732`): `\n\n!!! [<name>] Binhost package index  has no TIMESTAMP field.\n` on stderr. The double space is Portage's own implicit concatenation (`"index " " has no ..."`). An unparseable `TIMESTAMP` takes the same arm when the response also has no `Last-Modified` (Portage only tests falsiness there) rather than Portage's `int()` `ValueError` unwind; a `Last-Modified` is used as the remote timestamp instead (#1383).
 
 ## fn binhost_unsupported_version_warning
 - Ports the version-gate drop (`bintree.py:1735-1744`): Portage formats `header.get("VERSION")`, i.e. `None` when absent.
@@ -31,11 +31,11 @@
 - Portage `bintree._populate_remote`: refresh every binrepo's live `Packages` index and hand it to the resolver in memory -- in `--pretend` exactly like in a Portage merge (Portage `actions.py:3752` passes `getbinpkg_refresh=True` unconditionally; `pretend` only selects the stale-fallback message, never skips the fetch, `bintree.py:917-920`, backlog #192).
 - S9 (#347): remote entries matching the effective `--getbinpkg-exclude` (or missing from a non-empty `--getbinpkg-include`) never reach the in-memory pool. Each binrepo's own keys fold with the CLI sets and conflicting atoms warn per repo (`GetbinpkgFilter::for_binrepo`, in refresh order — Portage populates before adjusting configs, so the CLI-overlap warning in `warn_getbinpkg_cli_overlap` prints after, S0 `g03-both`). The on-disk/EDB cache keeps the unfiltered index (a later run without the option is unpoisoned); local `PKGDIR` instances are never filtered.
 - Per binrepo (Portage `_populate_remote_repo`): a `frozen` repo, or one whose cached index is still within its `TTL`, is used from cache with Portage's own `[name] Local copy of remote index is ... and will be used.` note (stdout); otherwise the remote index is fetched (a `file://` repo is read from its own directory, `Packages.gz` first like Portage; `http(s)` tries `Packages.gz` / `Packages.zst` / `Packages`); a fetched index with a `TIMESTAMP` no newer than the cache keeps the cache silently; a newer one (or any fetch with no cache to compare against) is cached with a fresh `DOWNLOAD_TIMESTAMP` and used -- the cache write is best-effort (an unwritable cache dir is ignored, `bintree.py:1819-1823`; only a write error on a *writable* dir warns, where Portage would re-raise); a failed fetch warns Portage's `!!! [repo] Error fetching ...` pair (stderr) and then -- `--pretend`: Portage's `[name] Local copy of unavailable remote index will be used due to --pretend` note (stdout), resolving from the stale cache; real merge: nothing more, and even a stale cache is dropped (Portage `pkgindex = None`, `bintree.py:1809`).
-- A fetched index with no `TIMESTAMP` header, or an unparseable one, is dropped with Portage's own `!!! [name] Binhost package index  has no TIMESTAMP field.` (stderr, `bintree.py:1722-1732`); a fetched index whose `VERSION` is missing, unparseable, or newer than Portage's `_pkgindex_version` (`0`, `bintree.py:2429-2437`) is dropped with `!!! [name] Binhost package index version is not supported: '<ver>'` (`bintree.py:1735-1744`, `'None'` when the header is absent).
+- A fetched index with no `TIMESTAMP` header and no HTTP `Last-Modified` (or an unparseable one) is dropped with Portage's own `!!! [name] Binhost package index  has no TIMESTAMP field.` (stderr, `bintree.py:1722-1732`); a fetched index whose `VERSION` is missing, unparseable, or newer than Portage's `_pkgindex_version` (`0`, `bintree.py:2429-2437`) is dropped with `!!! [name] Binhost package index version is not supported: '<ver>'` (`bintree.py:1735-1744`, `'None'` when the header is absent). `remote_ts` is the header `TIMESTAMP` when parseable, else the response's `Last-Modified` (Portage `_urlopen` copies `Last-Modified` into `headers["timestamp"]` and `_populate_remote_repo` uses it when present; portuale keeps header `TIMESTAMP` first and falls back to `Last-Modified`, #1383).
 - Deliberate narrowings (all documented, none invented parity): see the bullets below.
 - A failed refresh is NON-FATAL either way (backlog #175).
-- Conditional-GET (`If-Modified-Since` / `304 Not Modified`) is not sent -- wget always downloads the body, so a repeat run against an unchanged index re-downloads where Portage would print `... is up-to-date and will be used.` Resolution is identical (the `TIMESTAMP` compare keeps the cache silently either way); only that one stdout line differs, and only across runs.
-- Either drop (no/unparseable `TIMESTAMP`, unsupported `VERSION`) discards even a stale cache for the run (Portage `pkgindex = None`), in `--pretend` exactly like in a non-pretend merge -- Portage draws no pretend distinction here.
+- Conditional-GET is implemented in `fetch_remote_index_text` (`If-Modified-Since: TIMESTAMP + 5 s`, 304 keeps the cache); the older note that it was not sent is obsolete.
+- Either drop (no/unparseable `TIMESTAMP` and no `Last-Modified`, unsupported `VERSION`) discards even a stale cache for the run (Portage `pkgindex = None`), in `--pretend` exactly like in a non-pretend merge -- Portage draws no pretend distinction here.
 - Not modelled: `--verbose`'s `Last-Modified` mismatch warning, `ssh://` transports, trust-helper/`gpkg_only` gating.
 
 ## fn refresh_one_binrepo
@@ -64,9 +64,17 @@
 - Ports `pkgindex.header["DOWNLOAD_TIMESTAMP"] = "%d" % time.time()` (`bintree.py:1806`).
 
 ## fn fetch_remote_index_text
-- `file://` handling ports the `("Packages.gz", "Packages")` loop (`bintree.py:1595-1604`): `Packages.gz` first, a missing `.gz` falls through to the plain file, a corrupt `.gz` fails outright. Anything else goes over wget into temp files (never the cache itself), preferring a compressed index Portage serves (`Packages.gz`, then portuale's `Packages.zst` superset cut, then plain `Packages`). Every attempt runs quiet (`download_via_wget_quiet`): the transcript is captured for message shaping, never inherited onto stdout/stderr.
+- `file://` handling ports the `("Packages.gz", "Packages")` loop (`bintree.py:1595-1604`): `Packages.gz` first, a missing `.gz` falls through to the plain file, a corrupt `.gz` fails outright. Anything else goes over wget into temp files (never the cache itself), preferring a compressed index Portage serves (`Packages.gz`, then portuale's `Packages.zst` superset cut, then plain `Packages`). Every attempt runs quiet (`download_via_wget_quiet`) and adds `--server-response` so the captured transcript carries the response headers; the transcript is captured for message shaping and header parsing, never inherited onto stdout/stderr. It returns `FetchedRemoteIndex { text, last_modified }` (`Ok(None)` is a 304); `last_modified` comes from the final response's `Last-Modified` header (`last_modified_from_transcript` + `parse_http_date`), so an HTTP index without `TIMESTAMP` still has a remote timestamp (#1383, `bintree.py:1568-1575`).
 - Corrupt-compressed-index behaviour: Portage's `gzip.BadGzipFile` subclasses `OSError` (verified against the stdlib), escaping the `("Packages.gz", "Packages")` loop straight to the outer `except OSError` (`bintree.py:1790-1809`).
 - Prefers a compressed index when the binhost serves one, decompressing it into the plain cache file.
+
+## fn last_modified_from_transcript / parse_http_date
+- `last_modified_from_transcript` reads the last `Last-Modified:` line from a `wget --server-response` transcript (the final response wins after redirects) and parses it as an IMF-fixdate (`Sat, 26 Dec 2026 13:04:07 GMT`) to Unix seconds, the inverse of `http_date` (Portage `lib/portage/util/_urlopen.py::http_to_timestamp`, which uses `mktime_tz(parsedate_tz(...))`; #1383).
+- `wget_status_lines` reads HTTP status lines from both the plain `awaiting response... <status>` transcript and the `--server-response` header block; `wget_http_error` and `is_not_modified` use the final status line so `-S` headers do not break either parser.
+
+## fn wget_status_lines
+- Extracts every `<code> <reason>` HTTP status line from a wget transcript: after `awaiting response...` when inline, or from a trimmed `HTTP/...` status line with `--server-response`. Empty reasons are ignored. Used by `wget_http_error` and `is_not_modified`; added for #1383.
+
 
 ## fn http_or_summary
 - Prefers `str(HTTPError)` like Portage.
@@ -81,11 +89,16 @@
 - `Scheduler._pkg_count` for this run (backlog #177).
 - Backlog #197: Portage `Scheduler` owns one `JobStatusDisplay` per merge run.
 - The director seam executes every unit through the source/binary engines (Portage `MergeListItem._start`'s own `type_name` routing).
+- #1361: the binary arm calls `BinaryEngine::merge_entry(entry, progress)` with the original `GraphEntry` instead of `execute(&unit, &ctx)`: a `MergeUnit` does not carry `build_time`, which the remote lookup needs to choose the build the plan showed when two binhosts offer the same `BUILD_ID` (Portage `BinpkgFetcher` fetches the chosen instance from its own binrepo).
 - `failed_install_pkg_msg` (#444): the merge-phase half of `failed_pkg_msg` -- `>>> Failed to install <cpv>[ to <root>][, Log file:]` plus the `>>>  '<log>'` tail (Portage `Scheduler._failed_pkg_msg` with `install`/`to`, the postinst-failure wording).
 - `run_merge_plan` returns the merge-pass report (#444) so a source entry's postinst failure (reachable through the mixed plan) skips the world record downstream. Parity with Portage 3.0.83 (`EbuildMerge._merge_exit` returns before `Scheduler._world_atom`); #990 owner decision 2026-12-05 (capture `LLM/evidence/02.990/s0.md`).
 - `^C`/`SIGTERM` guard (#980): installed at the top like `run_source_merge`, because every binary driver (`-K`, `-k`, `--getbinpkg`, a resumed binary list) reaches this function and its `Source` arm does not go through `run_source_merge`. The two installs cannot nest: `run_source_merge` never calls this function. The critical section itself is taken by `merge_after_install`/`merge_binpkg`; the guard is what makes a signal reach the watcher at all (Portage `Scheduler.py:1432-1438`, `sighandler`).
 
 ## fn merge_one_binary_entry
+- Split (pure move) into `resolve_binpkg` and `verify_and_announce_binpkg`; the merge options, log paths, `merge_binpkg` call and completion/failure tails stay inline.
+- Writes the same `>>> emerge (X of Y) CAT/PF to ROOT/` and
+  `::: completed emerge …` `emerge.log` lines as the source paths through
+  `emerge_build::emerge_log` (`emerge_build/emerge_log.md`).
 - The per-package line ports `MergeListItem._start`'s binary-entry line (backlog #177): this is the `>>> Merging binary package ...` line's shape.
 - Only a `$PKGDIR` file on disk or a *remote* entry (`entry.remote_binary`, set by the resolver for a binhost-sourced candidate) may produce a file here. A resumed entry always lands with `remote_binary: false` (`resume_entry` records only `cat/pkg-ver`, so "was this fetched remotely" is not re-derived) -- and Portage replays a resumed binary against its local bintree, matched by the recorded `mtimedb["resume"]["binpkgs"]` build metadata, never by re-hitting the binhost. A resumed binary never downloaded therefore fails here (Portage: `PackageNotFound`, "An expected package is not available") instead of silently fetching a possibly-different file. Same for a fresh local-`$PKGDIR` entry: its fetch already happened, so a missing file is an error, not a refetch.
 - `gpkg.__init__(verify_signature=...)`: a repo fetched from a configured binrepo uses that repo's own policy, not the bare `FEATURES` default (backlog #43). `None` for a local `$PKGDIR` file, which has no binrepo and keeps `merge_options.gpg_verify`.
@@ -169,18 +182,39 @@ see `emerge_build/pretend_pass.md`.
   to lock-free reuse of an already-verified final (and only then: the
   errno is matched, so a genuinely broken lock still surfaces; the lock
   error is a `String`, hence the errno marker rather than a typed error).
+- Backlog #1362 (2026-12-26): downloads with `target.dest_dir == pkgdir`
+  write their `Packages` stanza via `record_downloaded_binpkg_index` on
+  both the fresh-rename path and the locked `verified_final()` reuse path,
+  and pass `dest_rel: &target.rel` to `fetch_binpkg_bytes` so the fetch
+  lands at the allocated `target.dest`. The read-only `EACCES` fallback is
+  untouched (it writes nothing). GPG is still checked at merge time only
+  (`merge_one_binary_entry`), never in the pretend pass.
 
 ## fn remote_binpkg_target
 - The download target shared by the pass and the merge (owning binrepo,
   index record, download directory + destination): one lookup, so the two
   can never disagree about where the file lands. The errors stay the
   merge's own missing-file texts.
+- Backlog #1362: new field `rel` holds the local relative path of `dest`
+  under `dest_dir` (allocated by `allocated_download_rel` away from an
+  existing different local build when `dest_dir == pkgdir`; equal to the
+  index `PATH` or default `<cat>/<pf>.tbz2` otherwise). `record` keeps the
+  unmodified remote index record, so the fetch URL is still `<sync_uri>/<record PATH>`.
 
 ## fn fetch_binpkg_bytes
 - The fetch half split out of `download_and_verify`: copy/wget to
   `<dest>.partial` with resume. Verification, the missing-digests guard
   and the rename stay with each caller (the merge flattens mismatches to
-  one line; the pass prints the block).
+  one line; the pass prints the block). A failed transfer keeps a non-empty
+  `.partial` (the transport removes only an empty one), so the next run can
+  resume it; a verification failure renames the `.partial` to
+  `._checksum_failure_.<rand>` rather than leaving it at the real name.
+- Backlog #1362: `FetchBinpkgBytesArgs` gained `dest_rel`. `rel` is now only
+  the URL path (`<sync_uri>/<rel>`), while `final_dest` is `dest_dir.join(dest_rel)`
+  and `.partial` sits beside it. Before the split, when `dest_rel == rel` it
+  downloaded to `<dest_dir>/<rel>.partial` exactly as the doc comment said.
+  Only two callers exist, both in `emerge_getbinpkg.rs` (`download_and_verify`
+  via `fetch_verify_and_place`, and `fetch_remote_binpkg_for_pretend`).
 
 ## fn missing_binpkg_block
 - Portage `_emerge/BinpkgVerifier._start`'s `os.stat` ENOENT text (`BinpkgVerifier.py:40-60`, backlog #187), as one block (each line `\n`-terminated, no surrounding blanks -- the bed oracle's bytes): the stale-index arm when the cpv is still in the `<pkgdir>/Packages` index (the file was removed without refreshing it), else Portage's `!!! Fetching Binary failed` arm. Pure shaper, for tests and the `build.log` write alike.
@@ -190,17 +224,33 @@ see `emerge_build/pretend_pass.md`.
 - The `<pkgdir>/Packages` index record vouching for a local binpkg merge (Portage `bintree._get_digests`' own index read, backlog #174): the stanza whose `CPV` is `<category>/<package>-<version>`. With several (multi-instance `BUILD_ID`s), the `BUILD_ID` picks -- else the stanza whose `PATH` basename is the located file's own name, so a moved file still verifies against its own record. `None` when no stanza vouches (the file was synthesized at scan from its own bytes). A record without `SIZE` still returns here -- Portage's "verifies nothing without one" (`BinpkgVerifier._start`'s early OK) lives in `verify_binpkg_against_index`, not in the lookup.
 
 ## fn checksum_filter_from_config
-- Reads `PORTAGE_CHECKSUM_FILTER` from the process env first, then `config.other_vars` (backlog #436d).
+- Removed (it only forwarded): callers use `crate::fetch::checksum_filter_from_config`. It reads `PORTAGE_CHECKSUM_FILTER` from the process env first, then `config.other_vars` (backlog #436d), so distfile and binpkg verification share the lookup.
 
 ## fn apply_checksum_filter
-- Moved to `crate::binpkg::digest` (#578, shared with the local verifier); see there. Ports `portage.checksum._hash_filter` / `_apply_hash_filter`.
+- Moved to `portage_fetch::apply_checksum_filter` (`portage-fetch` crate, shared with distfile fetch); `portage-binpkg`'s `selected_digest_names` calls it. Ports `portage.checksum._hash_filter` / `_apply_hash_filter`.
 
 ## fn verified_digest_names_filtered
 - Ports `BinpkgVerifier._start` / `_display_success`: uppercase hash names present in the index record (filtered by `PORTAGE_CHECKSUM_FILTER`) plus `size`, ASCII-sorted (`MD5 SHA1 size`); `None` without a parseable `SIZE` (backlog #428, #436d).
 
 ## fn download_and_verify
-- Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch removes the file and fails, keeping the established (Portage-divergent) one-line text: `downloaded size {got} != index SIZE {expected}` for size, `{ALGO} mismatch (index {expected}, got {got})` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
+- Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch renames the `.partial` with `checksum_failure_rename` to `<partial>._checksum_failure_.<rand>` (Portage `_emerge/BinpkgVerifier._digest_exception` / `fetch.py::_checksum_failure_temp_file`, leaving the failed file as evidence and never under the real name) and fails, keeping the established (Portage-divergent) one-line text with the renamed path appended: `downloaded size {got} != index SIZE {expected} (file renamed to '<renamed>')` for size, `{ALGO} mismatch (index {expected}, got {got}) (file renamed to '<renamed>')` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
 - The destination lock (`.{basename}.portage_lockfile` from `crate::portage_lock`) is held across fetch, verify and rename, so two runs that land the same file -- two `mrg` hosts sharing one `PKGDIR`, or the pretend pass and the merge -- serialize instead of racing a half-written `.partial` or deleting the winner's bytes. Under the lock a final file that still verifies against the record is reused and the download is skipped; a non-verifying final falls through to the unchanged fetch flow (so the `.partial` resume and every pinned leftover shape stay byte-identical). Portage's `BinpkgFetcher` holds the same distlock around the allocated path (`_emerge/BinpkgFetcher.py:77-79`).
+- Backlog #1362 (2026-12-26): when `pkgdir` (the download directory, which
+  callers pass as `binrepo_download_dir(...)`) is `$PKGDIR` (`config.pkgdir`,
+  non-empty), the destination is `allocated_download_rel` (never a different
+  local build's path) and the landed file is recorded in `$PKGDIR/Packages`
+  via `record_pkgdir_download` on both reuse and fresh download. A separate
+  `location` cache dir (`dest_dir != $PKGDIR`) is unchanged: no `Packages`
+  write there (backlog #428 b428 captures) and no renaming. `DownloadAndVerifyArgs`
+  fields are unchanged so `emerge_build/fetchonly.rs` and `remote/plan.rs`
+  callers compile untouched. `download_and_verify` now shrinks to ~45 lines:
+  lock + reuse check + `fetch_verify_and_place` (extracted fetch, `MissingDigests`
+  and digest-verify/rename block, verbatim messages) + `record_pkgdir_download`.
+  Pins: pmtest `test_1362_download_never_overwrites_local.py`.
+- #1393: after a fetch or reuse and before `record_pkgdir_download`, `sync_binpkg_timestamp` sets the file's mtime to the record `MTIME`/`_mtime_` (Portage `BinpkgFetcher.sync_timestamp`, `lib/_emerge/BinpkgFetcher.py:250-264`), best-effort like Portage's `OSError` swallow; the `$PKGDIR` stanza recorded after it carries the same mtime. Without it a `file://` copy or a server without `Last-Modified` would keep the download time and the next plan's `remote_binpkg_download_required` would count `SIZE` again.
+
+## fn sync_binpkg_timestamp
+- Sets `path`'s mtime to the record's `MTIME` (or `_mtime_`) when parseable and non-negative; ignores a missing record key or an unwritable file. Ports Portage's `BinpkgFetcher.sync_timestamp` (#1393). Unit pin: `sync_binpkg_timestamp_sets_the_index_mtime`.
 
 ## enum DownloadError
 - `MissingDigests { partial }` is the remote-record refusal (backlog #501): `download_and_verify` fetches into `<file>.partial` first, then refuses a record without a parseable `SIZE` *and* a checksum key (`index_has_size_and_checksum`), leaving the `.partial` in place. Portage: `BinpkgVerifier._start` runs after the download, so the fetch is attempted (oracle `LLM/evidence/2026-10-23-500-501/`, casts `s2-hb-*`: GET of the gpkg is logged, then rc 1). Callers: the merge path prints the block and the `>>> Failed to emerge` tail; `--fetchonly` prints the block; `remote/plan.rs` uses the one-line `Display` text (its output shape is not pinned against Portage).
@@ -245,6 +295,8 @@ see `emerge_build/pretend_pass.md`.
 - `refresh_warns_with_the_untrimmed_sync_uri_but_fetches_stripped_urls`: review fix (backlog #175) -- unstripped doubleslash paths would 404 with a wget summary instead.
 - `wget_http_error_recovers_urllibs_http_error_shape`: Portage `str(urllib.error.HTTPError(url, 500, "Internal Server Error", ...))` is `"HTTP Error 500: Internal Server Error"` (verified against the stdlib, not invented). wget's own `awaiting response... 500 Internal Server Error` line carries the server's status line verbatim, so the shaped detail is byte-identical -- the transcript is a live `wget` capture against the bed's own 500 stub shape (2026-09-27 capture bytes), not hand-written.
 - `hide_binhost_passwd_masks_only_a_userinfo_password`: Portage `fetch.py::_hide_url_passwd` (`fetch.py:73-74`); `[^@\s]+` cannot span a space; a `/` inside the user is still masked: Portage's `[^:\s]+` allows it.
+- `parse_http_date_is_the_inverse_of_http_date`, `last_modified_from_transcript_reads_the_final_response_header`, `wget_http_error_and_304_read_server_response_headers`, `refresh_accepts_a_remote_index_with_last_modified_and_no_timestamp`: #1383, the `--server-response` transcript helpers and the Last-Modified fallback when the index lacks `TIMESTAMP`.
+- `sync_binpkg_timestamp_sets_the_index_mtime`: #1393, both `MTIME` and `_mtime_` spellings are applied and a missing key leaves the file untouched.
 - `binhost_fetch_warning_matches_portages_two_line_shape`: Portage `bintree.py:1793-1798` for the bed's F3 stub (repo `l32-500`, every GET/HEAD 500).
 - `refresh_binhost_indexes_warns_and_continues_on_a_500ing_binhost`: backlog #175 -- returns nothing now; stderr not capturable from a unit test, but the run log shows the pair and no wget transcript.
 - `file_binhost_unwritable_cache_case` (backlog #192): no `create_dir_all` before fetching, in `--pretend` exactly like in a non-pretend merge; a `file://` binhost goes through the same cache machinery (Portage caches even local indexes).
@@ -259,7 +311,7 @@ see `emerge_build/pretend_pass.md`.
 - `merge_one_binary_entry_never_refetches_for_a_non_remote_entry`: the `file://` binhost serves a genuine fixture binary, so pre-fix code downloads it into `$PKGDIR` and merges successfully -- post-fix the pkgdir stays empty and the error names the local dir. Never portuale's old `no binpkg file under ...` text; nothing may be downloaded into `$PKGDIR`.
 
 ## fn binrepo_download_dir
-Backlog #428. Portage `BinRepoConfigLoader` gives a `location`-less binrepo `<EPREFIX>/var/cache/binhost/<name>` only when `PORTAGE_BINHOST` is unset (config.py:157-162); this port does the same, with `EPREFIX` = `PORTAGE_OVERRIDE_EPREFIX` (else empty, so `ROOT` plays no part; tests set the override to their root so they never write to the host) -- #436(b). Both `merge_one_binary_entry` and fetch-only use it, so the two paths agree. `Binpkg._verifier_exit` only renames `.partial` there, and no `Packages` index is written into a `location` other than `$PKGDIR` (b428 captures).
+Backlog #428. Moved to `crates/portage-repo/src/binary_index.rs` (re-exported here for the existing callers): Portage `BinRepoConfigLoader` (`lib/portage/binrepo/config.py:157-162`) gives a `location`-less binrepo `<EPREFIX>/var/cache/binhost/<name>` only when `PORTAGE_BINHOST` is unset; this port does the same, with `EPREFIX` = `PORTAGE_OVERRIDE_EPREFIX` (Portage `lib/portage/const.py`, else empty, so `ROOT` plays no part; tests set the override to their root so they never write to the host) -- #436(b). Both `merge_one_binary_entry` and fetch-only use it, so the two paths agree. `Binpkg._verifier_exit` only renames `.partial` there, and no `Packages` index is written into a `location` other than `$PKGDIR` (b428 captures).
 
 ## fn verified_digest_names
 Backlog #428. `bintree._get_digests` keys checksums uppercase and `size` lowercase; `BinpkgVerifier._display_success` prints `sorted(digests)`, so `MD5 SHA1 size`. Nothing is verified or printed without a parseable `SIZE` (`BinpkgVerifier._start`).
@@ -318,3 +370,101 @@ Backlog #511. The loop runs `binrepos.iter().rev()`: Portage processes `reversed
 ## const ACCEPT_UNSIGNED_HINT (#1377, #1378)
 Printed after the ignored-xpak warning of an implicit binrepo, and before the error for an unsigned gpkg at merge. Explicit sections keep Portage's warning alone: `binpkg-ignore-signature` would not list their xpak entries. Never printed under `binpkg-request-signature`, which neither setting overrides.
 
+## backlog #1362 and #1363 (2026-12-26, B-1)
+- Grounding:
+  - `portage(5)` `binrepos.conf` `verify-signature`: "Controls whether PGP
+    signatures should be verified for binary packages from this repository.
+    Defaults to true." `make.conf(5)` `binpkg-request-signature`: "Remote
+    binary packages have the equivalent of this option (`verify-signature`)
+    enabled by default in `binrepos.conf`". Backlog #1377 is **WONTFIX (owner
+    decision)**: `PORTAGE_BINHOST` keeps `verify-signature = true` and portuale
+    keeps refusing unsigned gpkgs, printing `ACCEPT_UNSIGNED_HINT` naming
+    `FEATURES=binpkg-ignore-signature` and `verify-signature = false`.
+  - Portage's own pass on unsigned downloads with `location` unset/`$PKGDIR`
+    (pinned 327efffc9 `Binpkg.py` `_verifier_exit` -> `bintree.inject` -> `gpkg`
+    without `verify_signature`) is an accident of commingling in `$PKGDIR`
+    (pops `_remotepkgs` in `_inject_file` so `get_local_repo` returns `None`
+    afterwards); portuale deliberately does not copy it (#1377).
+  - `portage(5)` `location`: a separate mirror cache dir (default
+    `/var/cache/binhost/<name>`), "Stores downloaded binpkgs separately rather
+    than commingling in PKGDIR". `get_local_repo_location` (`bintree.py:2760-2773`)
+    returns `None` when `location` is unset or `location == $PKGDIR`; then
+    `BinpkgFetcher` uses `getname(..., allocate_new=True)` ->
+    `_allocate_filename_multi` (`bintree.py:2613-2670`, never reuses an existing
+    file's path) and `inject`/`_inject_file` (`bintree.py:1913-2045`, `2214-2253`)
+    writes a `Packages` stanza deduplicated by `PATH`.
+- Fix shape (#1362):
+  - `allocated_download_rel` (and `record_pkgdir_download` in `download_and_verify`,
+    `record_index` in `fetch_remote_binpkg_for_pretend`) run **only** when the
+    download directory equals `config.pkgdir` (`$PKGDIR`), so a `location` cache
+    dir keeps `rel` untouched and writes no `Packages` stanza.
+  - On a name clash with a different local file, `allocated_download_rel` picks
+    `<cat>/<pn>/<pf>-<next_id>.<gpkg.tar|xpak>` via
+    `ebuild_package::allocate_binpkg_build_id` (shared with `-B` builds). The
+    multi-instance directory/filename shape matters: `portage-binpkg`'s
+    `scan_binpkg_file` skips a misnamed file in `<cat>/<pn>/` or a `-<id>` file
+    directly under `<cat>/` when `pkgdir-index-trusted` is off.
+  - The new stanza is built by `ebuild_package::record_downloaded_binpkg_index`
+    (digests of the landed file, `PATH` dedup, other stanzas preserved verbatim,
+    header refreshed from `pkgindex_header(config).parent` and `Packages.gz`
+    synced when `compress-index` is set).
+- Fix shape (#1363):
+  - `merge_one_binary_entry` calls `discard_refused_download` in `merge_binpkg`'s
+    `Err(e)` arm only when the error contains `GnuPG verification failed` (both
+    `Manifest GnuPG verification failed: ...` and member `.sig` failures from
+    `portage-binpkg/src/gpg.rs` `run_gpg_verify` carry that substring). Non-GPG
+    failures keep the downloaded file (Portage also keeps injected files on
+    collision/merge errors), and `MissingDigests` still leaves `.partial` (pinned).
+  - Cleanup removes the file in `$PKGDIR` and removes `Packages` stanzas with its
+    `PATH` (`remove_packages_index_path`), so a later `emerge -K` finds no local
+    binary to install (`emerge: there are no binary packages to satisfy ...`).
+- Atlas probe (`scenarios/run.py` on `g21_binhostvar`):
+  - Row 157 (#1362, run 16 `-K`): `present` before -> `gone` after (run 14 now
+    saves to `a-1-2.gpkg.tar.partial` like Portage, leaves `a-1-1.gpkg.tar`
+    untouched, and `Packages` has both stanzas; run 16 `-K` merges rc 0).
+  - Row 158 (#1363, run 10 `-K`): `present` before -> `unclear` after **by
+    `run.py`'s `needs_ok=True` rule**: its check is `has_path("/usr/share/a/f1")`
+    with `needs_ok=True`, and after the fix run 10 `-K` exits 1 ("there are no
+    binary packages to satisfy") with `/usr/share/a/f1` absent and nothing in
+    VDB — the harm is gone; `run.py` reports `unclear` for any failed run when
+    `needs_ok` is true.
+  - Row 172 (#1377, WONTFIX): stays `present` (`appears unsigned` still printed).
+
+## fn allocated_download_rel
+- Pure choice of local relative destination for a download. When `config.pkgdir`
+  is empty or `dest_dir != config.pkgdir` (a separate `location` cache dir or
+  unit-test temp dir with `Config::default()`), returns `rel` unchanged (default
+  `<cat>/<pf>.tbz2` if `rel` is empty). Otherwise returns `rel` when `dest_dir/rel`
+  does not exist or already verifies against `record` (`index_has_size_and_checksum`
+  + `verify_binpkg_against_index` with `PORTAGE_CHECKSUM_FILTER`), and else returns
+  `<category>/<package>/<pf>-<id>.<gpkg.tar|xpak>` from `allocate_binpkg_build_id`
+  (`xpak` suffix for non-gpkg, matching `_allocate_filename_multi` and portuale's
+  own multi-instance naming).
+
+## fn discard_refused_download
+- Removes `binpkg_path` and its `Packages` stanza (`PATH` relative to `pkgdir`,
+  header from `pkgindex_header(config).parent`) only for `entry.remote_binary`
+  with `binpkg_path` under `pkgdir`. Best-effort (`let _ =`): never overwrites
+  or hides the original GPG refusal error or `ACCEPT_UNSIGNED_HINT`. Even if
+  `Packages` removal failed while file removal succeeded, `-K` cannot install
+  it (missing file on disk fails the merge). Pins: `test_1363_refused_download_removed.py`
+  (refused file absent, next `-K` rc != 0 and nothing installed; `verify-signature = false`
+  control kept and reinstalls offline).
+
+## fn merge_one_binary_entry (#1363 cleanup)
+- In the `merge_binpkg` `Err(e)` arm, after `finish_install`, if `e` contains
+  `GnuPG verification failed` it calls `discard_refused_download`. Only
+  `!requested && emsg.contains("binpkg appears unsigned")` printing of
+  `ACCEPT_UNSIGNED_HINT` and the returned error are unchanged (row 172 / #1377
+  WONTFIX pin stays `present`).
+
+
+## fn allocated_download_rel: one name per remote file
+- 2026-12-27: `pkg_pretend`, the merge and `--fetchonly` each ask for a destination. Before a free `-<id>` name, a numbered file that already holds the remote bytes (size and digests of the record) is returned, so one remote package is saved once.
+- `--fetchonly` uses the same name and always goes through `download_and_verify`; it used to accept any file at the index `PATH`, which can be a local build with other USE flags.
+
+## refused downloads in fn merge_one_binary_entry
+- 2026-12-27: whether the signature policy refused the archive is asked again with `verify_gpkg_manifest`, not read from the words of the error. A container with a signed `Manifest` but no signature on a member is refused with "signature not found", which the word test missed, so the archive stayed in `$PKGDIR` for a later `-K`.
+
+## fn allocated_download_rel (order)
+2026-12-28 (opencode review 005): a numbered file with the exact bytes answers before the free index name, or the same download was kept twice.

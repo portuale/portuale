@@ -156,6 +156,42 @@ fn compute_environment_links_builddir_files_to_the_repo_filesdir() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// The build directory is private as soon as it exists, and `set_workdir_mode`
+/// replaces the mode an earlier run left on it and on `WORKDIR`.
+/// Portage: prepare_build_dirs.py, _prepare_workdir
+#[test]
+fn create_directories_makes_builddir_and_workdir_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = TempDir::new("ebuild-phases-test-create-directories-private");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let pkg_dir = tmp.join("repo/dev-libs/dirprivpkg");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(pkg_dir.join("dirprivpkg-1.0.ebuild"), "EAPI=8\nSLOT=0\n").unwrap();
+    let portage_tmp = tmp.join("ptmp");
+    let env = compute_environment(&pkg_dir.join("dirprivpkg-1.0.ebuild"), &portage_tmp).unwrap();
+    let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
+    create_directories(&env).unwrap();
+    assert_eq!(mode(env.portage_builddir()), 0o700);
+
+    let dirs = [env.portage_builddir().to_path_buf(), env.workdir()];
+    let asked = |value: &str| vec![("PORTAGE_WORKDIR_MODE".to_string(), value.to_string())];
+    for (vars, wanted) in [
+        (vec![], 0o700),
+        (asked("0750"), 0o750),
+        (asked("rwx"), 0o700),
+        (asked("77777"), 0o700),
+    ] {
+        for dir in &dirs {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        set_workdir_mode(&env, &vars).unwrap();
+        for dir in &dirs {
+            assert_eq!(mode(dir), wanted, "{vars:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn compute_environment_links_builddir_files_even_without_a_repo_filesdir() {
     // A missing repo `files/` yields a dangling symlink, never a
@@ -276,6 +312,53 @@ fn compute_environment_builds_the_builddir_under_the_given_tmpdir() {
         probe.path(),
         "the resolved tmpdir is what the phase exports as PORTAGE_TMPDIR"
     );
+    std::fs::remove_dir_all(&probe).ok();
+}
+
+/// Unmerge hooks run in their own `._unmerge_` build directory so they never
+/// share `${T}` with the package being merged.
+/// Portage: doebuild.py, doebuild_environment (`PKG_TMPDIR`)
+#[test]
+fn compute_phase_environment_puts_unmerge_hooks_in_a_separate_builddir() {
+    let probe = TempDir::new("ebuild-phases-test-phase_environment_unmerge");
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repo");
+    let ebuild = repo_root.join("dev-libs/envdumppkg/envdumppkg-1.0.ebuild");
+    let prerm = compute_phase_environment(PhaseEnvironmentArgs {
+        ebuild_path: &ebuild,
+        portage_tmpdir: &probe,
+        phase: "prerm",
+    })
+    .expect("fixture parses");
+    assert_eq!(
+        prerm.portage_builddir,
+        probe.join("portage/._unmerge_/dev-libs/envdumppkg-1.0")
+    );
+    assert_eq!(
+        prerm.t(),
+        probe.join("portage/._unmerge_/dev-libs/envdumppkg-1.0/temp")
+    );
+    for phase in ["postrm", "unmerge", "cleanrm"] {
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &probe,
+            phase,
+        })
+        .expect("fixture parses");
+        assert_eq!(env.portage_builddir, prerm.portage_builddir, "{phase}");
+    }
+    for phase in ["preinst", "postinst", "install", "clean"] {
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &probe,
+            phase,
+        })
+        .expect("fixture parses");
+        assert_eq!(
+            env.portage_builddir,
+            probe.join("portage/dev-libs/envdumppkg-1.0"),
+            "{phase}"
+        );
+    }
     std::fs::remove_dir_all(&probe).ok();
 }
 

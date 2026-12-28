@@ -54,5 +54,27 @@ Greedy installed-slot arguments for the default solver (backlog #359 S3).
 ## fn greedy_pool (shared ebuild pool, backlog #441 S1 / #457)
 - Same `Arc`-identity handoff to the pool memo as `resolve_pretend` (was `.map(|c| c.to_vec())`, now `.ok()` on the shared allocation plus a local clone for mutation).
 
+## fn greedy_lookahead_in / struct GreedyLookaheadArgs
+
+- Backlog #1234: Portage's `_greedy_slots` blocker lookahead runs
+  `_select_atoms(pkg.root, dep_str, pkg_use_enabled(pkg), parent=pkg)` over
+  the filtered trees and vardb, so a `||` group contributes only its chosen
+  arm's atoms (`dep_check.py`, `dep_zapdeps`). The default solver now passes
+  `ctx` through `GreedyLookaheadArgs` and `blocker_atoms_for` ->
+  `selected_dep_atoms` -> `split_or_groups` + `installed_consumer_or_selection`
+  (Normal view, no graph entries, no want_update); plain atoms always
+  contribute their blockers. A blocker in an unchosen arm no longer drops the
+  other slot (fixture `g5_greedy_or`). The context-free `greedy_lookahead`
+  wrapper keeps the flat reduce for the pubgrub bridge call.
+- `blocker_atoms_for` reads only selected atoms before filtering blocker
+  tokens; an unparsable dep string still returns `None` (Portage
+  `InvalidDependString`, package drops out of the lookahead).
+
+## fn blocker_atoms_for
+
+- Backlog #1234: takes the optional resolver context; `selected_dep_atoms`
+  chooses each `||` arm with the shared preference when present and falls back
+  to the flat reduce otherwise.
+
 ## gate threading (#571)
 - The selection pool and the `CollectBinaryCandidatesArgs` site use `ctx.gate()`.

@@ -1,5 +1,10 @@
 use super::*;
 
+fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+    let outcome = grade_preflight(values);
+    (outcome.failures, outcome.warnings)
+}
+
 #[test]
 fn clock_gate_bounds_skew_and_disables_at_zero() {
     assert_eq!(clock_gate(Some("1000"), 1000, 900), None);
@@ -162,6 +167,7 @@ fn unpack_script_rejects_a_truncated_bundle() {
         gpg: &crate::binpkg::GpgVerify::default(),
         install_mask: "",
         install_mask_prunes_usr_share: false,
+        hooks: None,
     })
     .expect("fixture tbz2 stages");
     // Simulate the streamed file, truncated to half its bytes.
@@ -217,6 +223,7 @@ fn remote_merge_masks_image_and_lands_aux_files_in_vdb() {
         gpg: &crate::binpkg::GpgVerify::default(),
         install_mask: "/usr/share/packagepkg",
         install_mask_prunes_usr_share: false,
+        hooks: None,
     })
     .expect("fixture tbz2 stages");
     // Deliver the bundle the way the stream would, then run the unpack

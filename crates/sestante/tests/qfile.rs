@@ -7,17 +7,13 @@
 //! Every case below was also run against the host's `qfile` 0.97.1 with `ROOT`
 //! set to the same hand-written VDB, and the bytes agree.
 
+mod support;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A scratch root under the target directory, removed first.
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sestante-{name}"));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
-}
+use support::scratch;
 
 fn entry(root: &Path, cat: &str, pf: &str, slot: &str, contents: &str) {
     let d = root.join("var/db/pkg").join(cat).join(pf);

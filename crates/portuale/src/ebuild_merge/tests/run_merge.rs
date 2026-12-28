@@ -1140,7 +1140,7 @@ fn real_merge_copies_a_real_needed_elf2_into_the_vdb() {
         "every rewritten line must carry the category field: {needed}"
     );
 
-    let all = crate::needed_elf::read_all_needed_entries(&root);
+    let all = crate::needed_elf::read_all_needed_entries(&root).unwrap();
     let (cpv, cpv_entries) = all
         .iter()
         .find(|(cpv, _)| cpv == "dev-libs/elfpkg-1.0")

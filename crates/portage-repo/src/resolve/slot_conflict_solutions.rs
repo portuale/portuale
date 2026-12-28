@@ -69,8 +69,6 @@ pub struct UseChange {
 pub struct SlotConflictSolutions {
     /// Number of slot conflicts the handler looked at.
     pub conflict_count: usize,
-    /// Number of solutions before they were reduced to minimal changes.
-    pub solution_count: usize,
     /// The minimal changes; each is a list of per-package changes.
     pub changes: Vec<Vec<UseChange>>,
 }
@@ -280,10 +278,8 @@ fn force_flag(solution: &mut Solution, pkg: &HandlerPkg, flag: &str, enable: boo
         }
     } else if prior == Forced::Enabled {
         Forced::Contradiction
-    } else if pkg.use_enabled.contains(flag) {
-        Forced::Disabled
     } else {
-        prior
+        Forced::Disabled
     };
     ordered_set(changes, flag, next);
 }
@@ -680,11 +676,13 @@ pub(crate) fn solve_slot_conflicts(conflicts: &[HandlerConflict]) -> SlotConflic
     }
     let mut changes = Vec::new();
     for solution in &solutions {
-        add_change(&mut changes, solution_change(solution));
+        let change = solution_change(solution);
+        if !change.is_empty() {
+            add_change(&mut changes, change);
+        }
     }
     SlotConflictSolutions {
         conflict_count: conflicts.len(),
-        solution_count: solutions.len(),
         changes,
     }
 }

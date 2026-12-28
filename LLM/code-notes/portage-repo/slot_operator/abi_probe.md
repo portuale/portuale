@@ -111,3 +111,6 @@ The slot-conflict ABI probe.
 
 ## fn selected_parent_atoms_by_choice (#1079)
 - `selected_parent_atoms` with a flag per atom: true under an `||` arm picked by the installed fallback (no merge-bound package satisfies any arm). `replacement_accepts` drops those atoms.
+
+## fn slot_conflict_abi_probe_full (#1263, #1264)
+- The probe also handles a merge-bound binary parent (no installed instance at its version): when its recorded built slot-operator atom rejects the other conflict instance and a same-or-newer tree ebuild in its slot has live atoms accepting that instance (and the R2 refusal passes), it returns the parent build in `binary_masks` for `slot_operator_mask_built` instead of seeding a reinstall.

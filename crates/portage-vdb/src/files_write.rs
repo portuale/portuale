@@ -33,6 +33,11 @@ const COUNTER_PATH: &str = "var/cache/edb/counter";
 const PRESERVED_LIBS_PATH: &str = "var/lib/portage/preserved_libs_registry";
 /// The config-protect memory under a root.
 const CONFIG_MEMORY_PATH: &str = "var/lib/portage/config";
+
+/// The preserved-libs registry path under `root`, no I/O.
+pub fn preserved_libs_path(root: &Path) -> PathBuf {
+    root.join(PRESERVED_LIBS_PATH)
+}
 /// The world file under a root.
 // Portage: lib/portage/const.py, WORLD_FILE
 const WORLD_PATH: &str = "var/lib/portage/world";
@@ -491,11 +496,12 @@ impl WriteTxn for FilesTxn<'_> {
         fs::write(&path, data).map_err(|e| Error::io(path, e))
     }
 
-    /// `std::fs::copy(src, <pending>/<name>)` (mode copied, mtime not).
-    /// The error names `src`.
+    /// Copies `src`'s bytes into `<pending>/<name>` as `0644`; the source
+    /// mode is ignored (Portage `shutil.copyfile` under its sane umask).
     fn copy_entry_file(&mut self, key: &EntryKey, name: &str, src: &Path) -> Result<()> {
-        fs::copy(src, self.db.pending_dir(key).join(name)).map_err(|e| Error::io(src, e))?;
-        Ok(())
+        let path = self.db.pending_dir(key).join(name);
+        fs::copy(src, &path).map_err(|e| Error::io(src, e))?;
+        set_mode(&path, 0o644)
     }
 
     /// Portage's `counter_tick_core`: under the VDB lock, the next value
@@ -888,12 +894,8 @@ mod tests {
     use super::*;
     use crate::InstalledDb;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("portage-vdb-s14-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        root
+    fn scratch(tag: &str) -> portage_util::TempDir {
+        portage_util::TempDir::new(&format!("portage-vdb-s14-{tag}"))
     }
 
     /// The merge sequence on `files`: the stamp is the last write and
@@ -908,6 +910,7 @@ mod tests {
         fs::write(live.join("OLD"), b"x").unwrap();
         let src = root.join("SLOT.src");
         fs::write(&src, b"0\n").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
 
         let mut txn = db.begin_write().unwrap();
         txn.begin_entry(&key).unwrap();
@@ -935,11 +938,18 @@ mod tests {
         assert_eq!(db.counter().unwrap(), Some(Counter(1)));
         let meta = fs::read_to_string(live.join("metadata")).unwrap();
         assert!(meta.starts_with("#format=1\nCOUNTER=1\nSLOT=0\n#dir_mtime="));
+        assert_eq!(
+            fs::metadata(live.join("SLOT"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
         assert_eq!(db.aux_get(&key, "SLOT").unwrap().as_deref(), Some("0"));
         let st = fs::metadata(&live).unwrap();
         let ns = st.mtime() as i128 * 1_000_000_000 + st.mtime_nsec() as i128;
         assert!(meta.ends_with(&format!("#dir_mtime={ns}\n")));
-        let _ = fs::remove_dir_all(&root);
     }
 
     fn installed(root: &Path, cpv: &str, counter: Option<&str>) {
@@ -981,7 +991,6 @@ mod tests {
         // An unparsable counter file counts as -1, like Portage's.
         fs::write(root.join("var/cache/edb/counter"), "corrupt").unwrap();
         assert_eq!(tick(&db), 42);
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// `write_atomic` keeps the replaced file's mode and leaves no
@@ -1001,7 +1010,6 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(leftovers.len(), 1, "{leftovers:?}");
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// The tick takes Portage's VDB lock: while another holder has it,
@@ -1015,7 +1023,7 @@ mod tests {
         let lockfile = root.join("var/db/.pkg.portage_lockfile");
         assert!(lockfile.exists());
         let (tx, rx) = std::sync::mpsc::channel();
-        let r2 = root.clone();
+        let r2 = root.to_path_buf();
         let t = std::thread::spawn(move || {
             tx.send(tick(&FilesDb::new(&r2))).unwrap();
         });
@@ -1028,7 +1036,6 @@ mod tests {
         t.join().unwrap();
         // Portage unlinks it on release.
         assert!(!lockfile.exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Concurrent ticks (threads here, processes in Portage) never hand
@@ -1038,7 +1045,7 @@ mod tests {
         let root = scratch("counter-race");
         let handles: Vec<_> = (0..8)
             .map(|_| {
-                let r = root.clone();
+                let r = root.to_path_buf();
                 std::thread::spawn(move || {
                     let db = FilesDb::new(&r);
                     (0..10).map(|_| tick(&db)).collect::<Vec<_>>()
@@ -1051,7 +1058,6 @@ mod tests {
             .collect();
         all.sort_unstable();
         assert_eq!(all, (0..80).collect::<Vec<_>>());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1064,7 +1070,6 @@ mod tests {
         txn.put_entry_file(&key, "CONTENTS", b"").unwrap();
         txn.seal_entry(&key).unwrap();
         assert_eq!(db.read_pending_file(&key, "metadata").unwrap(), None);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1102,7 +1107,6 @@ mod tests {
             db.world_sets().unwrap().sets,
             vec!["one".to_string(), "two".to_string()]
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1129,7 +1133,6 @@ mod tests {
         assert_eq!(format_preserved_libs(&BTreeMap::new()), "{}");
         fs::write(root.join(PRESERVED_LIBS_PATH), b"not json").unwrap();
         assert!(db.preserved_libs().unwrap().entries.is_empty());
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Writing the same config memory again leaves the file untouched (its
@@ -1157,7 +1160,6 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "/etc/a abc\n/etc/b def\n"
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1174,7 +1176,6 @@ mod tests {
             "/etc/a abc\n"
         );
         assert_eq!(db.config_memory().unwrap(), mem);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1185,7 +1186,6 @@ mod tests {
         assert!(db.preserved_libs().unwrap().entries.is_empty());
         let mut txn = db.begin_write().unwrap();
         assert!(matches!(txn.next_counter(), Err(Error::Unsupported(_))));
-        let _ = fs::remove_dir_all(&root);
     }
 
     fn put_live(root: &Path, cat: &str, pf: &str, files: &[(&str, &str)]) {
@@ -1218,7 +1218,6 @@ mod tests {
             err.to_string()
                 .starts_with(&format!("{}: ", vdb.join("dev-libs/b-1").display()))
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// `replace_file` rewrites in place and leaves the entry directory's
@@ -1242,7 +1241,6 @@ mod tests {
         assert_eq!(fs::metadata(dir.join("CONTENTS")).unwrap().ino(), ino);
         let d = fs::metadata(&dir).unwrap();
         assert_eq!((d.mtime(), d.mtime_nsec()), mtime);
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// A dependency rewritten in place also reaches the valid `metadata`
@@ -1274,7 +1272,6 @@ mod tests {
             Some("gui-terms/b")
         );
         assert_eq!(fresh.aux_get(&key, "EAPI").unwrap().as_deref(), Some(""));
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// `read_file_all`, `owners` and `categories` scan the tree.
@@ -1331,6 +1328,5 @@ mod tests {
             ],
             "`foo` is not a recorded kind, so /usr/y is unowned"
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }

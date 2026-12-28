@@ -1,11 +1,11 @@
 //! The default solver keeps a provider where it is for an installed consumer
 //! outside the walk that cannot follow the move (`p573virt-1`, recorded
-//! `=p569prov-5.42*`), so no package that stays is left with an unmet
+//! `=p569prov-5.42*`, kept by a depclean through the profile set), so no package that stays is left with an unmet
 //! dependency. Expected behaviour: the charter ("Dependencies hold") and the
 //! owner rule that no request atom and no planned package lifts the hold.
 
 use super::tests_consumer_pin_conflict::request_in;
-use super::tests_p698::{merged, p698_root, p698_root_without_virt};
+use super::tests_p698::{keep_consumers, merged, p698_root, p698_root_without_virt};
 use super::*;
 
 const PROVIDER_NEW: &str = "dev-libs/p569prov-5.44";
@@ -19,6 +19,7 @@ fn world_request(root: &Path, world: &[&str]) -> ResolveRequest {
     req.deep = Deep::Unlimited;
     req.set_args = world.iter().map(|w| (*w).to_string()).collect();
     req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    keep_consumers(root, &mut req);
     req
 }
 
@@ -79,6 +80,7 @@ fn p826_default_solver_holds_the_provider_for_an_out_of_walk_recorded_pin() {
     let mut bare = request_in(&root, &["dev-libs/p569prov"]);
     bare.selective = false;
     bare.config.complete_seed_atoms = vec!["dev-libs/p569prov".to_string()];
+    keep_consumers(&root, &mut bare);
     let result = resolve(&bare);
     assert!(
         !merged(&result).contains(&PROVIDER_NEW.to_string()),
@@ -150,12 +152,12 @@ fn p826_a_request_for_the_provider_never_disables_the_hold() {
     let root = root_with_virt(&world);
     let mut req = world_request(&root, &world);
     req.atoms.push("=dev-libs/p569prov-5.44".to_string());
-    let result = resolve(&req);
-    // The conflict is the hold working: nothing leaves p573virt-1 unmet.
-    assert!(
-        !result.slot_conflicts.is_empty(),
-        "the request cannot be met"
-    );
+    let refusal = active_resolver_for(SolverKind::Portage)
+        .resolve(&req)
+        .expect_err("the request cannot be met")
+        .to_string();
+    assert!(refusal.contains("=dev-libs/p569prov-5.44"), "{refusal}");
+    assert!(refusal.contains("Unmerge dev-libs/p573virt-1"), "{refusal}");
 }
 
 /// An out-of-walk consumer with a route is not held: its tree accepts 5.44.

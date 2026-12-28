@@ -106,3 +106,7 @@ dependency token, so `DEPEND="${RDEPEND}"` records the same blocker twice and
 the list showed two identical rows. Deduplicating here covers every producer.
 Duplicates from the walk carry the same `buildtime` value, because it is looked
 up by the atom's text. Pin: `test_1204_duplicate_blocker_row.py`.
+
+## fn file_blocker_conflicts: the owner's copy
+- #1184: the row goes to the copy of the owner in the root it speaks about, so the `--jobs` wait (`add_blocker_edges`) and the `--keep-going` skip (`blocker_left_standing`) hold back the right one. Before it was always on the first copy.
+- #1186: `!!` on an older version of the package itself is unsolvable on the running root. PMS 8.2.6.2 voids only a weak block on the package itself. On 2026-12-27 two packages of ::gentoo have one (`dev-python/uv`, `dev-python/python-lsp-black`).

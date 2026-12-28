@@ -35,12 +35,15 @@ pub(crate) struct LibConsumerProtection {
 /// Documented narrowing: the multi-provider filter can under-report when
 /// the only surviving provider of a soname is itself another cleanlist
 /// member; the progress line prints only alongside the WARNING.
+///
+/// # Errors
+/// The installed packages cannot be listed.
 pub(crate) fn lib_consumer_scan(
     root: &Path,
     cleanlist: &[portage_repo::InstalledPackage],
     scanned: &[portage_repo::InstalledPackage],
-) -> Vec<LibConsumerProtection> {
-    let owner_entries = needed_elf::read_all_needed_entries(root);
+) -> Result<Vec<LibConsumerProtection>, String> {
+    let owner_entries = needed_elf::read_all_needed_entries(root)?;
     let map = needed_elf::rebuild(root, &owner_entries);
     let defpath = needed_elf::getlibpaths(root, None);
     let clean_cpvs: HashSet<String> = cleanlist.iter().map(|p| p.cpv()).collect();
@@ -102,7 +105,7 @@ pub(crate) fn lib_consumer_scan(
     }
     // Sorted by provider cpv.
     out.sort_by_key(|p| p.provider.cpv());
-    out
+    Ok(out)
 }
 
 /// The values [`print_cleanlist_blocks`] reads from its caller.
@@ -166,6 +169,9 @@ fn lib_scan_targets(
 /// cleanlist is already empty. With `preserve-libs` on, a package that does not restrict
 /// it keeps its libraries on unmerge and is not scanned; if none restricts it the whole
 /// phase (and its progress line) is skipped.
+///
+/// # Errors
+/// What the kept packages link to is unknown, so nothing may be removed.
 /// Portage: _emerge/actions.py, _calc_depclean
 pub(crate) fn apply_depclean_lib_check(
     root: &Path,
@@ -173,22 +179,22 @@ pub(crate) fn apply_depclean_lib_check(
     lib_check: LibCheck,
     color: &Colorizer,
     recompute: impl FnOnce(&[portage_repo::InstalledPackage]) -> portage_repo::DepcleanResult,
-) -> (portage_repo::DepcleanResult, bool) {
+) -> Result<(portage_repo::DepcleanResult, bool), String> {
     let LibCheck { on, preserve_libs } = lib_check;
     if !on || result.cleanlist.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     let scanned = lib_scan_targets(root, &result.cleanlist, lib_check);
     if preserve_libs && scanned.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     // These progress lines are `writemsg_level` at the INFO level, i.e.
     // stdout, unlike the warning block below (WARNING → stderr).
     // Portage: _emerge/actions.py, _calc_depclean
     println!(">>> Checking for lib consumers...");
-    let protections = lib_consumer_scan(root, &result.cleanlist, &scanned);
+    let protections = lib_consumer_scan(root, &result.cleanlist, &scanned)?;
     if protections.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     println!(">>> Assigning files to packages...");
 
@@ -215,7 +221,7 @@ pub(crate) fn apply_depclean_lib_check(
     println!(">>> Adding lib providers to graph...");
     let providers: Vec<portage_repo::InstalledPackage> =
         protections.iter().map(|p| p.provider.clone()).collect();
-    (recompute(&providers), true)
+    Ok((recompute(&providers), true))
 }
 
 /// Halt when a walked package's stored dependency string could not be parsed:
@@ -332,6 +338,21 @@ fn print_cycle_suggestion(cycle: &portage_repo::CycleSuggestion) {
     println!();
 }
 
+/// Halts depclean with exit 1 when no root set (`@selected`, `@system` or
+/// `@profile`) has atoms, where depclean would otherwise list every installed
+/// package for removal. Returns `None` when at least one root has atoms.
+// Portage: _emerge/actions.py, _calc_depclean
+fn depclean_empty_world_halt(has_root_atoms: bool) -> Option<ExitCode> {
+    if has_root_atoms {
+        return None;
+    }
+    eprintln!("!!! You have no system list.");
+    eprintln!("!!! You have no world file.");
+    eprintln!("!!! Your @world set is empty.");
+    eprintln!("!!! Aborting due to set configuration errors displayed above.");
+    Some(ExitCode::from(1))
+}
+
 /// Arguments of [`run_depclean_pretend`].
 pub(crate) struct RunDepcleanPretendArgs<'a> {
     pub(crate) targets: &'a [&'a str],
@@ -404,66 +425,8 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         Err(code) => return code,
     };
 
-    // The advisory block: only with no package arguments, non-quiet. The
-    // first paragraph hinges purely on `--depclean-lib-check=n`, since
-    // portuale has no preserve-libs feature.
-    // Portage: _emerge/actions.py, action_depclean
     if args.is_empty() {
-        // Each line is a yellow ` * ` prefix; backtick-wrapped commands
-        // inside the text render green.
-        let star = color.c("WARN", " * ");
-        let green_ticks = |text: &str| -> String {
-            let mut out = String::new();
-            let mut rest = text;
-            while let Some(open) = rest.find('`') {
-                out.push_str(&rest[..open]);
-                let after = &rest[open + 1..];
-                if let Some(close) = after.find('`') {
-                    out.push_str(&color.c("GOOD", &format!("`{}`", &after[..close])));
-                    rest = &after[close + 1..];
-                } else {
-                    out.push('`');
-                    rest = after;
-                }
-            }
-            out.push_str(rest);
-            out
-        };
-        // `None` = leading bare newline; `Some("")` = a prefixed blank line;
-        // `Some(text)` = an advisory line. The first paragraph shows only
-        // when `--depclean-lib-check=n`.
-        let libcheck_off_paragraph = [
-            Some("Depclean may break link level dependencies. Thus, it is"),
-            Some("recommended to use a tool such as `revdep-rebuild` (from"),
-            Some("app-portage/gentoolkit) in order to detect such breakage."),
-            Some(""),
-        ];
-        for line in [None]
-            .into_iter()
-            .chain(
-                libcheck_off_paragraph
-                    .into_iter()
-                    .filter(|_| !lib_check && !config_has_preserve_libs(config)),
-            )
-            .chain([
-                Some("Always study the list of packages to be cleaned for any obvious"),
-                Some("mistakes. Packages that are part of the world set will always"),
-                Some("be kept.  They can be manually added to this set with"),
-                Some("`emerge --noreplace <atom>`.  Packages that are listed in"),
-                Some("package.provided (see portage(5)) will be removed by"),
-                Some("depclean, even if they are part of the world set."),
-                Some(""),
-                Some("As a safety measure, depclean will not remove any packages"),
-                Some("unless *all* required dependencies have been resolved.  As a"),
-                Some("consequence of this, it often becomes necessary to run "),
-                Some("`emerge --update --newuse --deep @world` prior to depclean."),
-            ])
-        {
-            match line {
-                None => println!(),
-                Some(text) => println!("{star}{}", green_ticks(text)),
-            }
-        }
+        print_depclean_advisory(config, lib_check, color);
     }
 
     // `_complete_graph` runs behind the resolver's notice: Portage prints
@@ -475,43 +438,13 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         println!("\nCalculating dependencies ... done!");
     }
 
-    // `@world` = the `world` file plus each `world_sets` nested set's own
-    // atoms, kept as `(atom, label)` pairs for the `--verbose` reverse-dep
-    // display.
-    let mut world_seeds: Vec<(String, String)> = Vec::new();
-    match read_world_atoms(root) {
-        Ok(atoms) => world_seeds.extend(atoms.into_iter().map(|a| (a, "@selected".to_string()))),
-        Err(e) => {
-            eprintln!("emerge: {e}");
-            return ExitCode::from(1);
-        }
-    }
-    match read_world_sets(root) {
-        Ok(names) => {
-            for name in names {
-                let mut seen = HashSet::new();
-                match resolve_custom_set(config_root, &name, &mut seen) {
-                    Ok(out) => {
-                        let label = format!("@{name}");
-                        world_seeds.extend(out.atoms.into_iter().map(|a| (a, label.clone())));
-                    }
-                    Err(e) => {
-                        eprintln!("{e}");
-                        return ExitCode::from(1);
-                    }
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("emerge: {e}");
-            return ExitCode::from(1);
-        }
-    }
-    let world_atom_count = world_seeds
-        .iter()
-        .map(|(a, _)| a.clone())
-        .collect::<HashSet<_>>()
-        .len();
+    let DepcleanWorld {
+        world_seeds,
+        world_atom_count,
+    } = match load_depclean_world_seeds(root, config_root, repos, config) {
+        Ok(world) => world,
+        Err(code) => return code,
+    };
 
     let result = portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
         root,
@@ -560,22 +493,28 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             return ExitCode::from(1);
         }
     }
-    let (result, recomputed) =
-        apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
-            portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
-                root,
-                repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                world_seeds: &world_seeds,
-                system_atoms: &config.system_packages,
-                profile_atoms: &config.profile_packages,
-                args: &args,
-                deselect,
-                lib_protected_providers: providers,
-                package_provided: &config.package_provided,
-            })
-        });
+    let checked = apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
+        portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            world_seeds: &world_seeds,
+            system_atoms: &config.system_packages,
+            profile_atoms: &config.profile_packages,
+            args: &args,
+            deselect,
+            lib_protected_providers: providers,
+            package_provided: &config.package_provided,
+        })
+    });
+    let (result, recomputed) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            eprintln!("emerge: nothing removed: {e}");
+            return ExitCode::from(1);
+        }
+    };
     if recomputed {
         // The second `_complete_graph` sits behind its own resolver notice,
         // then its own `create_cleanlist()` prints the blocks again.
@@ -590,7 +529,15 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
     }
 
     let installed_total = portage_repo::all_installed_packages(root).len();
-    let stats = || {
+    let removed_count = result
+        .cleanlist
+        .iter()
+        .filter(|p| {
+            root != Path::new("/")
+                || (p.category.as_str(), p.package.as_str()) != ("sys-apps", "portage")
+        })
+        .count();
+    let stats = |show_pretend: bool| {
         println!("Packages installed:   {installed_total}");
         println!("Packages in world:    {world_atom_count}");
         println!("Packages in system:   {}", config.system_packages.len());
@@ -598,10 +545,10 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             println!("Packages in profile:  {}", config.profile_packages.len());
         }
         println!("Required packages:    {}", result.required_count);
-        if pretend {
-            println!("Number to remove:     {}", result.cleanlist.len());
+        if show_pretend {
+            println!("Number to remove:     {removed_count}");
         } else {
-            println!("Number removed:       {}", result.cleanlist.len());
+            println!("Number removed:       {removed_count}");
         }
     };
 
@@ -618,7 +565,7 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         if !pretend && !args.is_empty() {
             return ExitCode::from(1);
         }
-        stats();
+        stats(pretend);
         if pretend && crate::remote::remote_exec_pending() {
             crate::remote::print_would_unmerge(&[]);
         }
@@ -646,6 +593,7 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         config,
         repos,
         preserve_order: result.ordered,
+        clean_world: deselect,
         pretend,
         json,
         ask,
@@ -659,9 +607,148 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         ordered: result.ordered,
         unmerge_deps: result.unmerge_deps.as_ref(),
     });
+    // A declined `--ask` switches the stats label to `Number to remove`.
+    let refused_ask = ask && !pretend && unmerge_rc == ExitCode::from(130);
     // The stats block prints after the removal returns. A mid-removal
     // failure still prints it here, then propagates the code: a harmless
     // cosmetic divergence on the error path only.
-    stats();
+    stats(pretend || refused_ask);
     unmerge_rc
+}
+
+/// Prints the depclean advisory block shown with no package arguments.
+fn print_depclean_advisory(config: &portage_profile::Config, lib_check: bool, color: &Colorizer) {
+    // The advisory block: only with no package arguments, non-quiet. The
+    // first paragraph hinges purely on `--depclean-lib-check=n`, since
+    // portuale has no preserve-libs feature.
+    // Portage: _emerge/actions.py, action_depclean
+    // Each line is a yellow ` * ` prefix; backtick-wrapped commands
+    // inside the text render green.
+    let star = color.c("WARN", " * ");
+    let green_ticks = |text: &str| -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('`') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            if let Some(close) = after.find('`') {
+                out.push_str(&color.c("GOOD", &format!("`{}`", &after[..close])));
+                rest = &after[close + 1..];
+            } else {
+                out.push('`');
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        out
+    };
+    // `None` = leading bare newline; `Some("")` = a prefixed blank line;
+    // `Some(text)` = an advisory line. The first paragraph shows only
+    // when `--depclean-lib-check=n`.
+    let libcheck_off_paragraph = [
+        Some("Depclean may break link level dependencies. Thus, it is"),
+        Some("recommended to use a tool such as `revdep-rebuild` (from"),
+        Some("app-portage/gentoolkit) in order to detect such breakage."),
+        Some(""),
+    ];
+    for line in [None]
+        .into_iter()
+        .chain(
+            libcheck_off_paragraph
+                .into_iter()
+                .filter(|_| !lib_check && !config_has_preserve_libs(config)),
+        )
+        .chain([
+            Some("Always study the list of packages to be cleaned for any obvious"),
+            Some("mistakes. Packages that are part of the world set will always"),
+            Some("be kept.  They can be manually added to this set with"),
+            Some("`emerge --noreplace <atom>`.  Packages that are listed in"),
+            Some("package.provided (see portage(5)) will be removed by"),
+            Some("depclean, even if they are part of the world set."),
+            Some(""),
+            Some("As a safety measure, depclean will not remove any packages"),
+            Some("unless *all* required dependencies have been resolved.  As a"),
+            Some("consequence of this, it often becomes necessary to run "),
+            Some("`emerge --update --newuse --deep @world` prior to depclean."),
+        ])
+    {
+        match line {
+            None => println!(),
+            Some(text) => println!("{star}{}", green_ticks(text)),
+        }
+    }
+}
+
+/// The deduplicated world seed atoms and their distinct count.
+struct DepcleanWorld {
+    world_seeds: Vec<(String, String)>,
+    world_atom_count: usize,
+}
+
+/// Loads the `@world` seeds and halts when the whole `@world` set is empty.
+fn load_depclean_world_seeds(
+    root: &Path,
+    config_root: &Path,
+    repos: &[portage_repo::RepoConfig],
+    config: &portage_profile::Config,
+) -> Result<DepcleanWorld, ExitCode> {
+    // `@world` = the `world` file plus each `world_sets` nested set's own
+    // atoms, kept as `(atom, label)` pairs for the `--verbose` reverse-dep
+    // display.
+    let mut world_seeds: Vec<(String, String)> = Vec::new();
+    match read_world_atoms(root) {
+        Ok(atoms) => world_seeds.extend(atoms.into_iter().map(|a| (a, "@selected".to_string()))),
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return Err(ExitCode::from(1));
+        }
+    }
+    let sets = package_sets(root, config_root, repos, config);
+    match read_world_sets(root) {
+        Ok(names) => {
+            for name in names {
+                match sets.expand_set(&name) {
+                    Ok(out) => {
+                        let label = format!("@{name}");
+                        world_seeds.extend(out.atoms.into_iter().map(|a| (a, label.clone())));
+                    }
+                    Err(e) => {
+                        eprintln!("emerge: {e}");
+                        return Err(ExitCode::from(1));
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return Err(ExitCode::from(1));
+        }
+    }
+    let world_atom_count = world_seeds
+        .iter()
+        .map(|(a, _)| a.clone())
+        .collect::<HashSet<_>>()
+        .len();
+    let has_root_atoms = world_atom_count > 0
+        || !config.system_packages.is_empty()
+        || !config.profile_packages.is_empty();
+    if let Some(code) = depclean_empty_world_halt(has_root_atoms) {
+        return Err(code);
+    }
+    Ok(DepcleanWorld {
+        world_seeds,
+        world_atom_count,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::depclean_empty_world_halt;
+    use std::process::ExitCode;
+
+    #[test]
+    fn depclean_empty_world_halt_only_when_no_root_has_atoms() {
+        assert_eq!(depclean_empty_world_halt(false), Some(ExitCode::from(1)));
+        assert_eq!(depclean_empty_world_halt(true), None);
+    }
 }

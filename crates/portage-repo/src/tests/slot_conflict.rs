@@ -460,8 +460,8 @@ fn merge_same_slot_conflicts_refiles_a_built_puller_under_the_installed_sub_slot
         pullers: &pullers,
         config: &test_config(),
         root: &base,
-        refile_singletons: true,
         gate: crate::test_gate(&repos),
+        entries: &[],
     });
     let installed = out[0].instances.iter().find(|i| i.installed).unwrap();
     assert_eq!(

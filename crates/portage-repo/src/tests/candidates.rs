@@ -19,7 +19,7 @@ fn write_cached_package(repo: &Path, cat: &str, pkg: &str) {
     .unwrap();
 }
 
-fn bare_repo(name: &str, location: PathBuf, masters: Vec<PathBuf>) -> RepoConfig {
+pub(super) fn bare_repo(name: &str, location: PathBuf, masters: Vec<PathBuf>) -> RepoConfig {
     RepoConfig {
         name: name.to_string(),
         location,

@@ -847,6 +847,10 @@ pub enum AltPreference {
     /// Bin 5: every full vdb match succeeds, yet not `all_available`.
     /// Second-pass-only.
     OtherInstalled,
+    /// Bin 8's all-available half: resolves, but is demoted out of the
+    /// preferred bins (downgrade guard, circular demotion or a masked USE
+    /// change). Selectable ahead of every unavailable `other_*` bin.
+    OtherAvailable,
     /// Bin 4: resolvable with unmasked USE-deps, but no single candidate
     /// satisfies them all. Selectable.
     UnsatUseNonInstalled,
@@ -885,6 +889,7 @@ impl AltPreference {
                 | AltPreference::UnsatUseInGraph
                 | AltPreference::UnsatUseInstalled
                 | AltPreference::UnsatUseNonInstalled
+                | AltPreference::OtherAvailable
         )
     }
 }
@@ -1008,9 +1013,20 @@ fn resolve_disjunctions(
                 let mut ranked: Vec<(AltPreference, Vec<DepNode>, Vec<String>)> = Vec::new();
                 let mut alt_iter = alternatives.iter();
                 while let Some(alt) = next_alternative(&mut alt_iter) {
-                    let alt_nodes = alt?;
+                    // A nested `||` inside an arm resolves first, as Portage's
+                    // recursive `dep_zapdeps` does.
+                    let resolved = resolve_disjunctions(
+                        ResolveDisjunctionsArgs {
+                            nodes: &alt?,
+                            uselist,
+                            mode,
+                            empty_groups_always_true,
+                            tie_break,
+                        },
+                        alternative_satisfiable,
+                    )?;
                     let mut flat = Vec::new();
-                    serialize_dep_tree(&alt_nodes, &mut flat);
+                    serialize_dep_tree(&resolved, &mut flat);
                     let Ok(flat_atoms) = use_reduce_flat(&flat, uselist, mode) else {
                         continue;
                     };
@@ -1020,7 +1036,7 @@ fn resolve_disjunctions(
                         continue;
                     }
                     let rank = alternative_satisfiable(&flat_atoms);
-                    ranked.push((rank, alt_nodes, flat_atoms));
+                    ranked.push((rank, resolved, flat_atoms));
                 }
                 if ranked.is_empty() {
                     // Every alternative was emptied by inactive
@@ -1062,20 +1078,7 @@ fn resolve_disjunctions(
                         Some(tied.swap_remove(winner).0)
                     }
                 };
-                let chosen = match chosen_nodes {
-                    Some(alt_nodes) => Some(resolve_disjunctions(
-                        ResolveDisjunctionsArgs {
-                            nodes: &alt_nodes,
-                            uselist,
-                            mode,
-                            empty_groups_always_true,
-                            tie_break,
-                        },
-                        alternative_satisfiable,
-                    )?),
-                    None => None,
-                };
-                match chosen {
+                match chosen_nodes {
                     Some(alt_nodes) => deferred.extend(alt_nodes),
                     None => {
                         result.push(DepNode::Str("||".to_string()));
@@ -1514,6 +1517,30 @@ mod tests {
         assert_eq!(result, vec!["dev-libs/b"]);
     }
 
+    /// Portage's first selection pass returns an all-available choice even
+    /// from the `other` bin before any unavailable `other`/`other_installed`.
+    #[test]
+    fn disjunctive_prefers_an_available_demoted_alternative_over_a_missing_one() {
+        let result = use_reduce_flat_disjunctive(
+            UseReduceFlatDisjunctiveArgs {
+                tokens: &toks("|| ( dev-libs/a dev-libs/b )"),
+                uselist: &HashSet::new(),
+                mode: MatchMode::Normal,
+                empty_groups_always_true: true,
+                tie_break: &mut |_| 0,
+            },
+            &mut |atoms: &[String]| {
+                if atoms == ["dev-libs/b"] {
+                    AltPreference::OtherAvailable
+                } else {
+                    AltPreference::Other
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(result, vec!["dev-libs/b"]);
+    }
+
     #[test]
     fn disjunctive_defers_a_tie_to_tie_break_and_keeps_first_when_it_says_zero() {
         // A tie: `tie_break` decides; `&mut |_| 0` keeps the first.
@@ -1587,6 +1614,43 @@ mod tests {
         assert!(
             !called,
             "a single best-rank alternative must skip tie_break"
+        );
+    }
+
+    /// A nested `||` inside an arm resolves before the outer arm is ranked.
+    #[test]
+    fn disjunctive_resolves_a_nested_group_before_ranking_its_arm() {
+        let result = use_reduce_flat_disjunctive(
+            UseReduceFlatDisjunctiveArgs {
+                tokens: &toks(
+                    "|| ( ( || ( dev-libs/missing dev-libs/a ) dev-libs/b ) dev-libs/c )",
+                ),
+                uselist: &HashSet::new(),
+                mode: MatchMode::Normal,
+                empty_groups_always_true: true,
+                tie_break: &mut |_| 0,
+            },
+            &mut |atoms: &[String]| match atoms {
+                [only] if only == "dev-libs/missing" => AltPreference::Other,
+                [only] if only == "dev-libs/a" => AltPreference::Installed,
+                atoms
+                    if atoms.len() == 2
+                        && atoms.contains(&"dev-libs/a".to_string())
+                        && atoms.contains(&"dev-libs/b".to_string()) =>
+                {
+                    AltPreference::Installed
+                }
+                [only] if only == "dev-libs/b" => AltPreference::Available,
+                [only] if only == "dev-libs/c" => AltPreference::Available,
+                _ => AltPreference::Other,
+            },
+        )
+        .unwrap();
+        let mut sorted = result.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            vec!["dev-libs/a".to_string(), "dev-libs/b".to_string()]
         );
     }
 

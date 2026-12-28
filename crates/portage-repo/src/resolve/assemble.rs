@@ -11,6 +11,218 @@ pub(crate) fn assemble_result(
     // The search's restart count (Portage `_backtrack_depgraph`'s `backtracked`).
     backtrack_restarts: u64,
 ) -> GraphResult {
+    let AssembleRebuildInfo {
+        stale_pin_refusals,
+        abi_rebuilds,
+        rebuild_parents,
+    } = assemble_slot_operator_rebuilds(ctx, params, &mut pass, config);
+
+    // The `--rebuild-if-*` restart record: seeded parents that settled as
+    // merges carry the red `r` (Portage's `__auto_rebuild__`
+    // `force_reinstall`), the merged dep stays untagged.
+    let rebuild_if_reinstalls = assemble_rebuild_if_reinstalls(params, &pass);
+
+    // `emerge --pretend --debug` stages 2/4/6: the per-package resolution
+    // narration, emitted here on the final entries (before the merge-order
+    // sort / `digraph:` dump, matching Portage's order).
+    resolver_trace::dump_resolution_walk(&pass.entries, ctx.root, &pass.parent_atoms, &ctx.repos);
+
+    // A scheduled `--cycle-break` rewrites the graph with its transient
+    // instances before the merge order is built. The rewrite is idempotent.
+    // Portage: depgraph.py, _serialize_tasks (_apply_cycle_break)
+    let cycle_break_applied =
+        apply_cycle_break(&mut pass.entries, &params.cycle_break, config, ctx.root);
+    // Portage's `mylist` is dependency-first; portuale's BFS builds `entries`
+    // the other way. Re-sort into merge order now that every `required_by`
+    // edge is known; the insertion rank travels alongside for the cycle
+    // reporter below.
+    if let Some(progress) = &ctx.progress {
+        progress.set_phase(portage_util::Phase::Order);
+    }
+    let (sorted_entries, _) = topological_merge_order(TopologicalMergeOrderArgs {
+        entries: pass.entries,
+        top_level_atoms: ctx.atoms,
+        config,
+        root: ctx.root,
+        implicit_system_deps: ctx.implicit_system_deps,
+        repos: &ctx.repos,
+        dynamic_deps: ctx.dynamic_deps,
+        circular: &params.circular_dependency,
+    });
+    pass.entries = sorted_entries;
+
+    let (cycle_display_out, ignored_runtime_deps) =
+        assemble_cycle_display_and_deps(ctx, params, &mut pass, config, cycle_break_applied);
+    let BuildCycleDisplayOut {
+        buildpkgonly_deps_unsatisfied,
+        circular_deps,
+        large_cycle_count,
+        report_cycles,
+        cycle_display,
+        cycle_display_idx,
+    } = cycle_display_out;
+
+    collect_autounmask_and_conflicts(params, &mut pass, ctx, config);
+
+    collect_withheld_updates(ctx, params, config, &mut pass);
+
+    // Updates `-u` leaves alone for an installed consumer's `[use]` dependency.
+    let held_back_use = held_back_use_updates(ctx, config, &pass.entries);
+
+    finalize_dep_reports(&mut pass, ctx);
+
+    // Classify the settled graph the way Portage's abandon sites would
+    // have (see `abort_outcome`); the virtual-cycle probe runs on the same
+    // settled graph, unconditionally but with a cheap gate.
+    // Portage: _virt_deps_visible.
+    let virtual_cycle = find_virtual_cycles(&pass.entries, ctx.root);
+    let outcome = abort_outcome(AbortOutcomeArgs {
+        entries: &pass.entries,
+        masked_deps: &pass.masked_deps,
+        circular_deps: &circular_deps,
+        cycle_display: &cycle_display,
+        cycle_display_idx: &cycle_display_idx,
+        nvc_dep_atoms: &pass.nvc_dep_atoms,
+        virtual_cycle: &virtual_cycle,
+    });
+
+    let (skipped_missing_deps, skipped_missing_dep_full) =
+        assemble_skipped_updates(ctx, params, &mut pass, config, &outcome);
+
+    let ignored_binaries = if ctx.usepkg || ctx.usepkgonly || ctx.getbinpkg {
+        ignored_binaries(IgnoredBinariesArgs {
+            entries: &pass.entries,
+            index: &ctx.local_binpkg,
+            getbinpkg: ctx.getbinpkg,
+            root: ctx.root,
+            config,
+            checks: BinaryGate::of_ctx(ctx, &[]),
+            gate: ctx.gate(),
+            filters: (ctx.usepkg_exclude, ctx.usepkg_include),
+        })
+    } else {
+        Vec::new()
+    };
+    let mask_notices = MaskNotices::of_plan(
+        &pass.entries,
+        kept_without_a_row(ctx, &pass),
+        ctx.root,
+        ctx.gate(),
+        config,
+    );
+    let slot_conflict_solutions = solve_slot_conflict_records(SolveRecordsArgs {
+        conflicts: &pass.slot_conflicts,
+        config,
+        root: ctx.root,
+        gate: ctx.gate(),
+    });
+    attach_rebuild_parents(&mut pass, &rebuild_parents);
+    // The result's own counts are what its caller prints; a later assemble of
+    // the same search overwrites them with its newer value.
+    if let Some(progress) = &ctx.progress {
+        progress.set_restarts(backtrack_restarts);
+        progress.set_max_restarts(u64::from(ctx.backtrack_max));
+    }
+    let circular_dependency_skips = circular_dependency_skips(&pass.entries, params);
+    let cycle_break_hints = if !ctx.cycle_break
+        && let Some(cycle) = circular_deps.first()
+    {
+        let mut changes: Vec<AutounmaskChange> = pass.autounmask_use_changes.clone();
+        changes.extend(pass.use_change_overlay.iter().cloned());
+        cycle_break_hints(
+            &pass.entries,
+            cycle,
+            &ctx.repos,
+            config,
+            &changes,
+            &params.cycle_break,
+            &ctx.roots(),
+        )
+    } else {
+        Vec::new()
+    };
+    let autounmask_cycle_break_hints = assemble_autounmask_cycle_break_hints(ctx, &pass);
+    GraphResult {
+        entries: pass.entries,
+        backtrack_restarts,
+        backtrack_max: ctx.backtrack_max,
+        outcome,
+        slot_conflicts: pass.slot_conflicts,
+        slot_conflict_solutions,
+        skipped_updates: pass.skipped_updates,
+        skipped_missing_deps,
+        skipped_missing_dep_full,
+        held_back_use,
+        held_back_no_route: Vec::new(),
+        pin_holds: Vec::new(),
+        breaks_installed: false,
+        blocked_orphans: Vec::new(),
+        removal_owners: Vec::new(),
+        stale_pin_refusals,
+        mask_notices,
+        ignored_runtime_deps,
+        backtrack_restart_causes: None,
+        circular_dependency_skips,
+        orphan_blockers: pass.orphan_blockers,
+        changed_deps_report: pass.changed_deps_report_entries,
+        ignored_binaries,
+        buildpkgonly_deps_unsatisfied,
+        prune_unresolved: false,
+        pprovided_atoms: pass.pprovided_atoms,
+        missing_args: pass.missing_args,
+        autounmask_keyword_changes: pass.autounmask_keyword_changes,
+        autounmask_use_changes: pass.autounmask_use_changes,
+        autounmask_license_changes: pass.autounmask_license_changes,
+        autounmask_mask_changes: pass.autounmask_mask_changes,
+        // The settled accumulator may still hold a flip folded for an
+        // already-graphed package (or a parent-flip rescue): either way the
+        // clean tail was pre-empted, so report no clean tail.
+        autounmask_no_clean_tail: !params.autounmask_use_config.is_empty()
+            || pass.parent_flip_rescued,
+        settled_with_backtracking: false,
+        slot_conflict_backtracking: false,
+        settled_masks: SettledMasks {
+            runtime_pkg_mask: params.runtime_pkg_mask.clone(),
+            mask_order: params.mask_order.clone(),
+        },
+        abi_rebuilds,
+        rebuild_if_reinstalls,
+        // `probe_replaced` is the display mirror of the same slot-operator
+        // filing, so it is empty under `--emptytree` too (see above).
+        slot_operator_replaced: if ctx.empty {
+            Vec::new()
+        } else {
+            params.probe_replaced.iter().cloned().collect()
+        },
+        circular_deps,
+        circular_dependency: params.circular_dependency.clone(),
+        masked_deps: pass.masked_deps,
+        use_unsat_deps: pass.use_unsat_deps,
+        plain_miss_deps: pass.plain_miss_deps,
+        fail_fast_unreached: Vec::new(),
+        large_cycle_count,
+        report_cycles,
+        cycle_display,
+        virtual_cycle,
+        cycle_break_hints,
+        autounmask_cycle_break_hints,
+    }
+}
+
+/// The slot-operator pairs and stale-pin refusals assembled for the result.
+struct AssembleRebuildInfo {
+    stale_pin_refusals: Vec<StalePinRefusal>,
+    abi_rebuilds: Vec<(String, String)>,
+    rebuild_parents: Vec<(String, String)>,
+}
+
+/// Recompute the slot-operator rebuild pairs and their display parents.
+fn assemble_slot_operator_rebuilds(
+    ctx: &ResolveCtx<'_>,
+    params: &BacktrackParams,
+    pass: &mut PassResult,
+    config: &portage_profile::Config,
+) -> AssembleRebuildInfo {
     // Slot-operator auto-rebuild: the consumers are walked nodes now, so
     // nothing is synthesised here -- only the `_forced_rebuilds` display
     // pairs are recomputed (the `get_best_run` re-pass needs the fallback).
@@ -42,7 +254,7 @@ pub(crate) fn assemble_result(
                 ctx.top_level.iter().map(|s| (*s).to_string()).collect();
             let scan_scope = ctx.scan_reachable(&entries);
             let live_reachable = ctx.live_slot_op_reachable(&entries);
-            let dropped = ctx.dropped_slot_op_consumers(&entries);
+            let dropped = crate::resolve::feedback::unrebuildable(ctx, &entries);
             // Portage files the walked-consumer rebuild only while it may backtrack.
             // Portage: depgraph.py, _slot_conflict_backtrack_abi (_allow_backtracking)
             let walked = match ctx.backtrack_max {
@@ -107,21 +319,18 @@ pub(crate) fn assemble_result(
     abi_rebuilds.sort();
     abi_rebuilds.dedup();
 
-    // `--rebuild-if-unbuilt` / `--rebuild-if-new-rev` / `--rebuild-if-new-ver`:
-    // an installed package whose build-time dep is merged this run gets its
-    // own `[ebuild R]` rebuild entry.
-    // Portage: _rebuild_config.trigger_rebuilds.
-    pass.entries
-        .extend(rebuild_if_entries(RebuildIfEntriesArgs {
-            root: ctx.root,
-            entries: &pass.entries,
-            unbuilt: ctx.rebuild_if_unbuilt,
-            new_rev: ctx.rebuild_if_new_rev,
-            new_ver: ctx.rebuild_if_new_ver,
-            rebuild_exclude: ctx.rebuild_exclude,
-            rebuild_ignore: ctx.rebuild_ignore,
-        }));
+    AssembleRebuildInfo {
+        stale_pin_refusals,
+        abi_rebuilds,
+        rebuild_parents,
+    }
+}
 
+/// Collect the seeded `--rebuild-if-*` parents that settled as merges.
+fn assemble_rebuild_if_reinstalls(
+    params: &BacktrackParams,
+    pass: &PassResult,
+) -> Vec<(String, String)> {
     // The `--rebuild-if-*` restart record: seeded parents that settled as
     // merges carry the red `r` (Portage's `__auto_rebuild__`
     // `force_reinstall`), the merged dep stays untagged.
@@ -146,35 +355,17 @@ pub(crate) fn assemble_result(
     rebuild_if_reinstalls.sort();
     rebuild_if_reinstalls.dedup();
 
-    // `emerge --pretend --debug` stages 2/4/6: the per-package resolution
-    // narration, emitted here on the final entries (before the merge-order
-    // sort / `digraph:` dump, matching Portage's order).
-    resolver_trace::dump_resolution_walk(&pass.entries, ctx.root, &pass.parent_atoms, &ctx.repos);
+    rebuild_if_reinstalls
+}
 
-    // A scheduled `--cycle-break` rewrites the graph with its transient
-    // instances before the merge order is built. The rewrite is idempotent.
-    // Portage: depgraph.py, _serialize_tasks (_apply_cycle_break)
-    let cycle_break_applied =
-        apply_cycle_break(&mut pass.entries, &params.cycle_break, config, ctx.root);
-    // Portage's `mylist` is dependency-first; portuale's BFS builds `entries`
-    // the other way. Re-sort into merge order now that every `required_by`
-    // edge is known; the insertion rank travels alongside for the cycle
-    // reporter below.
-    if let Some(progress) = &ctx.progress {
-        progress.set_phase(portage_util::Phase::Order);
-    }
-    let (sorted_entries, _) = topological_merge_order(TopologicalMergeOrderArgs {
-        entries: pass.entries,
-        top_level_atoms: ctx.atoms,
-        config,
-        root: ctx.root,
-        implicit_system_deps: ctx.implicit_system_deps,
-        repos: &ctx.repos,
-        dynamic_deps: ctx.dynamic_deps,
-        circular: &params.circular_dependency,
-    });
-    pass.entries = sorted_entries;
-
+/// Build the cycle display and ignored runtime deps after the merge sort.
+fn assemble_cycle_display_and_deps(
+    ctx: &ResolveCtx<'_>,
+    params: &BacktrackParams,
+    pass: &mut PassResult,
+    config: &portage_profile::Config,
+    cycle_break_applied: bool,
+) -> (BuildCycleDisplayOut, Vec<IgnoredRuntimeDep>) {
     let BuildCycleDisplayOut {
         buildpkgonly_deps_unsatisfied,
         mut circular_deps,
@@ -182,14 +373,14 @@ pub(crate) fn assemble_result(
         mut report_cycles,
         mut cycle_display,
         mut cycle_display_idx,
-    } = build_cycle_display(ctx, &pass, params, cycle_break_applied);
+    } = build_cycle_display(ctx, pass, params, cycle_break_applied);
     // Charter 2a bootstrap: a single-flag USE reduction that breaks a reported
     // hard cycle gets a boot row after the sort; other cycles still fail.
     if !ctx.cycle_break
         && !ctx.cycle_break_explicit
-        && super::bootstrap::maybe_bootstrap(ctx, config, &mut pass, &circular_deps)
+        && super::bootstrap::maybe_bootstrap(ctx, config, pass, &circular_deps)
     {
-        let fresh = build_cycle_display(ctx, &pass, params, false);
+        let fresh = build_cycle_display(ctx, pass, params, false);
         circular_deps = fresh.circular_deps;
         large_cycle_count = fresh.large_cycle_count;
         report_cycles = fresh.report_cycles;
@@ -197,33 +388,34 @@ pub(crate) fn assemble_result(
         cycle_display_idx = fresh.cycle_display_idx;
     }
 
-    let ignored_runtime_deps =
-        find_ignored_runtime_deps(&pass.entries, ctx.root, &params.circular_dependency);
+    // Nothing merges when a cycle has no solution.
+    let ignored_runtime_deps = if circular_deps.is_empty() {
+        find_ignored_runtime_deps(&pass.entries, ctx.root, &params.circular_dependency)
+    } else {
+        Vec::new()
+    };
 
-    collect_autounmask_and_conflicts(params, &mut pass, ctx, config);
+    (
+        BuildCycleDisplayOut {
+            buildpkgonly_deps_unsatisfied,
+            circular_deps,
+            large_cycle_count,
+            report_cycles,
+            cycle_display,
+            cycle_display_idx,
+        },
+        ignored_runtime_deps,
+    )
+}
 
-    collect_withheld_updates(ctx, params, config, &mut pass);
-
-    // Updates `-u` leaves alone for an installed consumer's `[use]` dependency.
-    let held_back_use = held_back_use_updates(ctx, config, &pass.entries);
-
-    finalize_dep_reports(&mut pass, ctx);
-
-    // Classify the settled graph the way Portage's abandon sites would
-    // have (see `abort_outcome`); the virtual-cycle probe runs on the same
-    // settled graph, unconditionally but with a cheap gate.
-    // Portage: _virt_deps_visible.
-    let virtual_cycle = find_virtual_cycles(&pass.entries, ctx.root);
-    let outcome = abort_outcome(AbortOutcomeArgs {
-        entries: &pass.entries,
-        masked_deps: &pass.masked_deps,
-        circular_deps: &circular_deps,
-        cycle_display: &cycle_display,
-        cycle_display_idx: &cycle_display_idx,
-        nvc_dep_atoms: &pass.nvc_dep_atoms,
-        virtual_cycle: &virtual_cycle,
-    });
-
+/// Collect the missed-update rows when the graph settled cleanly.
+fn assemble_skipped_updates(
+    ctx: &ResolveCtx<'_>,
+    params: &BacktrackParams,
+    pass: &mut PassResult,
+    config: &portage_profile::Config,
+    outcome: &ResolveOutcome,
+) -> (Vec<SkippedMissingDep>, Vec<SkippedMissingDepFull>) {
     // Portage shows missed updates only with no unresolved conflicts: the
     // settled backtrack masks become skip records only on a clean `Complete`
     // graph. A mask-free search (including every `--backtrack=0` run)
@@ -272,6 +464,8 @@ pub(crate) fn assemble_result(
         keyed.sort_by_key(|(k, _)| *k);
         let combined: Vec<SkippedUpdate> = keyed.into_iter().map(|(_, s)| s).collect();
         pass.skipped_updates = collapse_skipped_updates(combined);
+        add_contested_updates(ctx, config, pass);
+        mark_skipped_binaries(ctx, config, &mut pass.skipped_updates);
         skipped_missing_deps = mask_missing;
         skipped_missing_dep_full = mask_full;
         for row in &mut skipped_missing_dep_full {
@@ -281,138 +475,14 @@ pub(crate) fn assemble_result(
         }
     }
 
-    // The success-path ignored-user-patches rows: for every
-    // merging cp, the filter-dropped binaries Portage accumulates in
-    // `ignored_binaries["user_patches"]`, minus `_eliminate_ignored_binaries`.
-    // Recomputed here from the settled merge list (Portage's displayed-list
-    // filter) because selection's retains are pure and memoized.
-    let mut merging: Vec<((String, String), Vec<SelectedPackage<'_>>)> = Vec::new();
-    let mut merging_idx: HashMap<(String, String), usize> = HashMap::new();
-    if ctx.binpkg_respect_user_patches {
-        for e in &pass.entries {
-            let version = match &e.outcome {
-                PretendOutcome::New { version } => Some(version.as_str()),
-                PretendOutcome::Upgrade { to, .. } => Some(to.as_str()),
-                PretendOutcome::Downgrade { to, .. } => Some(to.as_str()),
-                PretendOutcome::Reinstall { version, .. } => Some(version.as_str()),
-                PretendOutcome::Uninstall { .. }
-                | PretendOutcome::NoVisibleCandidate
-                | PretendOutcome::AlreadyInstalled { .. } => None,
-            };
-            let Some(version) = version else {
-                continue;
-            };
-            let key = (e.category.clone(), e.package.clone());
-            let idx = *merging_idx.entry(key.clone()).or_insert_with(|| {
-                merging.push((key, Vec::new()));
-                merging.len() - 1
-            });
-            merging[idx].1.push(SelectedPackage {
-                version,
-                source: e.source,
-                slot: e.slot.as_deref().unwrap_or("0"),
-            });
-        }
-    }
-    let ignored_user_patch_binaries =
-        ignored_user_patches_for_merging(IgnoredUserPatchesForMergingArgs {
-            usepkg: ctx.usepkg,
-            usepkgonly: ctx.usepkgonly,
-            getbinpkg: ctx.getbinpkg,
-            respect: ctx.binpkg_respect_user_patches,
-            local_binpkg: &ctx.local_binpkg,
-            binrepos: &config.binrepos,
-            root: ctx.root,
-            config,
-            merging: &merging,
-        });
-    // Installed packages kept although `package.mask` hides them in the tree.
-    // Portage: depgraph.py, display_problems (_masked_installed).
-    let mut installed_masked: Vec<InstalledMaskedEntry> = Vec::new();
-    // The graph nodes: the installed rows, plus the installed closure a
-    // complete-mode walk pulls in (a run that would enter complete mode reads
-    // the blocker closure) minus what this plan has rows for.
-    let mut kept: Vec<(String, String, String)> = pass
-        .entries
-        .iter()
-        .filter_map(|e| match &e.outcome {
-            PretendOutcome::AlreadyInstalled { version } => {
-                Some((e.category.clone(), e.package.clone(), version.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    // An autounmask USE change on a reinstalled package is a USE change of an
-    // installed package: Portage's graph is complete then too.
-    let use_change_reinstall = !pass.autounmask_use_changes.is_empty()
-        && pass
-            .entries
-            .iter()
-            .any(|e| matches!(e.outcome, PretendOutcome::Reinstall { .. }));
-    let mut reached: Vec<(String, String)> =
-        if ctx.portage_complete(&pass.entries) || use_change_reinstall {
-            ctx.force_scan_reachable(&pass.entries)
-        } else {
-            HashSet::new()
-        }
-        .into_iter()
-        .filter(|cp| {
-            !pass
-                .entries
-                .iter()
-                .any(|e| (&e.category, &e.package) == (&cp.0, &cp.1))
-        })
-        .collect();
-    reached.sort();
-    for (category, package) in reached {
-        for version in crate::installed::installed_versions(ctx.root, &category, &package) {
-            kept.push((category.clone(), package.clone(), version));
-        }
-    }
-    for (category, package, version) in &kept {
-        let (category, package) = (category.as_str(), package.as_str());
-        if installed_masked
-            .iter()
-            .any(|m| m.category == category && m.package == package && &m.version == version)
-        {
-            continue;
-        }
-        // The installed version may have no ebuild left in the tree (the stage3
-        // `glibc` the profile masks): Portage still tests its cpv, slot and repo.
-        let from_tree = ctx
-            .repo_candidates(category, package)
-            .ok()
-            .and_then(|cs| cs.iter().find(|c| &c.version == version).cloned());
-        let Some(c) =
-            from_tree.or_else(|| installed_masking_candidate(ctx.root, category, package, version))
-        else {
-            continue;
-        };
-        let c = &c;
-        if !crate::masked_deps::candidate_masking_reasons(c, category, package, config)
-            .iter()
-            .any(|r| r == "package.mask")
-        {
-            continue;
-        }
-        installed_masked.push(InstalledMaskedEntry {
-            category: category.to_string(),
-            package: package.to_string(),
-            version: version.clone(),
-            repo_name: installed_pkg_repo(ctx.root, category, package, version),
-            mask_entry: crate::provenance::visibility_provenance(c, category, package, config)
-                .mask_entry,
-        });
-    }
-    let slot_conflict_solutions = solve_slot_conflict_records(SolveRecordsArgs {
-        conflicts: &pass.slot_conflicts,
-        config,
-        root: ctx.root,
-        gate: ctx.gate(),
-    });
+    (skipped_missing_deps, skipped_missing_dep_full)
+}
+
+/// Name the provider whose new slot caused a scheduled slot-operator rebuild.
+fn attach_rebuild_parents(pass: &mut PassResult, rebuild_parents: &[(String, String)]) {
     // A slot-operator rebuild joins the walk as a parentless root, so no edge says why it is in
     // the plan: name the provider whose new sub-slot caused it.
-    for (provider_cpv, consumer_cpv) in &rebuild_parents {
+    for (provider_cpv, consumer_cpv) in rebuild_parents {
         let provider = pass
             .entries
             .iter()
@@ -428,128 +498,46 @@ pub(crate) fn assemble_result(
             }
         }
     }
-    // The result's own counts are what its caller prints; a later assemble of
-    // the same search overwrites them with its newer value.
-    if let Some(progress) = &ctx.progress {
-        progress.set_restarts(backtrack_restarts);
-        progress.set_max_restarts(u64::from(ctx.backtrack_max));
-    }
-    let circular_dependency_skips = circular_dependency_skips(&pass.entries, params);
-    let cycle_break_hints = if !ctx.cycle_break
-        && let Some(cycle) = circular_deps.first()
-    {
-        let mut changes: Vec<AutounmaskChange> = pass.autounmask_use_changes.clone();
-        changes.extend(pass.use_change_overlay.iter().cloned());
-        cycle_break_hints(
-            &pass.entries,
-            cycle,
-            &ctx.repos,
-            config,
-            &changes,
-            &params.cycle_break,
-        )
-    } else {
-        Vec::new()
-    };
-    let autounmask_cycle_break_hints = {
-        let saved = ctx.cycle_break_autounmask_hints.borrow();
-        let mut out = Vec::new();
-        for (cpv, solution) in saved.iter() {
-            let Some((cat, pkg, _)) = split_cpv(cpv) else {
-                continue;
+}
+
+/// Collect the saved autounmask cycle-break hints matching this pass.
+fn assemble_autounmask_cycle_break_hints(
+    ctx: &ResolveCtx<'_>,
+    pass: &PassResult,
+) -> Vec<(String, Vec<(String, bool)>)> {
+    let saved = ctx.cycle_break_autounmask_hints.borrow();
+    let mut out = Vec::new();
+    for (cpv, solution) in saved.iter() {
+        let Some((cat, pkg, _)) = split_cpv(cpv) else {
+            continue;
+        };
+        let matches = pass.autounmask_use_changes.iter().any(|change| {
+            let Some(atom) = parse_dep_atom(&change.atom, "cycle_break_hint") else {
+                return false;
             };
-            let matches = pass.autounmask_use_changes.iter().any(|change| {
-                let Some(atom) = parse_dep_atom(&change.atom, "cycle_break_hint") else {
-                    return false;
-                };
-                if atom.category != cat || atom.package != pkg {
-                    return false;
-                }
-                let token_changes: HashMap<&str, bool> = change
-                    .token
-                    .split_whitespace()
-                    .map(|tok| {
-                        if let Some(flag) = tok.strip_prefix('-') {
-                            (flag, false)
-                        } else {
-                            (tok.trim_start_matches('+'), true)
-                        }
-                    })
-                    .collect();
-                solution
-                    .iter()
-                    .all(|(flag, state)| token_changes.get(flag.as_str()) == Some(state))
-            });
-            if matches {
-                out.push((cpv.clone(), solution.clone()));
+            if atom.category != cat || atom.package != pkg {
+                return false;
             }
+            let token_changes: HashMap<&str, bool> = change
+                .token
+                .split_whitespace()
+                .map(|tok| {
+                    if let Some(flag) = tok.strip_prefix('-') {
+                        (flag, false)
+                    } else {
+                        (tok.trim_start_matches('+'), true)
+                    }
+                })
+                .collect();
+            solution
+                .iter()
+                .all(|(flag, state)| token_changes.get(flag.as_str()) == Some(state))
+        });
+        if matches {
+            out.push((cpv.clone(), solution.clone()));
         }
-        out
-    };
-    GraphResult {
-        entries: pass.entries,
-        backtrack_restarts,
-        backtrack_max: ctx.backtrack_max,
-        outcome,
-        slot_conflicts: pass.slot_conflicts,
-        slot_conflict_solutions,
-        skipped_updates: pass.skipped_updates,
-        skipped_missing_deps,
-        skipped_missing_dep_full,
-        held_back_use,
-        held_back_no_route: Vec::new(),
-        pin_holds: Vec::new(),
-        blocked_orphans: Vec::new(),
-        removal_owners: Vec::new(),
-        stale_pin_refusals,
-        installed_masked,
-        ignored_runtime_deps,
-        backtrack_restart_causes: None,
-        circular_dependency_skips,
-        orphan_blockers: pass.orphan_blockers,
-        changed_deps_report: pass.changed_deps_report_entries,
-        ignored_user_patch_binaries,
-        buildpkgonly_deps_unsatisfied,
-        prune_unresolved: false,
-        pprovided_atoms: pass.pprovided_atoms,
-        missing_args: pass.missing_args,
-        autounmask_keyword_changes: pass.autounmask_keyword_changes,
-        autounmask_use_changes: pass.autounmask_use_changes,
-        autounmask_license_changes: pass.autounmask_license_changes,
-        autounmask_mask_changes: pass.autounmask_mask_changes,
-        // The settled accumulator may still hold a flip folded for an
-        // already-graphed package (or a parent-flip rescue): either way the
-        // clean tail was pre-empted, so report no clean tail.
-        autounmask_no_clean_tail: !params.autounmask_use_config.is_empty()
-            || pass.parent_flip_rescued,
-        settled_with_backtracking: false,
-        slot_conflict_backtracking: false,
-        settled_masks: SettledMasks {
-            runtime_pkg_mask: params.runtime_pkg_mask.clone(),
-            mask_order: params.mask_order.clone(),
-        },
-        abi_rebuilds,
-        rebuild_if_reinstalls,
-        // `probe_replaced` is the display mirror of the same slot-operator
-        // filing, so it is empty under `--emptytree` too (see above).
-        slot_operator_replaced: if ctx.empty {
-            Vec::new()
-        } else {
-            params.probe_replaced.iter().cloned().collect()
-        },
-        circular_deps,
-        circular_dependency: params.circular_dependency.clone(),
-        masked_deps: pass.masked_deps,
-        use_unsat_deps: pass.use_unsat_deps,
-        plain_miss_deps: pass.plain_miss_deps,
-        fail_fast_unreached: Vec::new(),
-        large_cycle_count,
-        report_cycles,
-        cycle_display,
-        virtual_cycle,
-        cycle_break_hints,
-        autounmask_cycle_break_hints,
     }
+    out
 }
 
 /// The newer versions masked with reason `circular dependency` that are still
@@ -695,6 +683,81 @@ pub(crate) struct BuildCycleDisplayOut {
     pub(crate) cycle_display_idx: Vec<usize>,
 }
 
+/// Whether one merge-bound edge fails the `--buildpkgonly` all-zeros check.
+fn buildpkgonly_edge_unsatisfied(root: &Path, edge: &DepEdge, child: &GraphEntry) -> bool {
+    let satisfied =
+        edge.priority.satisfied || crate::dep_edge_satisfied_by_installed(root, edge, Some(child));
+    let ignored = (!edge.priority.runtime_slot_op
+        || (satisfied && edge.priority.runtime_slot_op)
+        || edge.priority.cross)
+        && (satisfied || edge.priority.optional || !edge.priority.buildtime);
+    !ignored
+}
+
+/// Whether `--buildpkgonly` sees a merge-bound dependency on another
+/// merge-bound entry that no installed package satisfies.
+fn buildpkgonly_merge_edge(
+    entries: &[GraphEntry],
+    root: &Path,
+    circular: &HashMap<RootCp, Vec<CircularDepChild>>,
+    needs_action: &HashSet<(String, String)>,
+) -> bool {
+    if entries.iter().all(|e| e.deps.is_empty()) {
+        // Synthetic entries carry no edges, only `required_by`.
+        return entries.iter().any(|e| {
+            needs_action.contains(&(e.category.clone(), e.package.clone()))
+                && e.required_by
+                    .iter()
+                    .any(|owner| needs_action.contains(owner))
+        });
+    }
+    let targets = merge_order::resolved_dep_targets(entries, root, circular);
+    entries.iter().enumerate().any(|(i, e)| {
+        needs_action.contains(&(e.category.clone(), e.package.clone()))
+            && targets.get(i).is_some_and(|row| {
+                row.iter().enumerate().any(|(ei, target)| {
+                    let Some(j) = *target else {
+                        return false;
+                    };
+                    let child = &entries[j];
+                    needs_action.contains(&(child.category.clone(), child.package.clone()))
+                        && e.deps
+                            .get(ei)
+                            .is_some_and(|edge| buildpkgonly_edge_unsatisfied(root, edge, child))
+                })
+            })
+    })
+}
+
+/// Whether `--buildpkgonly` sees a merge-bound dependency no installed package
+/// satisfies, or a blocker-paired uninstall owned by a merge-bound entry.
+// Portage: depgraph.py, _resolve (DepPrioritySatisfiedRange.ignore_medium)
+pub(crate) fn buildpkgonly_deps_unsatisfied(
+    entries: &[GraphEntry],
+    root: &Path,
+    circular: &HashMap<RootCp, Vec<CircularDepChild>>,
+) -> bool {
+    let needs_action: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| {
+            !matches!(
+                e.outcome,
+                PretendOutcome::AlreadyInstalled { .. }
+                    | PretendOutcome::NoVisibleCandidate
+                    | PretendOutcome::Uninstall { .. }
+            )
+        })
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    let blocker_edge = entries.iter().any(|e| {
+        matches!(e.outcome, PretendOutcome::Uninstall { .. })
+            && e.required_by
+                .iter()
+                .any(|owner| needs_action.contains(owner))
+    });
+    buildpkgonly_merge_edge(entries, root, circular, &needs_action) || blocker_edge
+}
+
 /// Check the buildpkgonly dependencies and find the unbreakable cycles with their display order.
 pub(crate) fn build_cycle_display(
     ctx: &ResolveCtx<'_>,
@@ -703,39 +766,8 @@ pub(crate) fn build_cycle_display(
     cycle_break_applied: bool,
 ) -> BuildCycleDisplayOut {
     // See GraphResult::buildpkgonly_deps_unsatisfied's doc comment.
-    let buildpkgonly_deps_unsatisfied = ctx.buildpkgonly && {
-        let needs_action: HashSet<(String, String)> = pass
-            .entries
-            .iter()
-            .filter(|e| {
-                // A removal is not an action that satisfies a buildpkgonly
-                // dependency.
-                !matches!(
-                    e.outcome,
-                    PretendOutcome::AlreadyInstalled { .. }
-                        | PretendOutcome::NoVisibleCandidate
-                        | PretendOutcome::Uninstall { .. }
-                )
-            })
-            .map(|e| (e.category.clone(), e.package.clone()))
-            .collect();
-        let merge_edge = pass.entries.iter().any(|e| {
-            needs_action.contains(&(e.category.clone(), e.package.clone()))
-                && e.required_by
-                    .iter()
-                    .any(|owner| needs_action.contains(owner))
-        });
-        // A blocker-paired uninstall ordered after a merge-bound entry is a
-        // pending hard dependency, so `--buildpkgonly` refuses to resolve.
-        // Portage: depgraph.py.
-        let blocker_edge = pass.entries.iter().any(|e| {
-            matches!(e.outcome, PretendOutcome::Uninstall { .. })
-                && e.required_by
-                    .iter()
-                    .any(|owner| needs_action.contains(owner))
-        });
-        merge_edge || blocker_edge
-    };
+    let buildpkgonly_deps_unsatisfied = ctx.buildpkgonly
+        && buildpkgonly_deps_unsatisfied(&pass.entries, ctx.root, &params.circular_dependency);
 
     // An unbreakable build-time cycle among the merge-bound packages, for
     // `pretend.rs` to render the fatal `* Error: circular dependencies:`
@@ -906,12 +938,18 @@ pub(crate) fn collect_autounmask_and_conflicts(
 
     // With `--autounmask-backtrack` off the driver did NOT re-drive the walk
     // after the backward-cascade fold, so the affected entry still shows its
-    // pre-flip USE: re-render just that USE line here (its `flag?`-gated
-    // deps still do not appear).
+    // pre-flip USE: re-render just that USE line here, with every change the
+    // run asks for (its `flag?`-gated deps still do not appear).
     if !ctx.autounmask_backtrack_enabled && !params.autounmask_use_config.is_empty() {
-        let tier = autounmask_use_tier(&params.autounmask_use_config);
         let mut tier_config = ctx.config.clone();
-        tier_config.autounmask_use = tier;
+        tier_config.autounmask_use = pass
+            .autounmask_use_changes
+            .iter()
+            .map(|change| {
+                let flags = change.token.split_whitespace().map(String::from);
+                (change.atom.clone(), flags.collect())
+            })
+            .collect();
         for cp in params.autounmask_use_config.keys() {
             refresh_entry_use_display(ctx.gate(), &mut pass.entries, ctx.root, cp, &tier_config);
         }
@@ -1046,7 +1084,7 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
         let pool = ctx
             .repo_candidates(&rep.category, &rep.package)
             .unwrap_or_default();
-        rep.notes = masked_row_notes(&pool, &ctx.repos, &rep.masked, ctx.config);
+        rep.notes = masked_row_notes(&pool, &ctx.repos, &rep.masked, Some(&rep.atom), ctx.config);
     }
     // Same walk for the `[use]`-unsatisfied disclosures.
     // Portage: _get_dep_chain.
@@ -1160,37 +1198,40 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
     }
 }
 
-/// A stand-in candidate for an installed version with no ebuild, carrying
-/// what `package.mask` atoms match on: version, slot, sub-slot and repository.
-pub(crate) fn installed_masking_candidate(
-    root: &Path,
-    category: &str,
-    package: &str,
-    version: &str,
-) -> Option<Candidate> {
-    let (_, slot, sub_slot) = crate::installed::installed_candidates(root, category, package)
-        .into_iter()
-        .find(|(v, _, _)| v == version)?;
-    Some(Candidate {
-        version: version.to_string(),
-        keywords: Vec::new(),
-        slot,
-        sub_slot,
-        repo_location: PathBuf::new(),
-        repo_priority: 0,
-        repo_name: installed_pkg_repo(root, category, package, version),
-        license: String::new(),
-        iuse: String::new(),
-        properties: String::new(),
-        restrict: String::new(),
-        masked_use: String::new(),
-        source: CandidateSource::Ebuild,
-        binary_use: None,
-        remote: false,
-        build_id: None,
-        build_time: None,
-        eapi: "8".to_string(),
-        binary_deps: HashMap::new(),
-        user_patches: String::new(),
-    })
+/// The installed packages this plan keeps without a row for them: the matches
+/// of the set members no ebuild satisfies, and in complete mode everything the
+/// plan reaches.
+fn kept_without_a_row(ctx: &ResolveCtx<'_>, pass: &PassResult) -> Vec<KeptPackage> {
+    let mut kept: Vec<KeptPackage> = Vec::new();
+    for atom in &pass.missing_args {
+        for cpv in installed_matches(ctx.root, atom).unwrap_or_default() {
+            kept.extend(split_cpv(&cpv));
+        }
+    }
+    // An autounmask USE change on a reinstalled package is a USE change of an
+    // installed package: Portage's graph is complete then too.
+    let use_change_reinstall = !pass.autounmask_use_changes.is_empty()
+        && pass
+            .entries
+            .iter()
+            .any(|e| matches!(e.outcome, PretendOutcome::Reinstall { .. }));
+    if ctx.portage_complete(&pass.entries) || use_change_reinstall {
+        let planned: HashSet<(&str, &str)> = pass
+            .entries
+            .iter()
+            .map(|e| (&*e.category, &*e.package))
+            .collect();
+        let mut reached: Vec<(String, String)> = ctx
+            .force_scan_reachable(&pass.entries)
+            .into_iter()
+            .filter(|(category, package)| !planned.contains(&(&**category, &**package)))
+            .collect();
+        reached.sort();
+        for (category, package) in reached {
+            for version in installed_versions(ctx.root, &category, &package) {
+                kept.push((category.clone(), package.clone(), version));
+            }
+        }
+    }
+    kept
 }

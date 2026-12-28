@@ -403,11 +403,7 @@ mod tests {
         thirdpartymirrors: &str,
         order: usize,
     ) -> Option<FetchPlan> {
-        let dir = std::env::temp_dir().join(format!(
-            "sestante-fetch-plan-{tag}-{}-{order}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = portage_util::TempDir::new(&format!("sestante-fetch-plan-{tag}-{order}"));
         fs::create_dir_all(dir.join("repo/profiles")).unwrap();
         fs::write(
             dir.join("repo/profiles/thirdpartymirrors"),
@@ -479,9 +475,7 @@ mod tests {
 
     #[test]
     fn restrict_fetch_drops_every_uri() {
-        let dir =
-            std::env::temp_dir().join(format!("sestante-fetch-restrict-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = portage_util::TempDir::new("sestante-fetch-restrict");
         fs::create_dir_all(dir.join("repo/profiles")).unwrap();
         let opts = crate::applets::emirrordist::opts::test_opts(&dir.join("repo"));
         let dist = Dist {
@@ -505,11 +499,7 @@ mod tests {
         restrict: &str,
         use_flags: &str,
     ) -> Result<Option<FetchPlan>, String> {
-        let dir = std::env::temp_dir().join(format!(
-            "sestante-fetch-restrict-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = portage_util::TempDir::new(&format!("sestante-fetch-restrict-{tag}"));
         fs::create_dir_all(dir.join("repo/profiles")).unwrap();
         let opts = crate::applets::emirrordist::opts::test_opts(&dir.join("repo"));
         let dist = Dist {

@@ -18,8 +18,11 @@ portage-repo = { path = "../portage-repo" }
 portage-profile = { path = "../portage-profile" }
 portage-binpkg = { path = "../portage-binpkg" }
 portage-fetch = { path = "../portage-fetch" }
+portage-world = { path = "../portage-world" }
 portuale = { path = "../portuale" }
 regex = "1"
+# Private scratch files and keyrings: random names, mode 0600 and 0700.
+tempfile = "3"
 libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 md-5 = "0.11"

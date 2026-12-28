@@ -3,11 +3,15 @@
 //! `Packages` index, honours `CONFIG_PROTECT` and `BINPKG_FORMAT`, and takes
 //! `$PKGDIR` from the config chain -- no `-P`.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 
+use portage_world::SetResolver;
+
 use super::args::{self, Parsed};
 use super::qpkg::{BuildOpts, build};
+use super::useflags;
 use crate::binpkgs;
 use crate::common::Common;
 
@@ -69,19 +73,62 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if p.pos.is_empty() {
         return fail(err, "no packages atoms given");
     }
+    let pkgdir = match binpkgs::pkgdir(common, None) {
+        Ok(dir) => dir,
+        Err(e) => return fail(err, &e),
+    };
     let o = BuildOpts {
-        pkgdir: binpkgs::pkgdir(common, None),
+        pkgdir,
         include_config,
         include_unmodified_config,
         umask,
         pretend: false,
     };
-    build(common, &p.pos, &o, out, err)
+    let (atoms, skipped) = expand_sets(common, &p.pos, err);
+    if atoms.is_empty() {
+        return 1;
+    }
+    build(common, &atoms, &o, out, err).max(u8::from(skipped))
 }
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     let _ = writeln!(err, "quickpkg: {msg}");
     crate::EXIT_ERROR
+}
+
+/// Replaces each `@set` argument with its member atoms; an empty set stays as
+/// typed, so `build` reports it unmatched. A set that cannot be expanded is
+/// named and left out, and the flag says so: the other packages are still built.
+// Portage: bin/quickpkg, quickpkg_set; _sets/__init__.py
+fn expand_sets(common: &Common, atoms: &[String], err: &mut dyn Write) -> (Vec<String>, bool) {
+    if !atoms.iter().any(|a| a.starts_with('@')) {
+        return (atoms.to_vec(), false);
+    }
+    let root = &common.root;
+    let config = useflags::profile_config(root);
+    // Installed packages can be packed without any repository.
+    let repos = portage_repo::find_repos(root).unwrap_or_default();
+    let sets = SetResolver::new(root, root, &repos, &config);
+    let mut out = Vec::new();
+    let mut skipped = false;
+    for arg in atoms {
+        let mut members = match arg.strip_prefix('@').map(|name| sets.expand_set(name)) {
+            Some(Ok(set)) => set.atoms,
+            Some(Err(e)) => {
+                let _ = writeln!(err, "quickpkg: {e}; skipping {arg}");
+                skipped = true;
+                continue;
+            }
+            None => Vec::new(),
+        };
+        let mut seen = HashSet::new();
+        members.retain(|a| seen.insert(a.clone()));
+        if members.is_empty() {
+            members.push(arg.clone());
+        }
+        out.extend(members);
+    }
+    (out, skipped)
 }
 
 /// The `y`/`n` value of one Portage option (`choices=["y","n"]`, default
@@ -144,7 +191,40 @@ fn shlex(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::shlex;
+    use super::*;
+    use crate::common::{Output, VdbSpec};
+
+    #[test]
+    fn sets_expand_world_installed_and_a_custom_set_file() {
+        let root = portage_util::TempDir::new("quickpkg-sets");
+        let root_path = root.path();
+        std::fs::create_dir_all(root_path.join("var/lib/portage")).unwrap();
+        std::fs::write(root_path.join("var/lib/portage/world"), "dev-libs/a\n").unwrap();
+        std::fs::write(root_path.join("var/lib/portage/world_sets"), "@myset\n").unwrap();
+        let sets = root_path.join("etc/portage/sets");
+        std::fs::create_dir_all(&sets).unwrap();
+        std::fs::write(sets.join("myset"), "dev-libs/b\n@nested\n").unwrap();
+        std::fs::write(sets.join("nested"), "dev-libs/c\n").unwrap();
+        let entry = root_path.join("var/db/pkg/dev-libs/d-1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("SLOT"), "0\n").unwrap();
+        let common = Common {
+            vdb: VdbSpec::Files,
+            host: None,
+            output: Output::Text,
+            root: root_path.to_path_buf(),
+        };
+        let expand = |set: &str| expand_sets(&common, &[set.to_string()], &mut Vec::new()).0;
+        assert_eq!(expand("@world"), ["dev-libs/a", "dev-libs/b", "dev-libs/c"]);
+        assert_eq!(expand("@installed"), ["dev-libs/d:0"]);
+        let args = ["dev-libs/a".to_string(), "@unknown".to_string()];
+        let mut err = Vec::new();
+        assert_eq!(
+            expand_sets(&common, &args, &mut err),
+            (vec!["dev-libs/a".to_string()], true)
+        );
+        assert!(String::from_utf8_lossy(&err).contains("set 'unknown' not found"));
+    }
 
     #[test]
     fn default_options_split_like_shlex() {

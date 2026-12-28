@@ -15,6 +15,8 @@ portage-vdb = { path = "../portage-vdb" }
 portage-versions = { path = "../portage-versions" }
 portage-dep = { path = "../portage-dep" }
 portage-use-reduce = { path = "../portage-use-reduce" }
+# `ACCEPT_CHOSTS` is a list of regular expressions.
+regex = "1"
 portage-profile = { path = "../portage-profile" }
 portage-required-use = { path = "../portage-required-use" }
 # Real `output.py`'s own `f`/`F` fetch-restrict bracket column

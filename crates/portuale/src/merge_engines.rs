@@ -61,39 +61,18 @@ fn rebuild_entry(unit: &MergeUnit, source: CandidateSource) -> Option<GraphEntry
         None => candidate.version.clone(),
     };
     Some(GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category: candidate.category,
-        package: candidate.package,
-        outcome: PretendOutcome::New { version },
-        blockers: Vec::new(),
         slot: unit.slot.clone(),
         sub_slot: unit.sub_slot.clone(),
         repo_name: unit.repo.clone(),
-        oldbest: Vec::new(),
         use_flags_display: unit.use_flags.clone(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
-        keyword_mask: None,
-        new_slot: false,
-        interactive: false,
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
-        required_by: Vec::new(),
         source,
-        provenance: Default::default(),
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
-        targets_running_root: false,
         remote_binary: unit.remote_binary,
         build_id: unit.build_id.clone(),
-        build_time: None,
-        deps: Vec::new(),
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(
+            candidate.category,
+            candidate.package,
+            PretendOutcome::New { version },
+        )
     })
 }
 
@@ -231,42 +210,18 @@ mod tests {
 
     fn test_entry() -> GraphEntry {
         GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
-            category: "dev-libs".to_string(),
-            package: "example".to_string(),
-            outcome: PretendOutcome::Upgrade {
-                from: "1.0".to_string(),
-                to: "2.0".to_string(),
-            },
-            blockers: Vec::new(),
             slot: Some("0".to_string()),
             sub_slot: Some("0".to_string()),
             repo_name: Some("main".to_string()),
-            oldbest: Vec::new(),
             use_flags_display: vec![("flag".to_string(), true)],
-            use_expand_display: Vec::new(),
-            use_expand_display_p: Vec::new(),
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
-            required_by: Vec::new(),
-            source: CandidateSource::Ebuild,
-            provenance: Default::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
-            build_id: None,
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
+            ..GraphEntry::bare(
+                "dev-libs".to_string(),
+                "example".to_string(),
+                PretendOutcome::Upgrade {
+                    from: "1.0".to_string(),
+                    to: "2.0".to_string(),
+                },
+            )
         }
     }
 

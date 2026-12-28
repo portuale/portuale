@@ -106,6 +106,7 @@ Selecting one atom's candidate (`resolve_pretend`).
 - Original comment citations: Portage: depgraph.py:8492 matched_packages[-1]
 
 ## fn classify_best_against_installed
+- Backlog #1223: the same-version-other-slot keep (`#393`) applies only while the installed instance is unmasked (no `[installed]` negative in `extra_constraints`) and a visible ebuild exists at that cpv (`_equiv_ebuild_visible`, `depgraph.py:7789`). A masked installed parent from the missing-dependency backtrack falls through to the tree ebuild in its new slot (g2_slotmove case 1), and a binary-only new slot wins when no ebuild exists (g2_binslot). Unit pins: `resolve_pretend_masked_installed_other_slot_is_a_new_slot_install`, `resolve_pretend_other_slot_install_without_visible_ebuild_is_a_new_slot_install`.
 - `policykit` (global flag `systemd`'s ebuild now defaults on) shows `[ebuild R] … policykit*` at rc 0; the child-flip block records an autounmask change only when the *effective* USE still can't satisfy the atom (`mime-types [nginx]` -> rc 1).
 - `dependency_avoid_update_candidate` above already made the same vdb-USE check and returned `None`, so a `best` that reaches here really is a same-version installed one the atom's `[flag]` isn't satisfied by.
 - The child-flip block records an autounmask change only when the *effective* USE still can't satisfy the atom (`mime-types[nginx]` -> rc 1). Forcing a `Reinstall` here (rather than `AlreadyInstalled`) is what routes the entry through that block at all.
@@ -144,3 +145,13 @@ Selecting one atom's candidate (`resolve_pretend`).
 
 ## fn binary_mask_hides (build time, backlog #1070 bug A)
 - Splits the tag at `@`: the `BUILD_ID` must equal, and the time too when the tag has one. A tag without a time (an entry whose build time is unknown) still hides every build with that id, as before. Unit pin: `tests::pretend::binary_mask_hides_reads_only_marked_negatives_and_honours_the_build_id` (`4@2000` hides, `4@1000` does not).
+
+## struct SelectOptions / fn select_outcome (`force_source`, #1214)
+- `force_source` is true for a `--rebuild-if-*` seed (set in `resolve_queue_atom`); `select_outcome` retains only non-binary candidates after `collect_memoized`, mirroring Portage's `pkg.built and root_slot in self._rebuild.rebuild_list: continue` (`depgraph.py:8277`). Unit pin `tests::pretend::force_source_skips_a_binary_candidate`.
+
+## fn collect_binary_candidates (2026-12-27)
+- The only place that filters binaries, for selection, `candidate_pool`, greedy slots and the pubgrub pool.
+- #1271: `--use-ebuild-visibility` with `--usepkgonly` reads the repository, because the starting pool has no ebuilds then; before, it refused every binary. Portage `_equiv_ebuild_visible` asks `portdb` whatever `dbs` holds.
+
+## fn collect_binary_candidates
+- #1217: an ebuild that this backtracking node masks no longer counts as "a visible ebuild matched", so a binary without an ebuild may take its place and break a cycle.

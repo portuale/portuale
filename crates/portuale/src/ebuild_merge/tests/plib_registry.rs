@@ -1,5 +1,9 @@
 use super::*;
 
+fn parse_plib_registry(text: &str) -> Option<PlibEntries> {
+    portage_vdb::parse_preserved_libs(text).map(plib_entries_from_vdb)
+}
+
 #[test]
 fn plib_registry_round_trips_through_json() {
     let mut entries = BTreeMap::new();

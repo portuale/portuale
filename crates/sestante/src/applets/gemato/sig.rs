@@ -3,8 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::refresh::{self, Network};
@@ -94,7 +93,7 @@ struct Sig {
 /// holds only the keys of a file.
 pub struct Env {
     program: String,
-    home: Option<PathBuf>,
+    home: Option<tempfile::TempDir>,
 }
 
 impl Env {
@@ -116,12 +115,10 @@ impl Env {
                 home: None,
             });
         };
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos());
-        let home = std::env::temp_dir().join(format!("gemato-{}-{nanos}", std::process::id()));
-        fs::create_dir(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-        let _ = fs::set_permissions(&home, fs::Permissions::from_mode(0o700));
+        let home = tempfile::Builder::new()
+            .prefix("gemato-")
+            .tempdir()
+            .map_err(|e| format!("temporary directory: {e}"))?;
         let env = Env {
             program,
             home: Some(home),
@@ -145,14 +142,14 @@ impl Env {
 
     /// The temporary `GNUPGHOME`, when the keys came from a file.
     pub fn home(&self) -> Option<&Path> {
-        self.home.as_deref()
+        self.home.as_ref().map(tempfile::TempDir::path)
     }
 
     /// Writes the dirmngr timeouts gemato gives the isolated home
     /// (`openpgp.py:609-615`); gpg takes whole seconds, so the value is
     /// rounded up.
     fn write_dirmngr_timeout(&self, timeout: f64) {
-        let Some(home) = &self.home else {
+        let Some(home) = self.home() else {
             return;
         };
         let secs = timeout.ceil();
@@ -181,11 +178,11 @@ impl Env {
     }
 
     fn gpg(&self, args: &[&str], stdin: &[u8]) -> Result<Done, String> {
-        run(&self.program, args, self.home.as_deref(), stdin)
+        run(&self.program, args, self.home(), stdin)
     }
 
     fn gpg_env(&self, args: &[&str], stdin: &[u8], env: &[(&str, &str)]) -> Result<Done, String> {
-        run_with_env(&self.program, args, self.home.as_deref(), stdin, env)
+        run_with_env(&self.program, args, self.home(), stdin, env)
     }
 
     /// Refreshes the imported keys: WKD first, then the keyserver when WKD
@@ -348,8 +345,7 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         if let Some(h) = &self.home {
-            let _ = run("gpgconf", &["--kill", "gpg-agent"], Some(h), &[]);
-            let _ = fs::remove_dir_all(h);
+            let _ = run("gpgconf", &["--kill", "gpg-agent"], Some(h.path()), &[]);
         }
     }
 }

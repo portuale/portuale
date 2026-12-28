@@ -42,6 +42,8 @@ pub(crate) fn run(argv: &[std::ffi::OsString]) -> i32 {
         "deselect-world" => crate::remote::run_deselect_helper(&argv[1..]),
         "record-world" => crate::remote::run_record_helper(&argv[1..]),
         "global-updates" => crate::remote::run_updates_helper(&argv[1..]),
+        "remote-unmerge" => crate::remote::run_remote_unmerge_helper(&argv[1..]),
+        "remote-unmerge-post" => crate::remote::run_remote_unmerge_post_helper(&argv[1..]),
         "ping" => {
             println!("{PING_TOKEN}");
             0

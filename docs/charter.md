@@ -38,8 +38,9 @@ finished merge must satisfy these properties, and we want each of them
 checked by a program:
 
 1. **Dependencies hold.** Every package that stays installed has its runtime
-   and post-merge dependencies satisfied. No blocker is violated, no
-   `REQUIRED_USE` is broken, no slot holds two packages.
+   and post-merge dependencies satisfied, except for abandoned packages
+   (below). No blocker is violated, no `REQUIRED_USE` is broken, no slot
+   holds two packages.
    The state at the end of a plan must hold these properties. It may be
    inconsistent only inside one single `emerge` run, never after it. When
    an upgrade would leave an installed package with an unmet runtime
@@ -47,6 +48,15 @@ checked by a program:
    plan, the provider is **held** and the plan names the consumer. The hold
    is the only option, even when the user asked for the upgrade: the user
    removes the consumer if they want the upgrade (owner, 2026-11-28).
+   **An abandoned package never holds anything.** A package is abandoned
+   when `emerge --depclean` would remove it once the plan is done: neither
+   `@world`, nor the base sets (`@system`, `@profile`), nor the packages
+   requested in this run need it, directly or through other packages. It
+   does not matter whether this plan abandons it or it already was. The
+   upgrade goes on, and the plan names the package, the dependency it loses
+   and `emerge --depclean`. This includes packages installed with
+   `--oneshot`: to protect one, add it to `@world`. The rule is the same for
+   every solver (owner, 2026-12-28).
 2. **Order is legal.** Build-time dependencies are installed before the
    package that needs them to build; runtime dependencies are present by the
    end.

@@ -297,38 +297,69 @@ pub(crate) fn graph_installed_reuse(args: GraphInstalledReuseArgs<'_>) -> Option
     if version == fresh_version {
         return None;
     }
-    let sub = installed_candidates(atom_root, &key.0, &key.1)
+    installed_instance_accepts(InstalledInstanceAcceptsArgs {
+        root: atom_root,
+        config,
+        key,
+        version,
+        slot: &fresh_slot,
+        atom_text: current_atom,
+        atom,
+    })
+    .then(|| version.clone())
+}
+
+/// Arguments of [`installed_instance_accepts`].
+pub(crate) struct InstalledInstanceAcceptsArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) config: &'a portage_profile::Config,
+    pub(crate) key: &'a (String, String),
+    pub(crate) version: &'a str,
+    pub(crate) slot: &'a str,
+    pub(crate) atom_text: &'a str,
+    pub(crate) atom: &'a portage_dep::Atom,
+}
+
+/// Whether the installed `version` satisfies the atom: version, slot, and the
+/// `[use]` deps against the USE it was built with.
+pub(crate) fn installed_instance_accepts(args: InstalledInstanceAcceptsArgs<'_>) -> bool {
+    let InstalledInstanceAcceptsArgs {
+        root,
+        config,
+        key,
+        version,
+        slot,
+        atom_text,
+        atom,
+    } = args;
+    let sub = installed_candidates(root, &key.0, &key.1)
         .into_iter()
         .find(|(v, _, _)| v == version)
         .map(|(_, _, sub)| sub)
         .unwrap_or_default();
     let installed_str = if sub.is_empty() {
         // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-        format!("{}/{}-{version}:{fresh_slot}", key.0, key.1)
+        format!("{}/{}-{version}:{slot}", key.0, key.1)
     } else {
         // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-        format!("{}/{}-{version}:{fresh_slot}/{sub}", key.0, key.1)
+        format!("{}/{}-{version}:{slot}/{sub}", key.0, key.1)
     };
-    if portage_dep::match_from_list(current_atom, &[installed_str.as_str()])
+    if portage_dep::match_from_list(atom_text, &[installed_str.as_str()])
         .is_none_or(|m| m.is_empty())
     {
-        return None;
+        return false;
     }
-    if let Some(use_deps) = atom.use_deps.as_deref()
-        && !use_deps.is_empty()
-    {
-        let vdb_iuse = read_vdb_flag_set(atom_root, &key.0, &key.1, version, "IUSE");
-        let vdb_use = read_vdb_flag_set(atom_root, &key.0, &key.1, version, "USE");
-        if !portage_dep::use_deps_satisfied_union(
-            use_deps,
-            &vdb_iuse,
-            &[&config.iuse_effective, &vdb_use],
-            &vdb_use,
-        ) {
-            return None;
-        }
-    }
-    Some(version.clone())
+    let Some(use_deps) = atom.use_deps.as_deref().filter(|d| !d.is_empty()) else {
+        return true;
+    };
+    let vdb_iuse = read_vdb_flag_set(root, &key.0, &key.1, version, "IUSE");
+    let vdb_use = read_vdb_flag_set(root, &key.0, &key.1, version, "USE");
+    portage_dep::use_deps_satisfied_union(
+        use_deps,
+        &vdb_iuse,
+        &[&config.iuse_effective, &vdb_use],
+        &vdb_use,
+    )
 }
 
 /// Arguments of [`arg_pinned_installed_reuse`].

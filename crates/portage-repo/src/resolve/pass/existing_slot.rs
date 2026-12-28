@@ -85,6 +85,10 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
                     excluded: ctx.excluded,
                     gate: ctx.gate(),
                 }));
+        if !satisfied && only_requested(ctx, state, key, &existing_str) {
+            state.resolved_slots.remove(slot_key);
+            return ControlFlow::Continue(());
+        }
         if existing_slot_unsatisfied(ExistingSlotUnsatisfiedArgs {
             satisfied,
             ctx,
@@ -97,6 +101,7 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
             existing_version: &existing_version,
             version,
             resolved,
+            owner,
         })
         .is_break()
         {
@@ -143,6 +148,29 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
     ControlFlow::Continue(())
 }
 
+/// Whether `--onlydeps` leaves the resolved instance out: it was requested and
+/// no package in the plan accepts it, so another version may take its slot.
+// Portage: depgraph.py, _add_pkg
+fn only_requested(
+    ctx: &ResolveCtx<'_>,
+    state: &PassState,
+    key: &(String, String),
+    existing_str: &str,
+) -> bool {
+    ctx.onlydeps
+        && ctx.top_level_cps.contains(key)
+        && !state
+            .slot_pullers
+            .get(key)
+            .into_iter()
+            .flatten()
+            .any(|(category, _, _, atom)| {
+                !category.is_empty()
+                    && portage_dep::match_from_list(atom, &[existing_str])
+                        .is_some_and(|m| !m.is_empty())
+            })
+}
+
 /// The values [`existing_slot_unsatisfied`] reads from its caller.
 pub(crate) struct ExistingSlotUnsatisfiedArgs<'a> {
     pub(crate) satisfied: bool,
@@ -156,6 +184,7 @@ pub(crate) struct ExistingSlotUnsatisfiedArgs<'a> {
     pub(crate) existing_version: &'a str,
     pub(crate) version: &'a str,
     pub(crate) resolved: &'a Candidate,
+    pub(crate) owner: &'a Option<(String, String)>,
 }
 
 /// Report a slot conflict when the resolved version does not satisfy the atom.
@@ -172,6 +201,7 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
         existing_version,
         version,
         resolved,
+        owner,
     } = args;
     if !satisfied {
         // Rebuild-trigger forgiveness: an installed `:=` consumer whose built
@@ -194,6 +224,7 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
             });
         if !(ctx.backtrack_max > 0
             && installed_accepts
+            && !owner_is_merging_binary(&state.entries, owner.as_ref())
             && built_slot_operator_rebuild_trigger(current_atom, existing_str))
         {
             record_slot_conflict(
@@ -340,6 +371,8 @@ pub(crate) fn existing_slot_version_mismatch(args: ExistingSlotVersionMismatchAr
                 package: &key.1,
                 eapi: &existing_cand.eapi,
                 masked_use: &existing_cand.masked_use,
+                restrict: &existing_cand.restrict,
+                properties: &existing_cand.properties,
             });
             if !portage_dep::use_deps_satisfied_union(
                 use_deps,
@@ -422,6 +455,8 @@ pub(crate) fn existing_slot_use_flip_suggestion(args: ExistingSlotUseFlipSuggest
                 package: &key.1,
                 eapi: &existing_cand.eapi,
                 masked_use: &existing_cand.masked_use,
+                restrict: &existing_cand.restrict,
+                properties: &existing_cand.properties,
             });
             if !portage_dep::use_deps_satisfied_union(
                 use_deps,

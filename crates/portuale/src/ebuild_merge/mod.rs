@@ -17,7 +17,9 @@
 use crate::ebuild_phases;
 
 mod after_install;
+mod cfg_notice;
 mod collisions;
+mod contents_index;
 mod from_binpkg;
 mod fs_lock;
 mod hardlinks;
@@ -38,7 +40,9 @@ mod vdb_entry;
 mod tests;
 
 pub(crate) use after_install::*;
+pub(crate) use cfg_notice::*;
 pub(crate) use collisions::*;
+pub(crate) use contents_index::*;
 pub use from_binpkg::*;
 pub(crate) use fs_lock::*;
 pub(crate) use hardlinks::*;
@@ -58,8 +62,6 @@ pub(crate) use vdb_entry::*;
 use crate::env_update;
 
 use md5::{Digest, Md5};
-
-use mrg_director::PackagesDb as _;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -109,10 +111,18 @@ pub(crate) fn process_merge_elog(
             crate::events::elog(&cpv, &message.level.to_ascii_lowercase(), &message.text);
         }
     }
-    crate::elog::process_batch(
-        crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &[(cpv, env.t())], phases: None, color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge's resolved list when set; else the raw env.
-        feature_enabled(options, "split-elog") },
-    );
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            cpv,
+            env.t(),
+            Some(installed_cpv_slot(root, &env.category, &env.split.pf)),
+        )],
+        phases: None,
+        split_elog: // The merge's resolved list when set; else the raw env.
+            feature_enabled(options, "split-elog"),
+    });
 }
 
 /// `merge` always runs after the `install` phase chain has completed.

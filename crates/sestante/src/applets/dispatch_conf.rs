@@ -4,11 +4,11 @@
 //! toggle, look, edit), `--auto` applies the rules of `dispatch-conf.conf`
 //! without asking, and `--list` or a non-terminal only lists.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::args;
@@ -48,7 +48,7 @@ const DEFAULT_ARCHIVE: &str = "etc/config-archive";
 struct Settings {
     archive: PathBuf,
     replace_unmodified: bool,
-    auto_merge: bool,
+    replace_wscomments: bool,
     replace_cvs: bool,
     ignore_previously_merged: bool,
     log_file: Option<PathBuf>,
@@ -82,7 +82,7 @@ fn settings(common: &Common) -> Settings {
     let mut s = Settings {
         archive: common.root.join(DEFAULT_ARCHIVE),
         replace_unmodified: false,
-        auto_merge: true,
+        replace_wscomments: false,
         replace_cvs: true,
         ignore_previously_merged: false,
         log_file: None,
@@ -115,7 +115,7 @@ fn settings(common: &Common) -> Settings {
                 }
             }
             "replace-unmodified" => s.replace_unmodified = v == "yes",
-            "auto-merge" | "replace-wscomments" => s.auto_merge = v == "yes",
+            "replace-wscomments" => s.replace_wscomments = v == "yes",
             "replace-cvs" => s.replace_cvs = v == "yes",
             "ignore-previously-merged" => s.ignore_previously_merged = v == "yes",
             "log-file" => {
@@ -138,8 +138,8 @@ fn settings(common: &Common) -> Settings {
     s
 }
 
-/// Runs `dispatch-conf`; 0 when updates were listed or handled, 1 when there
-/// were none, 2 for a usage error or an I/O error.
+/// Runs `dispatch-conf`; 0 when it finished, including with nothing pending,
+/// 2 for a usage error or an I/O error.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "dispatch-conf: {msg}");
@@ -177,8 +177,23 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
-    let dirs = cfgprotect::protect_dirs(&p.pos);
-    let mut scan = match cfgprotect::scan(common, &dirs, &cfgprotect::mask_dirs(&masks)) {
+    // `--answers` is the test hook: it stands in for the terminal and its
+    // letters (one per answer) are the keyboard.
+    let canned = p.value(&["answers"]).map(str::to_string);
+    let interactive = !auto
+        && !p.has(&["list"])
+        && (canned.is_some()
+            || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
+    let writes = auto || interactive;
+    // A run that changes nothing is not a session a hook has to know about.
+    if writes {
+        run_hooks(common, &["pre-session"], out, err);
+    }
+    let protect = match cfgprotect::protect_settings(common, &p.pos, &masks) {
+        Ok(settings) => settings,
+        Err(e) => return fail(err, &e),
+    };
+    let mut scan = match cfgprotect::scan(common, &protect.dirs, &protect.masks) {
         Ok(s) => s,
         Err(e) => return fail(err, &e),
     };
@@ -193,13 +208,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if cfg.use_rcs {
         return fail(err, "rcs is not supported, use plain archive");
     }
-    // `--answers` is the test hook: it stands in for the terminal and its
-    // letters (one per answer) are the keyboard.
-    let canned = p.value(&["answers"]).map(str::to_string);
-    let interactive = !auto
-        && !p.has(&["list"])
-        && (canned.is_some()
-            || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
     if !auto && !p.has(&["list"]) && !interactive && !scan.pending.is_empty() {
         let _ = writeln!(
             err,
@@ -215,7 +223,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     // One pending update per target: the newest. The older files go before
     // any rule runs, unless this run writes nothing (`--list`, no terminal).
-    let writes = auto || keys.is_some();
     for pend in &mut scan.pending {
         if let Err(e) = newest_only(pend, !writes) {
             return fail(err, &e);
@@ -223,7 +230,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     let mut quit = false;
     let as_json = common.output == Output::Json;
-    let mut rc = if scan.pending.is_empty() { 1 } else { 0 };
+    let mut rc = 0;
     let mut frozen: Vec<String> = Vec::new();
     let ctx = Ctx { common, cfg: &cfg };
     let mut io = Io { out, err };
@@ -304,7 +311,79 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
         let _ = writeln!(io.out);
     }
+    if writes {
+        run_hooks(common, &["post-session"], io.out, io.err);
+    }
     rc
+}
+
+/// Runs the executable hooks in `<config root>/etc/portage/conf-update.d`
+/// with `args`, in file-name order, passing their output through (to `err`
+/// when `out` carries JSON). A non-executable hook warns; a failed hook
+/// reports and does not stop the others.
+fn run_hooks(common: &Common, args: &[&str], out: &mut dyn Write, err: &mut dyn Write) {
+    let dir = crate::common::config_root(common).join("etc/portage/conf-update.d");
+    let mut hooks = Vec::new();
+    list_hooks(&dir, "", &mut hooks);
+    for (path, name) in hooks {
+        if !fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+            let _ = writeln!(err, " * {} hook: '{name}' is not executable", dir.display());
+            continue;
+        }
+        match std::process::Command::new(&path)
+            .args(args)
+            .stdin(std::process::Stdio::inherit())
+            .output()
+        {
+            Ok(output) => {
+                let _ = if common.output == Output::Json {
+                    err.write_all(&output.stdout)
+                } else {
+                    out.write_all(&output.stdout)
+                };
+                let _ = err.write_all(&output.stderr);
+                if !output.status.success() {
+                    let _ = writeln!(err, " * Spawn failed for: {name}, {}", path.display());
+                }
+            }
+            Err(_) => {
+                let _ = writeln!(err, " * Spawn failed for: {name}, {}", path.display());
+            }
+        }
+    }
+}
+
+/// Collects the hook files below `dir`, skipping hidden and backup names and
+/// version-control directories, sorted together with their directories.
+fn list_hooks(dir: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<OsString> = rd.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    for name in names {
+        let text = name.to_string_lossy();
+        if text.starts_with('.') || text.ends_with('~') {
+            continue;
+        }
+        let path = dir.join(&name);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let child = if rel.is_empty() {
+            text.to_string()
+        } else {
+            format!("{rel}/{text}")
+        };
+        if meta.is_dir() {
+            const VCS: &[&str] = &["CVS", "RCS", "SCCS"];
+            if !VCS.contains(&text.as_ref()) {
+                list_hooks(&path, &child, out);
+            }
+        } else if meta.is_file() {
+            out.push((path, child));
+        }
+    }
 }
 
 /// True when the target is frozen: its updates are zapped, never asked.
@@ -431,7 +510,7 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
     }
     let same_cvs = ctx.cfg.replace_cvs
         && matches!((&new, &current), (Node::File(n), Node::File(c)) if cvs_only(n, c));
-    let trivial = ctx.cfg.auto_merge && new.trivially_same(&current);
+    let trivial = ctx.cfg.replace_wscomments && new.comments_only(&current);
     let replace =
         !same && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
     if !same && !replace {
@@ -446,7 +525,7 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
 /// directories are created only below the canonical root, and a symlinked
 /// final component is refused (an append-open would follow it outside).
 fn open_log(common: &Common, path: &Path) -> Result<fs::File, String> {
-    ensure_below_root(common, "log file", path)?;
+    ensure_below_root(common, "log file", path, 0o777)?;
     let err = || format!("{}: log file leaves the root", path.display());
     let root = fs::canonicalize(&common.root).map_err(|e| e.to_string())?;
     let parent = path.parent().unwrap_or(path);
@@ -514,10 +593,13 @@ fn replace_one(
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
     } else {
+        let target = pend.target.to_string_lossy().into_owned();
+        run_hooks(ctx.common, &["pre-update", &target], io.out, io.err);
         cfgprotect::install_keep(src, &pend.target)?;
         if let Some(label) = label {
             write_label(&pend.target, &label, io.err);
         }
+        run_hooks(ctx.common, &["post-update", &target], io.out, io.err);
         if let Some((path, f)) = log.as_mut() {
             let entry = format!(
                 "--- {}\n+++ {}\n{}",
@@ -921,9 +1003,10 @@ fn dist_path(archive: &Path) -> PathBuf {
     PathBuf::from(n)
 }
 
-/// Creates the parent directories of `path` and refuses when the nearest
-/// existing directory is outside the root.
-fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), String> {
+/// Creates the parent directories of `path` with `mode` (subject to the
+/// umask) and refuses when the nearest existing directory is outside the
+/// root. Directories that already exist keep their mode.
+fn ensure_below_root(common: &Common, what: &str, path: &Path, mode: u32) -> Result<(), String> {
     let parent = path.parent().unwrap_or(path);
     let root = fs::canonicalize(&common.root).map_err(|e| e.to_string())?;
     // The nearest existing directory must already be below the root.
@@ -932,21 +1015,25 @@ fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), Str
     if !real.starts_with(&root) {
         return Err(format!("{}: {what} leaves the root", path.display()));
     }
-    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true).mode(mode);
+    builder
+        .create(parent)
+        .map_err(|e| format!("{}: {e}", parent.display()))
 }
 
 /// Writes one archive entry, replacing an older copy: a file as a file and
 /// a link as a link. A missing node writes nothing. The real directory must
-/// stay below the root.
+/// stay below the root, and new archive directories are private (0700).
 fn archive_write(common: &Common, path: &Path, node: &Node, mode: u32) -> Result<(), String> {
     match node {
         Node::Missing => Ok(()),
         Node::File(bytes) => {
-            ensure_below_root(common, "archive", path)?;
+            ensure_below_root(common, "archive", path, 0o700)?;
             cfgprotect::write_atomic(path, bytes, mode, None)
         }
         Node::Link(text) => {
-            ensure_below_root(common, "archive", path)?;
+            ensure_below_root(common, "archive", path, 0o700)?;
             cfgprotect::write_link_atomic(path, text, None)
         }
     }
@@ -961,10 +1048,7 @@ mod tests {
     /// label is pinned by the sudo-gated test in `tests/etc_update.rs`.
     #[test]
     fn xattr_copy_round_trips_a_settable_attribute() {
-        let dir =
-            std::env::temp_dir().join(format!("sestante-dispatch-xattr-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = portage_util::TempDir::new("sestante-dispatch-xattr");
         let a = dir.join("a");
         let b = dir.join("b");
         fs::write(&a, "a").unwrap();
@@ -978,6 +1062,5 @@ mod tests {
             read_xattr(&b, "user.sestante-label").unwrap().as_deref(),
             Some(&b"staff_u:object_r:etc_t:s0"[..])
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -340,7 +340,7 @@ fn list(
             return Ok(1);
         }
         if missing {
-            let bins = binpkgs::read(&binpkgs::pkgdir(eq.common, None))?;
+            let bins = binpkgs::read(&binpkgs::pkgdir(eq.common, None)?)?;
             pkgs = without_binpkg(pkgs, &bins);
         }
         for pkg in &pkgs {

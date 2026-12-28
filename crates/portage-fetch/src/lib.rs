@@ -325,6 +325,19 @@ pub fn resolve_mirror_candidates(
     candidates
 }
 
+/// The `<name>` of a `mirror://<name>/<path>` URI that neither mirror map
+/// knows, for Portage's `No known mirror by the name` warning. `None` for a
+/// non-`mirror://` URI, a malformed one, or a known name.
+pub fn unknown_mirror_name<'a>(
+    uri: &'a str,
+    custommirrors: &HashMap<String, Vec<String>>,
+    thirdpartymirrors: &HashMap<String, Vec<String>>,
+) -> Option<&'a str> {
+    let rest = uri.strip_prefix("mirror://")?;
+    let (name, _) = rest.split_once('/')?;
+    (!custommirrors.contains_key(name) && !thirdpartymirrors.contains_key(name)).then_some(name)
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -432,6 +445,80 @@ impl FetchCommands {
     }
 }
 
+/// Applies `PORTAGE_CHECKSUM_FILTER` to `hashes`: keeps the hashes the
+/// filter accepts, but always at least one (`portage.checksum._hash_filter`
+/// / `_apply_hash_filter`). A `None` / empty filter or one whose last token
+/// is `*` leaves every name in place.
+pub fn apply_checksum_filter(mut hashes: Vec<String>, filter_str: Option<&str>) -> Vec<String> {
+    let Some(filter_str) = filter_str else {
+        return hashes;
+    };
+    let tokens: Vec<String> = filter_str
+        .split_whitespace()
+        .map(|s| s.to_ascii_uppercase())
+        .collect();
+    if tokens.is_empty() || tokens.last().map(String::as_str) == Some("*") || hashes.len() <= 1 {
+        return hashes;
+    }
+    let accepts = |hash_name: &str| -> bool {
+        let hash_name = hash_name.to_ascii_uppercase();
+        for token in tokens.iter().rev() {
+            if token == "*" || *token == hash_name {
+                return true;
+            }
+            if let Some(rest) = token.strip_prefix('-')
+                && (rest == "*" || rest == hash_name)
+            {
+                return false;
+            }
+        }
+        false
+    };
+    let mut i = 0;
+    while i < hashes.len() && hashes.len() > 1 {
+        if !accepts(&hashes[i]) {
+            hashes.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    hashes
+}
+
+/// Narrows a Manifest entry's hashes with `PORTAGE_CHECKSUM_FILTER`, keeping
+/// the size and at least one verifiable hash (`_apply_hash_filter`).
+pub fn filter_distfile_digests(
+    digests: &DistfileDigests,
+    filter_str: Option<&str>,
+) -> DistfileDigests {
+    let Some(filter_str) = filter_str else {
+        return digests.clone();
+    };
+    let mut known: Vec<String> = digests
+        .hashes
+        .keys()
+        .filter(|name| canonical_manifest_hash(name).is_some())
+        .cloned()
+        .collect();
+    // One hash always survives the filter: the same one on every run.
+    known.sort();
+    let kept = apply_checksum_filter(known.clone(), Some(filter_str));
+    if kept.len() == known.len() {
+        return digests.clone();
+    }
+    let kept: std::collections::HashSet<String> = kept.into_iter().collect();
+    let hashes = digests
+        .hashes
+        .iter()
+        .filter(|(name, _)| kept.contains(*name))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    DistfileDigests {
+        size: digests.size,
+        hashes,
+    }
+}
+
 /// Portage `varexpand` + `shlex.split` over the selected command
 /// (Portage `fetch.py`): variables are substituted, then the string is
 /// split into argv with POSIX quoting rules -- never run through a shell.
@@ -520,8 +607,8 @@ fn shell_split(s: &str) -> Vec<String> {
 /// Portage `fetch.py`: select `FETCHCOMMAND`
 /// (or its protocol variant) and `RESUMECOMMAND`, substitute the
 /// variables, and spawn the subprocess (never an in-process HTTP
-/// client). A failed fresh fetch removes its partial; a failed resume
-/// keeps it for the next candidate.
+/// client). A failed fetch keeps a non-empty partial so the next
+/// candidate or run can resume it; an empty file is removed.
 ///
 /// The `${FILE}` refusal is Portage's (see notes): each command missing
 /// the parameter is reported, and the fetch aborts only when the
@@ -634,6 +721,14 @@ fn size_of(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |metadata| metadata.len())
 }
 
+/// A failed fetch keeps a non-empty partial so the next candidate or run
+/// can resume it; an empty file is not worth keeping.
+fn drop_empty_partial(dest: &Path) {
+    if std::fs::metadata(dest).is_ok_and(|metadata| metadata.len() == 0) {
+        let _ = std::fs::remove_file(dest);
+    }
+}
+
 /// Waits for `child`, reporting the size of `dest` every [`PROGRESS_INTERVAL`]
 /// and once more after it exits. Without a callback this is a plain wait.
 ///
@@ -704,9 +799,7 @@ pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), 
     let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         return Err(format!(
             "{} failed to fetch {uri:?} ({status})",
             planned.prog
@@ -755,9 +848,7 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
     let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         return Err(format!(
             "{} failed to fetch {uri:?} ({status})",
             planned.prog
@@ -793,12 +884,13 @@ pub struct DownloadWithCommandsQuietArgs<'a> {
 
 /// The capturing sibling of [`download_with_commands`]: the same command
 /// selection, `${FILE}` check, and substitution, but the child's stdout
-/// is dropped and its stderr captured -- never inherited. For callers
-/// whose failure message is shaped from the transcript (Portage
-/// `bintree._populate_remote`'s `!!! [repo] Error fetching ...` shape).
+/// is dropped and its stderr captured -- never inherited. Returns the
+/// captured stderr on success, for callers that read response headers
+/// from it (Portage `bintree._populate_remote_repo`'s `Last-Modified`),
+/// and a [`QuietFetchError`] carrying it on failure.
 pub fn download_with_commands_quiet(
     args: DownloadWithCommandsQuietArgs<'_>,
-) -> Result<(), QuietFetchError> {
+) -> Result<String, QuietFetchError> {
     let DownloadWithCommandsQuietArgs {
         uri,
         dest,
@@ -839,9 +931,7 @@ pub fn download_with_commands_quiet(
         progress(size_of(dest));
     }
     if !output.status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         let mut stderr = planned.file_param_warning.clone().unwrap_or_default();
         stderr.push_str(&String::from_utf8_lossy(&output.stderr));
         return Err(QuietFetchError {
@@ -852,7 +942,7 @@ pub fn download_with_commands_quiet(
             stderr,
         });
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 /// The `make.globals` default transport, for callers with no resolved
@@ -882,32 +972,24 @@ pub fn download_via_wget_with_progress(
     })
 }
 
-/// The quiet `make.globals` default transport: [`download_via_wget`]'s
-/// own command line, but output-captured ([`download_with_commands_quiet`])
-/// -- for callers that shape the failure themselves (a binhost index
-/// refresh prints Portage's `!!! [repo] ...` lines, never wget's raw
-/// transcript).
-pub fn download_via_wget_quiet(uri: &str, dest: &Path) -> Result<(), QuietFetchError> {
-    download_via_wget_quiet_with(uri, dest, &[])
-}
-
-/// [`download_via_wget_quiet`] with `extra_args` appended to the wget command
+/// [`download_via_wget`] with its output captured, for callers that shape the
+/// failure themselves; `extra_args` are appended to the wget command
 /// line (a binhost index refresh passes `--header=If-Modified-Since: ...`).
-pub fn download_via_wget_quiet_with(
+pub fn download_via_wget_quiet(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
-) -> Result<(), QuietFetchError> {
-    download_via_wget_quiet_with_progress(uri, dest, extra_args, None)
+) -> Result<String, QuietFetchError> {
+    download_via_wget_quiet_progress(uri, dest, extra_args, None)
 }
 
-/// [`download_via_wget_quiet_with`] reporting the destination's final size.
-pub fn download_via_wget_quiet_with_progress(
+/// [`download_via_wget_quiet`] reporting the destination's final size.
+pub fn download_via_wget_quiet_progress(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
     progress: Option<FetchProgress<'_>>,
-) -> Result<(), QuietFetchError> {
+) -> Result<String, QuietFetchError> {
     let distdir = dest.parent().unwrap_or_else(|| Path::new("."));
     download_with_commands_quiet(DownloadWithCommandsQuietArgs {
         uri,
@@ -1564,7 +1646,7 @@ mod tests {
     }
 
     #[test]
-    fn download_with_commands_removes_a_fresh_partial_but_keeps_a_resumed_one() {
+    fn download_with_commands_keeps_a_nonempty_partial_and_drops_an_empty_one() {
         let dir = tempdir();
         let dest = dir.join("dest.tar.gz");
         let script = stub_fetch_script(&dir, "fail.sh", "echo partial > \"$1\"; exit 1");
@@ -1586,7 +1668,11 @@ mod tests {
             progress: None,
         })
         .unwrap_err();
-        assert!(!dest.exists(), "a failed fresh fetch removes the partial");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
+            "a failed fresh fetch keeps the partial for resume"
+        );
         download_serialized(DownloadSerializedArgs {
             uri: "file:///nonexistent",
             dest: &dest,
@@ -1597,9 +1683,33 @@ mod tests {
             progress: None,
         })
         .unwrap_err();
-        assert!(
-            dest.exists(),
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
             "a failed resume keeps it for the next candidate"
+        );
+        fs::remove_file(&dest).unwrap();
+        let empty = stub_fetch_script(&dir, "empty.sh", ": > \"$1\"; exit 1");
+        let commands = FetchCommands {
+            fetchcommand: Some(format!(
+                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                empty.display()
+            )),
+            ..FetchCommands::default()
+        };
+        download_serialized(DownloadSerializedArgs {
+            uri: "file:///nonexistent",
+            dest: &dest,
+            resume: false,
+            distdir: &dir,
+            vars: FetchCommandVars::default(),
+            commands: &commands,
+            progress: None,
+        })
+        .unwrap_err();
+        assert!(
+            !dest.exists(),
+            "an empty file from a failed fetch is dropped"
         );
     }
 
@@ -1652,7 +1762,7 @@ mod tests {
     }
 
     /// Without a callback the wait is a plain `Child::wait`: the same result
-    /// and exit status, and the same partial removal.
+    /// and exit status, and the same partial handling.
     #[test]
     fn no_progress_keeps_the_plain_wait() {
         let dir = tempdir();
@@ -1678,7 +1788,11 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("failed to fetch"), "{err}");
         assert!(err.contains("exit status: 1"), "{err}");
-        assert!(!dest.exists(), "a failed fresh fetch removes the partial");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
+            "a failed fresh fetch keeps the partial"
+        );
 
         let source = dir.join("source.tar.gz");
         fs::write(&source, b"payload").unwrap();
@@ -1888,6 +2002,48 @@ mod tests {
         let digests = DistfileDigests { size: 11, hashes };
         let err = verify_digests(&path, &digests).unwrap_err();
         assert!(err.to_string().contains("SHA512 mismatch"), "{err}");
+    }
+
+    #[test]
+    fn apply_checksum_filter_matches_portage() {
+        let names = || vec!["BLAKE2B".to_string(), "SHA512".to_string()];
+        assert_eq!(apply_checksum_filter(names(), None), names());
+        assert_eq!(apply_checksum_filter(names(), Some("")), names());
+        assert_eq!(apply_checksum_filter(names(), Some("*")), names());
+        assert_eq!(
+            apply_checksum_filter(names(), Some("-* SHA512")),
+            vec!["SHA512".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(names(), Some("* -SHA512")),
+            vec!["BLAKE2B".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(names(), Some("sha512")),
+            vec!["SHA512".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(vec!["SHA512".to_string()], Some("-* SHA512")),
+            vec!["SHA512".to_string()],
+            "a lone hash always survives"
+        );
+    }
+
+    #[test]
+    fn filter_distfile_digests_keeps_the_size_and_the_surviving_hash() {
+        let mut hashes = HashMap::new();
+        hashes.insert("BLAKE2B".to_string(), "bad".to_string());
+        hashes.insert("SHA512".to_string(), "good".to_string());
+        let digests = DistfileDigests { size: 5000, hashes };
+        let filtered = filter_distfile_digests(&digests, Some("-* SHA512"));
+        assert_eq!(filtered.size, 5000);
+        assert_eq!(filtered.hashes.len(), 1);
+        assert_eq!(
+            filtered.hashes.get("SHA512").map(String::as_str),
+            Some("good")
+        );
+        assert_eq!(filter_distfile_digests(&digests, None), digests);
+        assert_eq!(filter_distfile_digests(&digests, Some("*")), digests);
     }
 
     #[test]
@@ -2138,6 +2294,50 @@ mod tests {
             &HashMap::new(),
         );
         assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn unknown_mirror_name_reports_only_an_unknown_named_mirror() {
+        let mut custommirrors = HashMap::new();
+        custommirrors.insert("mine".to_string(), vec!["https://a".to_string()]);
+        let mut thirdpartymirrors = HashMap::new();
+        thirdpartymirrors.insert("gentoo".to_string(), vec!["https://b".to_string()]);
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://unknown/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            Some("unknown")
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://mine/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://gentoo/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name("mirror://gentoo", &custommirrors, &thirdpartymirrors),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "https://example.com/foo",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
     }
 
     #[test]

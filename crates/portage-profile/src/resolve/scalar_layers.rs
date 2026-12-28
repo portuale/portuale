@@ -123,6 +123,7 @@ pub(crate) fn load_scalar_layers(
             if ENV_BLACKLIST.contains(&key.as_str()) {
                 continue;
             }
+            record_accept_raw_layer(config, AcceptRawLayer::EnvD, key, value);
             scalars.insert(key.clone(), value.clone());
         }
         for (key, tokens) in &parsed.incremental_layers {
@@ -148,6 +149,14 @@ pub(crate) fn load_scalar_layers(
             .filter(|(k, _)| !ENV_BLACKLIST.contains(&k.as_str()))
             .collect();
     }
+    // Seed the expand-map roots before make.globals and make.conf (cleaned
+    // from `scalars` after expansion unless a file assigned them).
+    let eroot_value = format!("{}/", eroot.display().to_string().trim_end_matches('/'));
+    scalars.insert("EROOT".to_string(), eroot_value);
+    if let Some((_, main_repo)) = all_repos.first() {
+        scalars.insert("PORTDIR".to_string(), main_repo.display().to_string());
+    }
+
     // Which `scalars` keys the env.d read owned, so a later layer assigning
     // the same key joins `envd_higher_keys` and `reload_env_d` keeps it.
 

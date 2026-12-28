@@ -9,7 +9,7 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, lchown, symlink};
 use std::path::{Component, Path, PathBuf};
 
-use crate::common::Common;
+use crate::common::{Common, config_root};
 
 /// Directories scanned when neither the command line nor `CONFIG_PROTECT` names any.
 const DEFAULT_PROTECT: &str = "/etc";
@@ -51,6 +51,16 @@ impl Node {
     pub(super) fn trivially_same(&self, other: &Node) -> bool {
         match (self, other) {
             (Node::File(a), Node::File(b)) => trivially_same(a, b),
+            (Node::Link(a), Node::Link(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// True when the two differ only in blank and comment lines (files), or
+    /// are the same link. A link and a file are never the same.
+    pub(super) fn comments_only(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::File(a), Node::File(b)) => comments_only(a, b),
             (Node::Link(a), Node::Link(b)) => a == b,
             _ => false,
         }
@@ -129,8 +139,7 @@ pub(super) fn protect_dirs(paths: &[String]) -> Vec<String> {
     if !paths.is_empty() {
         return paths.to_vec();
     }
-    let env = std::env::var("CONFIG_PROTECT").unwrap_or_default();
-    let dirs: Vec<String> = env.split_whitespace().map(str::to_string).collect();
+    let dirs = env_list("CONFIG_PROTECT");
     if dirs.is_empty() {
         vec![DEFAULT_PROTECT.to_string()]
     } else {
@@ -140,11 +149,57 @@ pub(super) fn protect_dirs(paths: &[String]) -> Vec<String> {
 
 /// The mask directories: `extra` and `$CONFIG_PROTECT_MASK`.
 pub(super) fn mask_dirs(extra: &[String]) -> Vec<String> {
-    let env = std::env::var("CONFIG_PROTECT_MASK").unwrap_or_default();
     extra
         .iter()
         .cloned()
-        .chain(env.split_whitespace().map(str::to_string))
+        .chain(env_list("CONFIG_PROTECT_MASK"))
+        .collect()
+}
+
+/// The scan directories and masks of `dispatch-conf` and `etc-update`.
+pub(super) struct ProtectSettings {
+    pub dirs: Vec<String>,
+    pub masks: Vec<String>,
+}
+
+/// The settings from `make.conf` and the stack under it, plus the command
+/// line: `paths` wins for the scan directories, else `CONFIG_PROTECT`, else
+/// `/etc`; masks are `extra_masks` plus `CONFIG_PROTECT_MASK`.
+///
+/// # Errors
+/// The settings cannot be read.
+pub(super) fn protect_settings(
+    common: &Common,
+    paths: &[String],
+    extra_masks: &[String],
+) -> Result<ProtectSettings, String> {
+    let root = config_root(common);
+    let config = super::useflags::settings_config(&root, &common.root)?;
+    let dirs = if !paths.is_empty() {
+        paths.to_vec()
+    } else if let Some(dirs) = config.resolved_incremental("CONFIG_PROTECT") {
+        dirs
+    } else {
+        let env = env_list("CONFIG_PROTECT");
+        if env.is_empty() {
+            vec![DEFAULT_PROTECT.to_string()]
+        } else {
+            env
+        }
+    };
+    let base_masks = config
+        .resolved_incremental("CONFIG_PROTECT_MASK")
+        .unwrap_or_else(|| env_list("CONFIG_PROTECT_MASK"));
+    let masks = extra_masks.iter().cloned().chain(base_masks).collect();
+    Ok(ProtectSettings { dirs, masks })
+}
+
+/// One `CONFIG_PROTECT`-style variable from the process environment.
+fn env_list(key: &str) -> Vec<String> {
+    std::env::var(key)
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
         .collect()
 }
 
@@ -161,13 +216,14 @@ fn parse_cfg_name(name: &str) -> Option<(u32, &str)> {
 /// The most links followed to resolve one path.
 const MAX_LINKS: usize = 40;
 
-/// Finds the pending updates below `dirs` (paths below the root) and tells
-/// which are masked by `masks`. Directory links are followed as if the root
-/// were `/`, and each directory is scanned once.
+/// Finds the pending updates below `paths` (paths below the root) and tells
+/// which are masked by `masks`. A directory is scanned recursively; a file
+/// path scans only updates for its basename in its directory. Directory links
+/// are followed as if the root were `/`, and each directory is scanned once.
 ///
 /// # Errors
 /// The root cannot be resolved.
-pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result<Scan, String> {
+pub(super) fn scan(common: &Common, paths: &[String], masks: &[String]) -> Result<Scan, String> {
     let root =
         fs::canonicalize(&common.root).map_err(|e| format!("{}: {e}", common.root.display()))?;
     let mut walk = Walk {
@@ -178,10 +234,15 @@ pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result
         found: BTreeMap::new(),
         skipped: Vec::new(),
     };
-    for d in dirs {
+    for d in paths {
         let top = below(&walk.root, d);
         if let Some(real) = resolve_dir(&walk.root, &top) {
             walk.dir(&real, &top);
+        } else if let Some(parent) = top.parent()
+            && let Some(base) = top.file_name().and_then(|n| n.to_str())
+            && let Some(real) = resolve_dir(&walk.root, parent)
+        {
+            walk.target(&real, parent, base);
         }
     }
     // Links wait until the plain directories are done, so a file reachable
@@ -300,7 +361,7 @@ impl Walk {
             }
             return;
         }
-        let Some((num, target_name)) = parse_cfg_name(&text) else {
+        if parse_cfg_name(&text).is_none() {
             if meta.is_symlink()
                 && !hidden
                 && let Some(real) = resolve_dir(&self.root, &path)
@@ -309,6 +370,43 @@ impl Walk {
             {
                 self.links.push_back((real, name.join(file)));
             }
+            return;
+        }
+        self.record(dir, name, file);
+    }
+
+    /// Scans `dir` for updates of `base` only (a file path argument),
+    /// without entering subdirectories.
+    fn target(&mut self, dir: &Path, name: &Path, base: &str) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            let file = e.file_name();
+            let text = file.to_string_lossy();
+            let Some((_, target_name)) = parse_cfg_name(&text) else {
+                continue;
+            };
+            if target_name != base {
+                continue;
+            }
+            let ok = fs::symlink_metadata(dir.join(&file)).is_ok_and(|m| !m.is_dir());
+            if ok {
+                self.record(dir, name, &file);
+            }
+        }
+    }
+
+    /// Validates one update path and records it under its target.
+    fn record(&mut self, dir: &Path, name: &Path, file: &OsString) {
+        let path = dir.join(file);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return;
+        };
+        let text = file.to_string_lossy();
+        let Some((num, target_name)) = parse_cfg_name(&text) else {
             return;
         };
         if meta.is_symlink() {
@@ -330,16 +428,15 @@ impl Walk {
             _ => {}
         }
         let masked = self.masks.iter().any(|m| name.starts_with(m));
-        self.found
-            .entry(target.clone())
-            .or_insert_with(|| Pending {
-                target,
-                name: name.join(target_name),
-                versions: Vec::new(),
-                masked,
-            })
-            .versions
-            .push((num, path));
+        let pend = self.found.entry(target.clone()).or_insert_with(|| Pending {
+            target,
+            name: name.join(target_name),
+            versions: Vec::new(),
+            masked,
+        });
+        if !pend.versions.iter().any(|(_, p)| p == &path) {
+            pend.versions.push((num, path));
+        }
     }
 }
 
@@ -360,6 +457,28 @@ fn significant(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+/// True when `new` and `old` differ only in blank and comment lines; a
+/// content line is compared verbatim, indentation included.
+fn comments_only(new: &[u8], old: &[u8]) -> bool {
+    if new == old {
+        return true;
+    }
+    let (Ok(new), Ok(old)) = (std::str::from_utf8(new), std::str::from_utf8(old)) else {
+        return false;
+    };
+    content_lines(new) == content_lines(old)
+}
+
+/// The lines that are neither blank nor comments, exactly as written.
+fn content_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            !t.is_empty() && !t.starts_with('#')
+        })
         .collect()
 }
 
@@ -529,6 +648,17 @@ mod tests {
         assert!(trivially_same(b"a  b\n# x\n\nc\n", b"a b\nc\n# y\n"));
         assert!(!trivially_same(b"a b\n", b"a c\n"));
         assert!(!trivially_same(b"\xff", b"\xfe"));
+    }
+
+    #[test]
+    fn comments_and_blanks_are_not_indentation_changes() {
+        assert!(comments_only(b"a:\n  b: 1\n", b"# x\n\na:\n  b: 1\n# y\n"));
+        assert!(!comments_only(
+            b"a:\n  b: 1\n  c: 2\n",
+            b"a:\n  b: 1\nc: 2\n"
+        ));
+        assert!(!comments_only(b"a  b\n", b"a b\n"));
+        assert!(!comments_only(b"\xff", b"\xfe"));
     }
 
     #[test]

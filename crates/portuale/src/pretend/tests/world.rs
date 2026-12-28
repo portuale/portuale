@@ -1,5 +1,14 @@
 use super::*;
 
+/// No system set and an installed database that holds nothing.
+fn facts(repos: &[portage_repo::RepoConfig]) -> WorldFacts<'_> {
+    WorldFacts {
+        root: Path::new("/nonexistent"),
+        system_atoms: &[],
+        repos,
+    }
+}
+
 #[test]
 fn world_file_additions_reports_only_new_plain_targets() {
     // New atoms in argument order; already-present, `@set`, and unresolved targets add nothing.
@@ -17,8 +26,7 @@ fn world_file_additions_reports_only_new_plain_targets() {
                 "dev-libs/ghost"
             ],
             &entries,
-            &[],
-            &[],
+            facts(&[]),
         ),
         vec!["dev-libs/wanted".to_string()],
     );
@@ -30,8 +38,7 @@ fn world_file_additions_reports_only_new_plain_targets() {
             ],
             &["dev-libs/wanted"],
             &entries,
-            &[],
-            &[],
+            facts(&[]),
         )
         .is_empty()
     );
@@ -48,114 +55,6 @@ fn world_sets_additions_reports_only_new_sets() {
         vec!["@fresh".to_string()],
     );
     assert!(world_sets_additions(&["@kept".to_string()], &["kept".to_string()]).is_empty());
-}
-
-#[test]
-fn custom_set_drops_invalid_lines_with_portage_line_numbers() {
-    // Portage `ItemFileLoader` (`portage/env/loaders.py:203-221`): every
-    // non-`@` set line is validated with the set-file `ValidAtomValidator`
-    // and a bad line drops with `<path>: Validation failed at line: N,
-    // data X`. The eight lines are S0's sets/world set (oracle run5);
-    // `isvalidatom(line, allow_repo=True)` live on this host (Portage
-    // 3.0.82.2, 2026-10-12) keeps only lines 3 and 8.
-    let dir = TempDir::new("portuale-s8-sets");
-    let sets = dir.join("etc/portage/sets");
-    std::fs::create_dir_all(&sets).expect("mkdir");
-    std::fs::write(
-        sets.join("s341"),
-        "*/t341-dep\ndev-libs/t341-*\ndev-libs/t341-dep::t341\n=dev-libs/t341-dep-1-2\n=dev-libs/t341-dep-1-02\ndev-libs/t341-dep-1\n!dev-libs/t341-dep\ndev-libs/t341-dep[x]\n",
-    )
-    .expect("write");
-    let mut seen = std::collections::HashSet::new();
-    let out = resolve_custom_set(&dir, "s341", &mut seen).expect("set reads");
-    assert_eq!(
-        out.atoms,
-        vec![
-            "dev-libs/t341-dep::t341".to_string(),
-            "dev-libs/t341-dep[x]".to_string()
-        ]
-    );
-    let p = sets.join("s341").display().to_string();
-    assert_eq!(
-        out.errors,
-        vec![
-            format!("{p}: Validation failed at line: 1, data */t341-dep"),
-            format!("{p}: Validation failed at line: 2, data dev-libs/t341-*"),
-            format!("{p}: Validation failed at line: 4, data =dev-libs/t341-dep-1-2"),
-            format!("{p}: Validation failed at line: 5, data =dev-libs/t341-dep-1-02"),
-            format!("{p}: Validation failed at line: 6, data dev-libs/t341-dep-1"),
-            format!("{p}: Validation failed at line: 7, data !dev-libs/t341-dep"),
-        ]
-    );
-}
-
-#[test]
-fn usersets_world_candidate_honors_only_an_explicit_usersets_override() {
-    // Portage: _sets/__init__.py. File sets are candidates unless `sets.conf` says otherwise.
-    // Option names are case-insensitive, section names are not; later lines win.
-    fn cfg(tag: &str) -> TempDir {
-        let dir = TempDir::new(&format!("portuale-usersets-{tag}"));
-        std::fs::create_dir_all(dir.join("etc/portage")).expect("mkdir");
-        dir
-    }
-    assert!(usersets_world_candidate(&cfg("absent")));
-    let dir = cfg("false");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[usersets]\nWORLD-CANDIDATE = false\n",
-    )
-    .expect("write");
-    assert!(!usersets_world_candidate(&dir));
-    let dir = cfg("wrong-section");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[UserSets]\nworld-candidate = false\n",
-    )
-    .expect("write");
-    assert!(usersets_world_candidate(&dir));
-    let dir = cfg("spellings");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[usersets]\nworld-candidate = no\nworld-candidate = 0\n",
-    )
-    .expect("write");
-    assert!(!usersets_world_candidate(&dir));
-    let dir = cfg("revert");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[usersets]\nworld-candidate = false\nworld-candidate = True\n",
-    )
-    .expect("write");
-    assert!(usersets_world_candidate(&dir));
-    // An unparsable value is ignored, never a suppression.
-    let dir = cfg("garbage");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[usersets]\nworld-candidate = maybe\n",
-    )
-    .expect("write");
-    assert!(usersets_world_candidate(&dir));
-    let dir = cfg("dir");
-    let dotd = dir.join("etc/portage/sets.conf");
-    std::fs::create_dir_all(&dotd).expect("mkdir");
-    std::fs::write(
-        dotd.join("10-first.conf"),
-        "[usersets]\nworld-candidate = false\n",
-    )
-    .expect("write");
-    std::fs::write(
-        dotd.join("20-second.conf"),
-        "[usersets]\nworld-candidate = on\n",
-    )
-    .expect("write");
-    assert!(usersets_world_candidate(&dir));
-    let dir = cfg("other");
-    std::fs::write(
-        dir.join("etc/portage/sets.conf"),
-        "[noworldset]\nworld-candidate = false\n",
-    )
-    .expect("write");
-    assert!(usersets_world_candidate(&dir));
 }
 
 #[test]
@@ -318,31 +217,6 @@ fn update_world_sets_file_records_a_new_set_and_skips_oneshot() {
 }
 
 #[test]
-fn installed_set_atoms_are_slot_qualified_sorted_and_deduped() {
-    // Always slot-qualified, main slot only; sorted and deduplicated.
-    let tmp = TempDir::new("portuale-instset");
-    let mk = |cat: &str, dir: &str, slot: &str| {
-        let d = tmp.join("var/db/pkg").join(cat).join(dir);
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("CATEGORY"), format!("{cat}\n")).unwrap();
-        std::fs::write(d.join("SLOT"), format!("{slot}\n")).unwrap();
-    };
-    mk("dev-libs", "zpkg-2.0", "0");
-    mk("dev-libs", "apkg-1.0", "3/7");
-    mk("app-misc", "mid-1.0", "0");
-
-    assert_eq!(
-        installed_set_atoms(&tmp),
-        vec![
-            "app-misc/mid:0".to_string(),
-            "dev-libs/apkg:3".to_string(),
-            "dev-libs/zpkg:0".to_string(),
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&tmp);
-}
-
-#[test]
 fn record_world_atoms_returns_the_recording_lines_one_entry_at_a_time() {
     // Portage `Scheduler._world_atom` records each package right after its
     // install, so the scheduler prints one `Recording` line per merged entry.
@@ -388,15 +262,40 @@ fn world_file_additions_qualifies_a_bare_name_target() {
         world_entry("dev-libs", "dep", "0"),
     ];
     assert_eq!(
-        world_file_additions(&[], &["wanted"], &entries, &[], &[]),
+        world_file_additions(&[], &["wanted"], &entries, facts(&[])),
         vec!["dev-libs/wanted".to_string()],
     );
     assert_eq!(
-        world_file_additions(&[], &["wanted-1.0"], &entries, &[], &[]),
+        world_file_additions(&[], &["wanted-1.0"], &entries, facts(&[])),
         vec!["dev-libs/wanted".to_string()],
     );
     // A bare name matching nothing in the merge list is still skipped.
-    assert!(world_file_additions(&[], &["ghost"], &entries, &[], &[]).is_empty());
+    assert!(world_file_additions(&[], &["ghost"], &entries, facts(&[])).is_empty());
+}
+
+#[test]
+fn world_file_additions_slot_qualifies_a_version_pinned_arg() {
+    // Portage `create_world_atom`: a version-pinned arg that matches one slot
+    // of a slotted package records that slot; a single-slot package stays bare.
+    let repos = portage_repo::find_repos(&fixtures_root()).expect("repos");
+    let dual = vec![world_entry("dev-libs", "dualslotpkg", "1")];
+    assert_eq!(
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &dual, facts(&repos)),
+        vec!["dev-libs/dualslotpkg:1".to_string()],
+    );
+    let other = vec![world_entry("dev-libs", "dualslotpkg", "2")];
+    assert!(
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &other, facts(&repos)).is_empty()
+    );
+    assert_eq!(
+        world_file_additions(&[], &[">=dev-libs/dualslotpkg-1.0"], &dual, facts(&repos)),
+        vec!["dev-libs/dualslotpkg".to_string()],
+    );
+    let single = vec![world_entry("dev-libs", "packagepkg", "0")];
+    assert_eq!(
+        world_file_additions(&[], &["=dev-libs/packagepkg-1.0"], &single, facts(&repos)),
+        vec!["dev-libs/packagepkg".to_string()],
+    );
 }
 
 #[test]

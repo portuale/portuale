@@ -10,3 +10,6 @@ ABI backtrack arm: rebuild a built parent whose soname/`:=` conflict atom the up
 
 ## gate threading (#571)
 - `SlotConflictAbiProbeArgs` uses `ctx.gate()`.
+
+## fn step_slot_conflict_abi (#1263, #1264)
+- Binary masks returned by the probe are filed through `file_unsat_probe_results` (plus `peel::with_siblings`) on a Config restart, alongside the installed-parent replace set.

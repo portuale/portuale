@@ -1,4 +1,5 @@
-# emerge_build/fetchonly.rs
+# crates/portuale/src/emerge_build/fetchonly.rs
+`--fetchonly`/`--fetch-all-uri`: download sources of a merge list, or list where they come from.
 
 ## module
 
@@ -9,3 +10,4 @@
 - The non-pretend run prints one extra blank line before the first job (Portage's output has two after the resolution notice).
 - `DISTDIR` is the calling env, then the config, then `/var/cache/distfiles`.
 - Not modelled: binary entries (skipped), `FEATURES=mirror`, `--keep-going`/`--resume` (backlog #415).
+- Backlog #1150/#1390: `print_fetch_failure_elog` builds an `ElogTarget` with `cpv_slot_from_slot` over the ebuild's md5-cache `SLOT` (or `0/0` when unavailable), so `package.env` `PORTAGE_ELOG_*` values apply; its echo block is queued and `run_fetchonly` flushes the queue once before `print_failed_pkgs_summary` (and on the runtime-error early return), matching the end-of-run summary position.

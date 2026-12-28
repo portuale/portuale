@@ -450,9 +450,9 @@ pub(crate) fn required_use_message(
 /// The direct-`ebuild` REQUIRED_USE gate (`_validate_deps`,
 /// `doebuild.py:1941-1975`): `Some` with Portage's exact stderr text when
 /// the md5-cache `REQUIRED_USE` is violated by the standalone effective
-/// USE; `None` when it passes or does not apply (no cache entry, empty
-/// `REQUIRED_USE`, an EAPI without `required_use`, unresolvable config,
-/// or a degenerate empty effective set that could only false-positive).
+/// USE; `None` when it passes or does not apply (metadata unavailable,
+/// empty `REQUIRED_USE`, an EAPI without `required_use`, or unresolvable
+/// config).
 /// `Err` only when the expression itself is unevaluatable (fails closed,
 /// like Portage's metadata-error path).
 ///
@@ -509,9 +509,6 @@ pub(crate) fn required_use_refusal(
     )
     .into_iter()
     .collect();
-    if enabled.is_empty() {
-        return Ok(None);
-    }
     let iuse_raw = metadata.get("IUSE").map(String::as_str).unwrap_or("");
     let iuse_set = portage_repo::implicit_iuse_set(iuse_raw, &config);
     match portage_required_use::check_required_use(&required_use, &enabled, &iuse_set) {

@@ -53,10 +53,14 @@ pub(super) fn match_cmd(args: &[String]) -> u8 {
         return code;
     }
     let root = Path::new(&args[0]);
-    let atom = if args[1].is_empty() { "*/*" } else { &args[1] };
+    let raw = if args[1].is_empty() { "*/*" } else { &args[1] };
+    let atom = match match_atom(root, raw) {
+        Ok(atom) => atom,
+        Err(code) => return code,
+    };
     // Portage's `dbapi._iter_match_use` half: the entry's own recorded `USE`,
     // with the profile's `IUSE_EFFECTIVE` as the implicit fallback.
-    let use_deps = portage_dep::parse_match_atom(atom)
+    let use_deps = portage_dep::parse_match_atom(&atom)
         .and_then(|a| a.use_deps)
         .unwrap_or_default();
     let implicit = std::cell::OnceCell::new();
@@ -67,7 +71,7 @@ pub(super) fn match_cmd(args: &[String]) -> u8 {
                 .unwrap_or_default()
         })
     };
-    match portage_repo::installed_matches(root, atom) {
+    match portage_repo::installed_matches(root, &atom) {
         Some(list) => {
             for cpv in list {
                 if !use_deps.is_empty() && !cpv_admits_use(root, &cpv, &use_deps, implicit_iuse()) {
@@ -78,8 +82,31 @@ pub(super) fn match_cmd(args: &[String]) -> u8 {
             0
         }
         None => {
-            eprintln!("ERROR: Invalid atom: '{atom}'");
+            eprintln!("ERROR: Invalid atom: '{raw}'");
             2
+        }
+    }
+}
+
+/// The atom `match` queries: wildcard atoms pass as given; anything else
+/// goes through `dep_expand` over the installed categories.
+fn match_atom(root: &Path, raw: &str) -> Result<String, u8> {
+    if super::parses_as_match_atom(raw) {
+        return Ok(raw.to_string());
+    }
+    match super::dep_expand_with(raw, |pn| Ok(super::installed_categories_of(root, pn))) {
+        Ok(atom) => Ok(atom),
+        Err(super::ExpandError::Invalid) => {
+            eprintln!("ERROR: Invalid atom: '{raw}'");
+            Err(2)
+        }
+        Err(super::ExpandError::Ambiguous(list)) => {
+            eprintln!("ERROR: ambiguous package name '{raw}': {}", list.join(" "));
+            Err(1)
+        }
+        Err(super::ExpandError::Internal(e)) => {
+            eprintln!("portageq: {e}");
+            Err(EX_INTERNAL)
         }
     }
 }
@@ -272,17 +299,7 @@ pub(super) fn metadata(args: &[String]) -> u8 {
             if let Err(code) = open_for_query(eroot) {
                 return code;
             }
-            let db = portage_vdb::for_root(Path::new(eroot));
-            let key = EntryKey::new(category, pf);
-            if db.has_entry(&key).unwrap_or(false) {
-                Some(
-                    keys.iter()
-                        .map(|k| db.aux_get(&key, k).ok().flatten().unwrap_or_default())
-                        .collect(),
-                )
-            } else {
-                None
-            }
+            installed_values(Path::new(eroot), category, pf, keys)
         }
         "ebuild" => {
             let config_root = portage_repo::config_root_from_env();
@@ -336,6 +353,129 @@ pub(super) fn metadata(args: &[String]) -> u8 {
         }
         None => not_found(),
     }
+}
+
+/// Whether a metadata key keeps its newlines (Portage `_aux_multi_line_re`).
+fn keeps_newlines(key: &str) -> bool {
+    key == "CONTENTS" || key.starts_with("NEEDED.")
+}
+
+/// One metadata value with Portage's whitespace collapsing.
+fn aux_field_text(key: &str, raw: &str) -> String {
+    if keeps_newlines(key) {
+        raw.to_string()
+    } else {
+        raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// Metadata values of one installed entry: the 23 snapshot fields through
+/// `aux_get`, any other named file read directly, and the rest looked up in
+/// `environment.bz2` (Portage `vartree._aux_get` / `_aux_env_search`).
+fn installed_values(root: &Path, category: &str, pf: &str, keys: &[String]) -> Option<Vec<String>> {
+    let db = portage_vdb::for_root(root);
+    let key = EntryKey::new(category, pf);
+    if !db.has_entry(&key).unwrap_or(false) {
+        return None;
+    }
+    let mut env: Option<Option<String>> = None;
+    Some(
+        keys.iter()
+            .map(|k| {
+                if portage_vdb::in_metadata_file(k) {
+                    return db.aux_get(&key, k).ok().flatten().unwrap_or_default();
+                }
+                if let Some(bytes) = db.read_file(&key, k).ok().flatten() {
+                    return aux_field_text(k, &String::from_utf8_lossy(&bytes));
+                }
+                if k.starts_with("NEEDED.") {
+                    return String::new();
+                }
+                let text = env.get_or_insert_with(|| {
+                    db.read_file(&key, "environment.bz2")
+                        .ok()
+                        .flatten()
+                        .and_then(|b| crate::ebuild_merge::decode_saved_environment(&b))
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                });
+                let raw = text
+                    .as_deref()
+                    .and_then(|t| env_search(t, k))
+                    .unwrap_or_default();
+                aux_field_text(k, &raw)
+            })
+            .collect(),
+    )
+}
+
+/// Search a decompressed `environment.bz2` for one variable, as Portage's
+/// `vartree._aux_env_search` does on a `declare`/`export` assignment line.
+fn env_search(text: &str, var: &str) -> Option<String> {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some((key, quote, rest)) = env_assignment(line) else {
+            continue;
+        };
+        let mut value = rest.to_string();
+        if let Some(q) = quote {
+            if !have_end_quote(q, &value) {
+                for next in lines.by_ref() {
+                    value.push('\n');
+                    value.push_str(next);
+                    if have_end_quote(q, next) {
+                        break;
+                    }
+                }
+            }
+            let trimmed = value.trim_end();
+            value = trimmed.strip_suffix(q).unwrap_or(trimmed).to_string();
+        } else {
+            value = value.trim_end().to_string();
+        }
+        if key == var {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// One line of a saved environment as `(name, opening quote, value)`.
+fn env_assignment(line: &str) -> Option<(&str, Option<char>, &str)> {
+    let mut s = line;
+    if let Some(after) = line.strip_prefix("declare")
+        && after.starts_with(char::is_whitespace)
+    {
+        let trimmed = after.trim_start();
+        if let Some(flag) = trimmed.strip_prefix('-') {
+            let end = flag.find(char::is_whitespace)?;
+            s = flag[end..].trim_start();
+        } else {
+            s = trimmed;
+        }
+    } else if let Some(after) = line.strip_prefix("export")
+        && after.starts_with(char::is_whitespace)
+    {
+        s = after.trim_start();
+    }
+    let eq = s.find('=')?;
+    let name = &s[..eq];
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let value = &s[eq + 1..];
+    match value.chars().next() {
+        Some(q @ ('"' | '\'')) => Some((name, Some(q), &value[1..])),
+        _ => Some((name, None, value)),
+    }
+}
+
+/// Whether `line` ends the quoted value opened with `quote`.
+fn have_end_quote(quote: char, line: &str) -> bool {
+    let trimmed = line.trim_end();
+    if !trimmed.ends_with(quote) {
+        return false;
+    }
+    !(quote == '"' && trimmed[..trimmed.len() - 1].ends_with('\\'))
 }
 
 /// The eroot without a trailing slash, to prefix install-relative paths.
@@ -482,4 +622,35 @@ pub(super) fn list_preserved_libs(args: &[String]) -> u8 {
         println!("{line}");
     }
     u8::from(!any)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_search_reads_declare_export_and_quoted_values() {
+        let text = "declare -x CATEGORY=\"dev-libs\"\n\
+                    export PF='a-1'\n\
+                    declare -- MYVAR=$'line one\\nline two'\n\
+                    declare -x MULTI=\"first\nsecond\"\n";
+        assert_eq!(env_search(text, "CATEGORY").as_deref(), Some("dev-libs"));
+        assert_eq!(env_search(text, "PF").as_deref(), Some("a-1"));
+        assert_eq!(
+            env_search(text, "MYVAR").as_deref(),
+            Some("$'line one\\nline two'")
+        );
+        assert_eq!(env_search(text, "MULTI").as_deref(), Some("first\nsecond"));
+        assert_eq!(env_search(text, "NOPE"), None);
+    }
+
+    #[test]
+    fn aux_field_text_collapses_spaces_except_multiline_keys() {
+        assert_eq!(aux_field_text("HOMEPAGE", "a  b\n"), "a b");
+        assert_eq!(
+            aux_field_text("CONTENTS", "dir /a\nobj /b\n"),
+            "dir /a\nobj /b\n"
+        );
+        assert_eq!(aux_field_text("NEEDED.ELF.2", "x\ny\n"), "x\ny\n");
+    }
 }

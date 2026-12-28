@@ -266,7 +266,7 @@ pub(crate) fn show_held_back_no_route(quiet: bool, debug: bool, result: &GraphRe
     }
 }
 
-/// Installed packages whose recorded slot-operator binding is stale but whose
+/// Installed packages the plan leaves with an unmet dependency: a stale `:=` binding whose
 /// recorded versioned dependency forbids the new provider, or that have no
 /// ebuild left, so the plan leaves them as they are. A note: the exit code
 /// stays 0, and `--quiet` hides it like the notes above.
@@ -276,7 +276,7 @@ pub(crate) fn show_stale_pin_refusals(quiet: bool, debug: bool, result: &GraphRe
     }
     println!();
     println!(
-        "NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:"
+        "NOTE: One or more installed packages are left with a dependency this plan does not meet:"
     );
     println!();
     for r in &result.stale_pin_refusals {
@@ -294,13 +294,13 @@ pub(crate) fn show_stale_pin_refusals(quiet: bool, debug: bool, result: &GraphRe
     }
     println!();
     println!(
-        "  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused."
+        "  Rebuild them once a visible version accepts the new provider; `emerge --depclean` removes those that nothing needs."
     );
 }
 
 /// The ` in '<root>'` an installed package's description carries, empty at `/`.
 // Portage: Package.py, __str__
-fn installed_in_root(root: &Path) -> String {
+pub(crate) fn installed_in_root(root: &Path) -> String {
     if root == Path::new("/") {
         String::new()
     } else {
@@ -977,7 +977,7 @@ fn parent_source_of(entries: &[GraphEntry], parent_cpv: &str) -> portage_repo::C
 }
 
 /// `binary` or `ebuild` followed by what Portage's `str(Package)` says.
-fn scheduled_kind(source: portage_repo::CandidateSource) -> &'static str {
+pub(crate) fn scheduled_kind(source: portage_repo::CandidateSource) -> &'static str {
     if source == portage_repo::CandidateSource::Binary {
         "binary scheduled for merge"
     } else {
@@ -1083,7 +1083,12 @@ pub(crate) fn show_conflict_instance(args: ShowConflictInstanceArgs<'_>) {
         let Some(atom) = parse_atom(&p.atom) else {
             continue;
         };
-        let (mut reasons, use_unconditional) = slot_conflict_reasons(&atom, &others);
+        // `flag?` and `flag=` ask for what the parent's own USE says.
+        let mut asked = atom.clone();
+        asked.use_deps = atom.use_deps.as_ref().map(|deps| {
+            portage_dep::evaluate_use_dep_conditionals(deps, &enabled_display_flags(&p.use_display))
+        });
+        let (mut reasons, use_unconditional) = slot_conflict_reasons(&asked, &others);
         // A bare command-line parent classifies like any parent: Portage
         // shows `{atom} (Argument)` whenever it carries a version, slot
         // or USE reason, and reserves the installed-other gate below for

@@ -16,7 +16,7 @@ pub(crate) fn merge_bound_dep_atoms(entries: &[GraphEntry]) -> Vec<String> {
         .filter(|e| merge_bound_cpv(e).is_some())
         .flat_map(|e| e.deps.iter())
         // A `||` arm the walk did not take is no graph edge.
-        .filter(|d| d.alt.is_none() || d.walk_chosen)
+        .filter(|d| d.is_followed())
         .filter(|d| !replaced.contains(&(d.category.as_str(), d.package.as_str())))
         .map(|d| d.atom.clone())
         .collect()
@@ -104,6 +104,7 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
         .retain(|p| !pin_is_build_time_only(ctx.root, p));
     scan.dropped
         .retain(|p| !pin_is_build_time_only(ctx.root, p));
+    drop_abandoned_pins(ctx, &entries, &mut scan);
     // Without a search nothing chooses between two conflict packages: the
     // merge version stays and the conflict is reported, like a dropped pin.
     if ctx.backtrack_max == 0 {
@@ -118,6 +119,52 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
         scan.dropped.extend(split);
     }
     scan
+}
+
+/// Drops the pins of consumers a depclean removes: they hold nothing. The closure
+/// the scan reads follows every `||` arm, so it names such consumers too.
+fn drop_abandoned_pins(ctx: &ResolveCtx<'_>, entries: &[GraphEntry], scan: &mut ReverseScan) {
+    let mut sets = ctx.config.complete_seed_atoms.clone();
+    sets.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+    // Whether the pin rejects a version the pass merges.
+    let holds = |pin: &RevDepPin| {
+        entries.iter().any(|e| {
+            (&e.category, &e.package) == (&pin.cp.0, &pin.cp.1)
+                && merge_bound_version(&e.outcome).is_some_and(|version| {
+                    let slot = e.slot.as_deref().unwrap_or("0");
+                    let sub = e.sub_slot.as_deref().unwrap_or(slot);
+                    let (cat, pkg) = &pin.cp;
+                    // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+                    let new = format!("{cat}/{pkg}-{version}:{slot}/{sub}");
+                    !provider_atoms_accept(std::slice::from_ref(&pin.atom), &new)
+                })
+        })
+    };
+    let mut pins = scan
+        .enforced
+        .iter()
+        .chain(&scan.holder_open)
+        .chain(&scan.dropped);
+    if sets.is_empty() || !pins.any(holds) {
+        return;
+    }
+    sets.extend(ctx.atoms.iter().cloned());
+    let kept = kept_at_end(RemovalOrphansArgs {
+        root: ctx.root,
+        config: ctx.config,
+        repos: &ctx.repos,
+        dynamic_deps: ctx.dynamic_deps,
+        ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
+        seeds: &sets,
+        entries,
+    });
+    let stays = |pin: &RevDepPin| {
+        let (cat, pkg, version) = &pin.consumer;
+        kept.contains(&format!("{cat}/{pkg}-{version}")) || !holds(pin)
+    };
+    scan.enforced.retain(stays);
+    scan.holder_open.retain(stays);
+    scan.dropped.retain(stays);
 }
 
 fn scan_reverse_dependencies_inner(
@@ -530,9 +577,27 @@ pub(crate) fn slot_scoped_pin_atom(entries: &[GraphEntry], pin: &RevDepPin) -> S
         })
         .collect();
     match broken_slots.into_iter().collect::<Vec<_>>()[..] {
-        [slot] => format!("{}:{slot}", pin.atom),
+        [slot] => with_slot(&pin.atom, slot),
         _ => pin.atom.clone(),
     }
+}
+
+/// `atom`, which names no slot, asking for `slot`: `<c/p-2:=[f]` gives
+/// `<c/p-2:0[f]`.
+fn with_slot(atom: &str, slot: &str) -> String {
+    let name_end = atom.find("::").or_else(|| atom.find('['));
+    let (name, rest) = atom.split_at(name_end.unwrap_or(atom.len()));
+    let name = name.trim_end_matches(":=").trim_end_matches(":*");
+    format!("{name}:{slot}{rest}")
+}
+
+#[cfg(test)]
+#[test]
+fn a_slot_goes_before_repository_and_use() {
+    assert_eq!(with_slot("<c/p-2:=[f]", "0"), "<c/p-2:0[f]");
+    assert_eq!(with_slot("c/p:*", "2"), "c/p:2");
+    assert_eq!(with_slot("=c/p-1::r[f]", "1"), "=c/p-1:1::r[f]");
+    assert_eq!(with_slot("c/p", "0"), "c/p:0");
 }
 
 /// Apply one enforced pin to the search state (positive constraint plus the

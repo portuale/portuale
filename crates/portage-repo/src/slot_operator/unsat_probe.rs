@@ -47,6 +47,8 @@ pub(crate) fn slot_operator_unsatisfied_probe(
         excluded,
         config,
         gate,
+        local_binpkg: None,
+        usepkgonly: false,
     })
     .0
 }
@@ -71,6 +73,10 @@ pub(crate) struct SlotOperatorUnsatisfiedProbeFullArgs<'a> {
     pub(crate) excluded: &'a [String],
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) gate: CategoryGate<'a>,
+    /// The local binary index when binaries are part of the pool.
+    pub(crate) local_binpkg: Option<&'a BinaryIndex>,
+    /// `--usepkgonly`: tree ebuilds are not candidates for the child atom.
+    pub(crate) usepkgonly: bool,
 }
 
 /// [`slot_operator_unsatisfied_probe`] plus the binary arm: a merge-bound
@@ -89,6 +95,8 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
         excluded,
         config,
         gate,
+        local_binpkg,
+        usepkgonly,
     } = args;
     const RUNTIME_KEYS: [&str; 3] = ["RDEPEND", "IDEPEND", "PDEPEND"];
     const BUILD_KEYS: [&str; 2] = ["DEPEND", "BDEPEND"];
@@ -232,6 +240,10 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                 let Ok(tree) = gate.repo_candidates(&owner.0, &owner.1) else {
                     continue;
                 };
+                let mut keys: Vec<&str> = RUNTIME_KEYS.to_vec();
+                if with_bdeps {
+                    keys.extend(BUILD_KEYS);
+                }
                 let mut hit = false;
                 for cand in tree.iter().filter(|c| {
                     c.source == CandidateSource::Ebuild
@@ -250,62 +262,49 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                     let Ok(meta) = repo_aux_metadata(&cand.repo_location, &owner.0, &pf) else {
                         continue;
                     };
-                    let mut keys: Vec<&str> = RUNTIME_KEYS.to_vec();
-                    if with_bdeps {
-                        keys.extend(BUILD_KEYS);
+                    if replacement_parent_resolves_child(ReplacementParentArgs {
+                        keys: &keys,
+                        metadata: &meta,
+                        dep_cp: &dep_cp,
+                        root,
+                        config,
+                        gate,
+                        dep_negs: &dep_negs,
+                        usepkgonly,
+                    }) {
+                        hit = true;
+                        break;
                     }
-                    for key in keys {
-                        // The replacement's live atoms: every conditional
-                        // branch kept, regardless of the replacement's USE.
-                        let toks: Vec<String> = meta
-                            .get(key)
-                            .map(String::as_str)
-                            .unwrap_or_default()
-                            .split_whitespace()
-                            .map(String::from)
-                            .collect();
-                        let Ok(tokens) = portage_use_reduce::use_reduce_flat(
-                            &toks,
-                            &HashSet::new(),
-                            portage_use_reduce::MatchMode::All,
-                        ) else {
+                }
+                if !hit && let Some(index) = local_binpkg {
+                    for cand in list_binary_candidates(index, &owner.0, &owner.1) {
+                        if cand.source != CandidateSource::Binary
+                            || cand.slot != *parent_slot
+                            || !is_visible(&cand, &owner.0, &owner.1, config)
+                            || masked_version(owner, &cand.version)
+                        {
                             continue;
-                        };
-                        for token in tokens {
-                            let Some(live) = portage_dep::parse_atom(&token) else {
-                                continue;
-                            };
-                            // A `=`-operator, non-blocker atom on the dep's
-                            // own cp.
-                            if live.slot_operator != Some(portage_dep::SlotOperator::Equals)
-                                || live.blocker != portage_dep::Blocker::None
-                                || live.category != dep_cp.0
-                                || live.package != dep_cp.1
-                            {
-                                continue;
-                            }
-                            // USE discarded, then visible tree or installed.
-                            let stripped = portage_dep::without_use(&token).to_string();
-                            // Portage: `_select_package` honours `runtime_pkg_mask`,
-                            // for the tree and the installed instance alike.
-                            if !visible_tree_matches(gate, &stripped, config, &dep_negs).is_empty()
-                                || best_installed_for_atom(root, &stripped, &dep_cp.0, &dep_cp.1)
-                                    .is_some_and(|v| {
-                                        !installed_version_masked(
-                                            &dep_negs, &dep_cp.0, &dep_cp.1, &v,
-                                        )
-                                    })
-                            {
-                                hit = true;
-                                break;
-                            }
                         }
-                        if hit {
+                        let cand_str = cand.match_str(&owner.0, &owner.1);
+                        if excluded
+                            .iter()
+                            .any(|ex| matches_cli_option_atom(ex, &cand_str))
+                        {
+                            continue;
+                        }
+                        if replacement_parent_resolves_child(ReplacementParentArgs {
+                            keys: &keys,
+                            metadata: &cand.binary_deps,
+                            dep_cp: &dep_cp,
+                            root,
+                            config,
+                            gate,
+                            dep_negs: &dep_negs,
+                            usepkgonly,
+                        }) {
+                            hit = true;
                             break;
                         }
-                    }
-                    if hit {
-                        break;
                     }
                 }
                 if hit {
@@ -317,11 +316,28 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                             tag.clone(),
                         ));
                     } else {
+                        // Portage's `_replace_installed_atom`: the exact cpv
+                        // ebuild in any slot first, then the installed slot.
+                        let replacement_slot = tree
+                            .iter()
+                            .find(|c| {
+                                c.source == CandidateSource::Ebuild
+                                    && c.version == *installed_version
+                                    && is_visible(c, &owner.0, &owner.1, config)
+                                    && !masked_version(owner, &c.version)
+                                    && !excluded.iter().any(|ex| {
+                                        matches_cli_option_atom(
+                                            ex,
+                                            &c.match_str(&owner.0, &owner.1),
+                                        )
+                                    })
+                            })
+                            .map_or_else(|| parent_slot.clone(), |c| c.slot.clone());
                         seeds.insert(owner.clone());
                         seed_slots
                             .entry(owner.clone())
                             .or_default()
-                            .insert(parent_slot.clone());
+                            .insert(replacement_slot);
                     }
                     break;
                 }
@@ -329,4 +345,102 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
         }
     }
     (seeds, binary_masks, seed_slots)
+}
+
+/// Arguments of [`replacement_parent_resolves_child`].
+struct ReplacementParentArgs<'a> {
+    keys: &'a [&'a str],
+    metadata: &'a HashMap<String, String>,
+    dep_cp: &'a (String, String),
+    root: &'a Path,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+    dep_negs: &'a [String],
+    usepkgonly: bool,
+}
+
+/// Whether one replacement parent's recorded atoms can pull the new child.
+fn replacement_parent_resolves_child(args: ReplacementParentArgs<'_>) -> bool {
+    let ReplacementParentArgs {
+        keys,
+        metadata,
+        dep_cp,
+        root,
+        config,
+        gate,
+        dep_negs,
+        usepkgonly,
+    } = args;
+    for key in keys {
+        let toks: Vec<String> = metadata
+            .get(*key)
+            .map(String::as_str)
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let Ok(tokens) = portage_use_reduce::use_reduce_flat(
+            &toks,
+            &HashSet::new(),
+            portage_use_reduce::MatchMode::All,
+        ) else {
+            continue;
+        };
+        if tokens.iter().any(|token| {
+            slot_op_atom_resolves_child(SlotOpResolvesArgs {
+                token,
+                dep_cp,
+                root,
+                config,
+                gate,
+                dep_negs,
+                usepkgonly,
+            })
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Arguments of [`slot_op_atom_resolves_child`].
+struct SlotOpResolvesArgs<'a> {
+    token: &'a str,
+    dep_cp: &'a (String, String),
+    root: &'a Path,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+    dep_negs: &'a [String],
+    usepkgonly: bool,
+}
+
+/// Whether `token` is a non-blocker `=`-operator atom on the dep cp that
+/// selects a visible tree or installed child.
+fn slot_op_atom_resolves_child(args: SlotOpResolvesArgs<'_>) -> bool {
+    let SlotOpResolvesArgs {
+        token,
+        dep_cp,
+        root,
+        config,
+        gate,
+        dep_negs,
+        usepkgonly,
+    } = args;
+    let Some(live) = portage_dep::parse_atom(token) else {
+        return false;
+    };
+    if live.slot_operator != Some(portage_dep::SlotOperator::Equals)
+        || live.blocker != portage_dep::Blocker::None
+        || live.category != dep_cp.0
+        || live.package != dep_cp.1
+    {
+        return false;
+    }
+    // USE discarded, then visible tree or installed.
+    let stripped = portage_dep::without_use(token).to_string();
+    // Portage: `_select_package` honours `runtime_pkg_mask`,
+    // for the tree and the installed instance alike.
+    best_installed_for_atom(root, &stripped, &dep_cp.0, &dep_cp.1)
+        .is_some_and(|v| !installed_version_masked(dep_negs, &dep_cp.0, &dep_cp.1, &v))
+        || (!usepkgonly && !visible_tree_matches(gate, &stripped, config, dep_negs).is_empty())
 }

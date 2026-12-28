@@ -1340,16 +1340,12 @@ fn rebuild_if_deep_restart_rebuilds_a_reached_consumer() {
 }
 
 #[test]
-fn rebuild_if_deep_restart_is_off_at_backtrack_zero() {
-    // With `--backtrack=0` there is no restart to apply the seed set on, so
-    // the first walk's rows stand (the `U` without the `rR`) -- the #24 S3
-    // shape. (Host Portage 3.0.82.2 instead fails silently here -- rc 1,
-    // empty list -- because `trigger_rebuilds` fires ungated and the outer
-    // loop breaks with `success=False`; see the note in
-    // `resolve/feedback/rebuild_if_restart.md`. This slice keeps
-    // skip-and-stand per the brief.)
+fn rebuild_if_deep_restart_is_refused_at_backtrack_zero() {
+    // With `--backtrack=0` there is no restart to apply the seed set on:
+    // the needed rebuild is refused with a message naming the package and
+    // the option, instead of dropping the rebuild and settling.
     let root = fixtures_root();
-    let result = ResolveRequest {
+    let err = ResolveRequest {
         update: true,
         deep: Deep::Unlimited,
         rebuild_if_unbuilt: true,
@@ -1363,32 +1359,15 @@ fn rebuild_if_deep_restart_is_off_at_backtrack_zero() {
         )
     }
     .resolve()
-    .unwrap_or_else(|e| panic!("resolving dev-libs/r394top failed: {e}"));
-    let names: Vec<(String, String)> = result
-        .entries
-        .iter()
-        .map(|e| {
-            let outcome = match &e.outcome {
-                PretendOutcome::New { .. } => "new",
-                PretendOutcome::Upgrade { .. } => "upgrade",
-                PretendOutcome::Reinstall { .. } => "reinstall",
-                PretendOutcome::AlreadyInstalled { .. } => "kept",
-                _ => "other",
-            };
-            (format!("{}/{}", e.category, e.package), outcome.to_string())
-        })
-        .collect();
+    .expect_err("backtrack=0 refuses the needed rebuild");
+    let message = err.to_string();
     assert!(
-        names
-            .iter()
-            .any(|(n, o)| n == "dev-libs/rebuildtrigger" && o == "upgrade"),
-        "the trigger upgrade stands: {names:?}"
+        message.contains("dev-libs/rebuildconsumer"),
+        "the refusal names the package: {message}"
     );
     assert!(
-        names
-            .iter()
-            .any(|(n, o)| n == "dev-libs/rebuildconsumer" && o == "kept"),
-        "the consumer stays kept without the restart: {names:?}"
+        message.contains("--backtrack=0"),
+        "the refusal names the option: {message}"
     );
 }
 
@@ -2050,6 +2029,11 @@ fn cross_root_bdepend_self_branch_merges_in_both_roots() {
 fn cross_root_same_atom_text_is_resolved_once_per_root() {
     let root = fixtures_root();
     let running = TempDir::new("portuale-xr-empty-running-root");
+    // The compiler the library is built with; nothing else is there.
+    let compiler = running.join("var/db/pkg/dev-lang/xrcc-1.0");
+    fs::create_dir_all(&compiler).unwrap();
+    fs::write(compiler.join("SLOT"), "0\n").unwrap();
+    fs::write(compiler.join("EAPI"), "8\n").unwrap();
     let config = portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
         config_root: &root,
         main_repo_location: &root.join("repo"),
@@ -4596,6 +4580,7 @@ fn exact_version_update_keeps_arg_pinned_provider() {
             newrepo: false,
             buildpkgonly: false,
             root_deps_running_root: None,
+            running_config: None,
             distdir: base.join("distfiles"),
             empty: false,
             getbinpkg: false,

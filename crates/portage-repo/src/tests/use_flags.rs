@@ -138,6 +138,8 @@ fn effective_use_flags_applies_a_use_prefix_wildcard() {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     });
     assert_eq!(*flags, HashSet::from(["video_cards_intel".to_string()]));
 }
@@ -199,6 +201,8 @@ fn effective_use_flags_defaults_walk_is_per_profile_level() {
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     assert!(
@@ -225,6 +229,8 @@ fn effective_use_flags_defaults_walk_is_per_profile_level() {
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     assert!(flags.contains("foo"));
@@ -250,6 +256,8 @@ fn effective_use_flags_repo_make_defaults_use_is_the_weakest_repo_layer() {
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     let md = |t: &str| vec![(String::new(), vec![t.to_string()])];
@@ -298,6 +306,8 @@ fn effective_use_flags_features_use_enables_test_between_repo_and_pkginternal() 
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     let test_on = vec!["test".to_string()];
@@ -331,9 +341,103 @@ fn effective_use_flags_features_use_enables_test_between_repo_and_pkginternal() 
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     assert!(!masked.contains("test"));
+}
+
+#[test]
+fn effective_use_flags_package_env_features_sets_and_clears_test() {
+    // Portage `setcpv` reads `self.features` after `_grab_pkg_env`:
+    // a matched `package.env` `FEATURES=test` enables the `features` tier,
+    // while `FEATURES="-test"` cancels global `FEATURES=test`.
+    let call = |config: &portage_profile::Config| {
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config,
+            iuse: "test",
+            keywords: &["amd64".to_string()],
+            candidate_str: "dev-libs/penv-1.0:0/0::testrepo",
+            build_id: None,
+            category: "dev-libs",
+            package: "penv",
+            eapi: "",
+            masked_use: "",
+            restrict: "",
+            properties: "",
+        })
+    };
+    let pkg_features = |value: &str| {
+        vec![(
+            "dev-libs/penv".to_string(),
+            vec![("FEATURES".to_string(), value.to_string())],
+        )]
+    };
+    let enabled = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        package_env_vars: pkg_features("test"),
+        ..Default::default()
+    };
+    assert!(call(&enabled).contains("test"));
+    let disabled = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        features_use: vec!["test".to_string()],
+        package_env_vars: pkg_features("-test"),
+        ..Default::default()
+    };
+    assert!(!call(&disabled).contains("test"));
+    // User `package.use` sits above the `features` tier.
+    let package_use_wins = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        package_env_vars: pkg_features("test"),
+        package_use_user: vec![("dev-libs/penv".to_string(), vec!["-test".to_string()])],
+        ..Default::default()
+    };
+    assert!(!call(&package_use_wins).contains("test"));
+}
+
+#[test]
+fn effective_use_flags_restrict_test_turns_off_feature_test_below_higher_tiers() {
+    // Portage `setcpv` adds `-test` to the `pkginternal` tier when the
+    // evaluated `RESTRICT` has `test` and the package's `FEATURES` has
+    // `test`; higher USE tiers and `ALLOW_TEST` exceptions still win.
+    let config = |overrides: portage_profile::Config| portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        features_use: vec!["test".to_string()],
+        ..overrides
+    };
+    let call = |config: &portage_profile::Config, restrict: &str, properties: &str| {
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config,
+            iuse: "test",
+            keywords: &["amd64".to_string()],
+            candidate_str: "dev-libs/prestrict-1.0:0/0::testrepo",
+            build_id: None,
+            category: "dev-libs",
+            package: "prestrict",
+            eapi: "",
+            masked_use: "",
+            restrict,
+            properties,
+        })
+    };
+    let plain = config(Default::default());
+    assert!(!call(&plain, "test", "").contains("test"));
+    // An explicit make.conf USE=test sits above `features`.
+    let explicit = config(portage_profile::Config {
+        conf_use_tokens: vec!["test".to_string()],
+        ..Default::default()
+    });
+    assert!(call(&explicit, "test", "").contains("test"));
+    // `ALLOW_TEST=network` lifts a `test_network` package's restriction.
+    let allowed = config(portage_profile::Config {
+        other_vars: HashMap::from([("ALLOW_TEST".to_string(), "network".to_string())]),
+        ..Default::default()
+    });
+    assert!(call(&allowed, "test", "test_network").contains("test"));
+    // A conditional RESTRICT is evaluated with the feature `test` on.
+    assert!(call(&plain, "!test? ( test )", "").contains("test"));
 }
 
 #[test]
@@ -419,6 +523,8 @@ fn effective_use_flags_package_env_use_is_pkg_layer_and_loses_to_user_package_us
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     assert!(
@@ -445,6 +551,8 @@ fn effective_use_flags_package_env_use_is_pkg_layer_and_loses_to_user_package_us
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     assert!(
@@ -474,6 +582,8 @@ fn effective_use_flags_env_use_is_the_highest_tier_and_beats_user_package_use() 
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     // user package.use enables `foo`, env `USE="-foo"` cancels it.
@@ -505,6 +615,8 @@ fn effective_use_flags_envd_is_the_lowest_tier() {
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     // env.d `USE="foo bar"` with nothing else -> both on.
@@ -901,16 +1013,15 @@ fn effective_use_flags_skips_stable_force_and_mask_when_not_stable() {
 }
 
 #[test]
-fn specificity_ordered_flags_processes_entries_in_source_order() {
-    // Entries fold in source order: a later `-flag` cancels an
-    // earlier `flag`, regardless of relative specificity.
-    let parent_masks_child_unmasks = vec![
+fn specificity_ordered_flags_puts_the_more_specific_atom_last() {
+    // The more specific atom is applied last and wins whatever its line.
+    let specific_first = vec![
         (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
         ("dev-libs/bar".to_string(), vec!["-flag".to_string()]),
     ];
     assert!(
-        !specificity_ordered_flags(
-            &parent_masks_child_unmasks,
+        specificity_ordered_flags(
+            &specific_first,
             "dev-libs/bar-1.0:0",
             None,
             "dev-libs",
@@ -918,17 +1029,16 @@ fn specificity_ordered_flags_processes_entries_in_source_order() {
             HashSet::new(),
         )
         .contains("flag"),
-        "a later `-flag` cancels an earlier mask"
+        "the more specific atom must win even when written first"
     );
 
-    // ...and the reverse order keeps the flag (last source wins).
-    let child_masks = vec![
+    let specific_last = vec![
         ("dev-libs/bar".to_string(), vec!["-flag".to_string()]),
         (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
     ];
     assert!(
         specificity_ordered_flags(
-            &child_masks,
+            &specific_last,
             "dev-libs/bar-1.0:0",
             None,
             "dev-libs",
@@ -937,6 +1047,100 @@ fn specificity_ordered_flags_processes_entries_in_source_order() {
         )
         .contains("flag")
     );
+
+    // Equal specificity keeps line order: the later line wins.
+    let equal_specificity = vec![
+        (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
+        ("<=dev-libs/bar-2".to_string(), vec!["-flag".to_string()]),
+    ];
+    assert!(
+        !specificity_ordered_flags(
+            &equal_specificity,
+            "dev-libs/bar-1.0:0",
+            None,
+            "dev-libs",
+            "bar",
+            HashSet::new(),
+        )
+        .contains("flag"),
+        "equal specificity keeps line order"
+    );
+
+    let equal_specificity_reversed = vec![
+        ("<=dev-libs/bar-2".to_string(), vec!["-flag".to_string()]),
+        (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
+    ];
+    assert!(
+        specificity_ordered_flags(
+            &equal_specificity_reversed,
+            "dev-libs/bar-1.0:0",
+            None,
+            "dev-libs",
+            "bar",
+            HashSet::new(),
+        )
+        .contains("flag")
+    );
+}
+
+#[test]
+fn effective_use_flags_orders_package_use_and_package_env_by_specificity() {
+    let flags = |package_use_user: &[(String, Vec<String>)],
+                 package_env_use: &[(String, Vec<String>)]| {
+        let config = portage_profile::Config {
+            package_use_user: package_use_user.to_vec(),
+            package_env_use: package_env_use.to_vec(),
+            accept_keywords: HashSet::from(["amd64".to_string()]),
+            ..Default::default()
+        };
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config: &config,
+            iuse: "foo",
+            keywords: &["amd64".to_string()],
+            candidate_str: "dev-libs/pkg-1.0:0/0::testrepo",
+            build_id: None,
+            category: "dev-libs",
+            package: "pkg",
+            eapi: "",
+            masked_use: "",
+            restrict: "",
+            properties: "",
+        })
+        .contains("foo")
+    };
+    let specific_first = || {
+        vec![
+            ("dev-libs/pkg".to_string(), vec!["-foo".to_string()]),
+            ("dev-libs/*".to_string(), vec!["foo".to_string()]),
+        ]
+    };
+    let specific_second = || {
+        vec![
+            ("dev-libs/*".to_string(), vec!["foo".to_string()]),
+            ("dev-libs/pkg".to_string(), vec!["-foo".to_string()]),
+        ]
+    };
+    for entries in [specific_first(), specific_second()] {
+        assert!(!flags(&entries, &[]), "user package.use: specific wins");
+        assert!(!flags(&[], &entries), "package.env USE: specific wins");
+    }
+    // Equal specificity keeps line order (the later line wins).
+    let equal_later_off = || {
+        vec![
+            (">=dev-libs/pkg-0".to_string(), vec!["foo".to_string()]),
+            ("<=dev-libs/pkg-2".to_string(), vec!["-foo".to_string()]),
+        ]
+    };
+    let equal_later_on = || {
+        vec![
+            ("<=dev-libs/pkg-2".to_string(), vec!["-foo".to_string()]),
+            (">=dev-libs/pkg-0".to_string(), vec!["foo".to_string()]),
+        ]
+    };
+    assert!(!flags(&equal_later_off(), &[]));
+    assert!(!flags(&[], &equal_later_off()));
+    assert!(flags(&equal_later_on(), &[]));
+    assert!(flags(&[], &equal_later_on()));
 }
 
 #[test]
@@ -1062,6 +1266,8 @@ fn effective_use_flags_memo_does_not_leak_between_differing_configs() {
 
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     };
     let with_foo = call(&base("foo"));
@@ -1081,6 +1287,8 @@ fn effective_use_flags_memo_does_not_leak_between_differing_configs() {
             package: "pkg",
             eapi: "",
             masked_use: "",
+            restrict: "",
+            properties: "",
         })
     );
 }
@@ -1170,6 +1378,8 @@ fn effective_use_flags_applies_the_user_profile_level_last() {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     });
     // The chain's `-foo` loses to the user level's `foo`; the user
     // level forces `bar`/`qux` and masks `baz`.
@@ -1199,6 +1409,8 @@ fn effective_use_flags_applies_masked_use_only_for_supporting_eapi() {
             masked_use,
             category: "dev-vcs",
             package: "git",
+            restrict: "",
+            properties: "",
         })
     };
     let masked_use =

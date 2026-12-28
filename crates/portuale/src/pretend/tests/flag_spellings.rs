@@ -189,3 +189,88 @@ fn nospinner_is_accepted_and_changes_nothing() {
         .collect::<Vec<_>>();
     assert!(parse_emerge_args(&args).is_ok());
 }
+
+fn check_opts(words: &[&str], check: impl FnOnce(&EmergeOpts<'_>)) {
+    let owned: Vec<String> = words.iter().map(|s| (*s).to_string()).collect();
+    let opts = parse_emerge_args(&owned).expect("parses");
+    check(&opts);
+}
+
+#[test]
+fn keep_going_inline_and_separate_values() {
+    // Portage `true_y_or_n`: bare, separate y/n, and inline True/y/n.
+    check_opts(&["--keep-going"], |opts| {
+        assert!(opts.keeps_going() && opts.atom_args.is_empty());
+    });
+    check_opts(&["--keep-going", "y"], |opts| {
+        assert!(opts.keeps_going() && opts.atom_args.is_empty());
+    });
+    check_opts(&["--keep-going", "n"], |opts| {
+        assert!(!opts.keeps_going() && opts.atom_args.is_empty());
+    });
+    for (word, expected) in [
+        ("--keep-going=y", true),
+        ("--keep-going=n", false),
+        ("--keep-going=True", true),
+    ] {
+        check_opts(&[word], |opts| assert_eq!(opts.keeps_going(), expected));
+    }
+}
+
+#[test]
+fn jobs_takes_y_and_n_values() {
+    // Portage `main.py` parse_opts: `y`/`True` means unlimited, `n` means the
+    // default serial count.
+    check_opts(&["--jobs", "y"], |opts| {
+        assert_eq!(opts.jobs, usize::MAX);
+        assert!(opts.atom_args.is_empty());
+    });
+    check_opts(&["--jobs", "n"], |opts| {
+        assert_eq!(opts.jobs, 1);
+        assert!(opts.atom_args.is_empty());
+    });
+    check_opts(&["--jobs=y"], |opts| assert_eq!(opts.jobs, usize::MAX));
+    check_opts(&["--jobs=n"], |opts| assert_eq!(opts.jobs, 1));
+}
+
+#[test]
+fn root_deps_takes_separate_rdeps() {
+    check_opts(&["--root-deps", "rdeps", "dev-libs/a"], |opts| {
+        assert!(opts.root_deps);
+        assert_eq!(opts.atom_args, ["dev-libs/a"]);
+    });
+}
+
+#[test]
+fn bundle_trailing_optional_takes_separate_value() {
+    check_opts(&["-av", "n", "dev-libs/a"], |opts| {
+        assert!(opts.ask);
+        assert_eq!(opts.verbose, 0);
+        assert_eq!(opts.atom_args, ["dev-libs/a"]);
+    });
+}
+
+#[test]
+fn unique_abbreviations_and_short_deep_value() {
+    check_opts(&["--pret", "-D2", "--onesh", "dev-libs/a"], |opts| {
+        assert!(opts.pretend && opts.oneshot);
+        assert_eq!(opts.deep, portage_repo::Deep::Bounded(2));
+        assert_eq!(opts.atom_args, ["dev-libs/a"]);
+    });
+}
+
+#[test]
+fn a_resumed_run_follows_the_keep_going_given_now() {
+    let resumed = |args: &[&str], saved: bool| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+        let saved = crate::mtimedb::ResumeOpts {
+            keep_going: saved,
+            ..Default::default()
+        };
+        crate::pretend::resume::merge_resume_opts(saved, &parse_emerge_args(&args).unwrap())
+            .keep_going
+    };
+    assert!(resumed(&["--resume"], true));
+    assert!(!resumed(&["--resume", "--keep-going=n"], true));
+    assert!(resumed(&["--resume", "--keep-going"], false));
+}

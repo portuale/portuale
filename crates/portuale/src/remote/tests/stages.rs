@@ -807,6 +807,10 @@ fn ship_old_hook_envs_warns_when_both_pulls_fail() {
         pn: "oldhook",
         new_pf: "oldhook-2.0",
         new_mainslot: "0",
+        hooks: HookSource {
+            config: &portage_profile::Config::default(),
+            config_root: std::path::Path::new("/nonexistent"),
+        },
     });
     assert!(shipment.shipped.is_empty(), "{:?}", shipment.shipped);
     assert_eq!(shipment.warnings.len(), 1, "{:?}", shipment.warnings);
@@ -868,6 +872,10 @@ fn old_hook_uses_server_decompressed_env_without_client_bzip2() {
         pn: "oldhook",
         new_pf: "oldhook-2.0",
         new_mainslot: "0",
+        hooks: HookSource {
+            config: &portage_profile::Config::default(),
+            config_root: std::path::Path::new("/nonexistent"),
+        },
     });
     assert!(shipment.warnings.is_empty(), "{:?}", shipment.warnings);
     assert_eq!(shipment.shipped, vec!["oldhook-1.0".to_string()]);
@@ -1093,14 +1101,17 @@ fn unmerge_script_runs_the_shipped_binary_on_the_vdb_ebuild() {
         mask_list: "",
         portuale_bin: "/w/portuale",
         keep_libs: false,
+        env_exports: "export FEATURES='-sandbox'\n",
+        hook_dir: None,
     });
     assert!(
         script.contains("OLDVDB='/r/var/db/pkg'/\"$CAT\"/\"$PF\""),
         "{script}"
     );
     assert!(
-        script.contains("'/w/portuale' ebuild \"$OLDEBUILD\" unmerge"),
+        script.contains("'/w/portuale' __helper remote-unmerge"),
         "{script}"
     );
+    assert!(script.contains("export FEATURES='-sandbox'"), "{script}");
     assert!(script.contains("UNMERGE=gone"), "{script}");
 }

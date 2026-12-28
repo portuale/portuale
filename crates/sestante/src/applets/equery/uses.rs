@@ -172,6 +172,8 @@ fn show(
             keywords: md.get("KEYWORDS").map_or("", String::as_str),
             eapi: md.get("EAPI").map_or("", String::as_str),
             masked_use: md.get("MASKED_USE").map_or("", String::as_str),
+            restrict: md.get("RESTRICT").map_or("", String::as_str),
+            properties: md.get("PROPERTIES").map_or("", String::as_str),
         };
         let (forced, masked) = st.forced_masked(&flag, pkg);
         if !ctx.forced && (forced || masked || arch.contains(&flag)) {

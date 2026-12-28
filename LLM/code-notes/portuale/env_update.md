@@ -1,5 +1,5 @@
 # crates/portuale/src/env_update.rs
-Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
+Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge or removal.
 
 ## module
 - Call-site grounding: Portage's `dblink.merge()` (`lib/portage/dbapi/vartree.py:5198-5209`) runs `env_update()` unconditionally after a successful merge that installed something, even when `pkg_postinst` itself failed ("It's stupid to bail out here, so keep going regardless of phase return code"), gated only on the merge's own `CONTENTS` being non-empty.
@@ -8,12 +8,15 @@ Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d`
 - `getlibpaths()`'s `/etc/ld.so.conf.d/*.conf` (`include` directive) parsing is not reproduced -- a rare, admin-configured mechanism, not populated by anything portuale's fixtures do.
 - No `CHOST`/`CBUILD` cross-compile handling at all (portuale has no cross-compile concept anywhere else either) -- always takes `env_update()`'s `else` branch, `<ROOT>/sbin/ldconfig`. Note this is the target `ROOT`'s own binary, not a host `PATH` lookup -- Portage's `_doebuild_spawn`-adjacent code relies on this being chroot-compatible with `-r target_root`.
 - No `EPREFIX` support anywhere in portuale -- the bfd-linker alternate `/usr/etc/ld.so.conf` is never written.
-- env.d files declaring their own extra `SPACE_SEPARATED`/`COLON_SEPARATED` keys are not honoured -- only the two hardcoded default sets (`CONFIG_PROTECT`/`CONFIG_PROTECT_MASK`; `PATH`/`LDPATH`/`MANPATH`/etc.) are treated as cumulative.
-- `getconfig()`'s shlex-based parser is not reproduced -- env.d files use the same simple per-line `KEY="value"` shortcut `ebuild_merge::parse_slot` takes for `SLOT`.
-- `/etc/ld.so.conf` is rewritten only when its content differs, as are the other three generated files; portuale's `ldconfig`-triggering decision does not depend on that comparison (Portage's `env_update()` does use it).
+- Backlog #1327 (2026-12-26): Portage's `dblink.unmerge()` (`lib/portage/dbapi/vartree.py:2788-2797`) calls `env_update()` after a removal when the package's `CONTENTS` is non-empty, so removed packages' `PATH`/`LDPATH`/`CONFIG_PROTECT` entries disappear from the generated files. Portuale calls `run_env_update()` from `unmerge_one_installed` (standalone `emerge -C`, plan uninstall rows, parallel removal; not the replace loop, whose merge path runs it after postinst) and from `ebuild_unmerge::run_unmerge` (`ebuild <file> unmerge`), gated on a non-empty `CONTENTS`. Removal-side `ensure_dirs` also recreates `/etc/env.d` after the last package's file is gone; `ld.so.conf` keeps Portage's comment/whitespace-insensitive path comparison.
+- `/etc/ld.so.conf` is rewritten only when its paths change (backlog #1328; Portage compares `grabfile(ldsoconf_path) != newld`, ignoring comments/blank lines and normalising whitespace), while the other three generated files are compared as raw bytes; portuale's `ldconfig`-triggering decision does not depend on that comparison (Portage's `env_update()` does use it).
 
-## fn parse_env_d_line
-- Same shortcut `ebuild_merge::parse_slot` takes for `SLOT`; Portage's `getconfig()` shlex parser (multi-line values, embedded escapes) is not reproduced.
+## env.d parsing (shared `env_d` module)
+- Backlog #1325, #1326, #1387: env.d parsing and collation now live in `crates/portuale/src/env_d.rs`, shared with `sestante env-update`; see `LLM/code-notes/portuale/env_d.md`. Files may declare extra `SPACE_SEPARATED`/`COLON_SEPARATED` keys, shell-style continuations/`export`/quotes/comments are handled, and invalid lines are reported to stderr with the file path and starting line. The old `parse_env_d_line` regex shortcut (one `KEY="value"`/`KEY='value'`/`KEY=value` assignment per line with a trailing `# comment`) is gone.
+
+## fn ldsoconf_entries
+- Backlog #1328 (2026-12-26): Portage `_env_update()` compares `grabfile(ldsoconf_path)` with `specials["LDPATH"]` (`lib/portage/util/env_update.py:132-139`) and rewrites only when they differ. `grabfile` (`lib/portage/util/__init__.py:171-200`) drops comment/blank lines and normalises whitespace (`split()`/`join(" ")`), so a manual `# mine` line survives an unchanged path list. Portuale parses the existing file the same way and compares with the `LDPATH` entries before calling `write_generated`.
+- Pins: `tests::ldsoconf_entries_ignores_comments_and_normalizes_whitespace`, `tests::run_env_update_keeps_an_ldsoconf_comment_until_paths_change`, plus contract `test_1328_ldsoconf_comment_survives.py`.
 
 ## fn write_generated / replace_file
 Backlog #1205 (2026-12-24). The four generated files were written in place, so an interrupted run or a full disk left a truncated `profile.env` or `ld.so.conf`. Portage uses `atomic_ofstream` (`lib/portage/util/__init__.py`): temporary file in the target's directory, symlink followed, owner, group and mode copied, rename. A new file gets the umask's mode on both sides. Kept: an identical file is not rewritten (Portage always rewrites). Pin: `tests::generated_file_is_replaced_by_rename_keeping_mode_and_link`.

@@ -10,4 +10,5 @@ Other candidates for a slot whose dependencies fail on the same package.
 - Derives the parent slot from the pass entry matching the version in `parent_neg` (the neg carries `[installed]`/`[binary:*]` kind markers), falling back to installed candidates and repo metadata.
 
 ## fn collect_selected_atoms
-- Walks a reduced dependency tree; for an any-of group it selects the first arm with a satisfiable atom and otherwise falls back to the first arm, matching `_select_atoms`'s choice for a sibling that cannot be selected.
+- Walks a reduced dependency tree; for an any-of group it selects the first arm whose atoms are **all** satisfiable and otherwise falls back to the first arm, matching `_select_atoms`'s choice for a sibling that cannot be selected.
+- Backlog #1229: the arm test used `any` instead of `all`, so `|| ( ( x missing ) y )` selected `( x missing )` because `x` existed; the sibling's `missing` then made `_missing_dep_similar_parents` mask the valid older parent too and resolution failed (`g4_similar`). Portage's `_select_atoms` only picks an arm when the conjunction is satisfiable.

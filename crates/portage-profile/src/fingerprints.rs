@@ -36,6 +36,9 @@ pub fn use_context_base_fingerprint(config: &Config) -> u64 {
     config.env_use_tokens.hash(&mut h);
     config.envd_use_tokens.hash(&mut h);
     config.features_use.hash(&mut h);
+    config.package_env_vars.hash(&mut h);
+    config.pkgindex_env_raw.get("FEATURES").hash(&mut h);
+    config.other_vars.get("ALLOW_TEST").hash(&mut h);
 
     config.package_use.hash(&mut h);
     config.package_use_user.hash(&mut h);
@@ -100,5 +103,8 @@ pub fn is_visible_base_fingerprint(config: &Config) -> u64 {
     config.package_properties.hash(&mut h);
     config.accept_restrict.hash(&mut h);
     config.package_accept_restrict.hash(&mut h);
+    for key in ["ACCEPT_CHOSTS", "CHOST"] {
+        config.other_vars.get(key).hash(&mut h);
+    }
     h.finish()
 }

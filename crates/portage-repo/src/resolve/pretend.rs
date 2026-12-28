@@ -595,6 +595,9 @@ pub struct SelectOptions<'a> {
     pub changed_slot: bool,
     pub selective: bool,
     pub is_top_level: bool,
+    /// A `--rebuild-if-*` seed: skip binary candidates so the package is built
+    /// from source.
+    pub force_source: bool,
     pub usepkg: bool,
     pub usepkgonly: bool,
     pub binpkg_respect_use: bool,
@@ -642,6 +645,7 @@ impl Default for SelectOptions<'_> {
             changed_slot: false,
             selective: true,
             is_top_level: false,
+            force_source: false,
             usepkg: false,
             usepkgonly: false,
             binpkg_respect_use: false,
@@ -710,6 +714,7 @@ impl ResolveCtx<'_> {
             autounmask_license: bp.autounmask_suggest_license,
             autounmask_masks: bp.autounmask_suggest_masks,
             is_top_level: false,
+            force_source: false,
             extra_constraints: &[],
             depth: 0,
             deep: Deep::NotRequested,
@@ -816,39 +821,21 @@ fn select_outcome(
         gate,
     } = *source;
     let SelectOptions {
-        newuse,
-        changed_use,
-        update,
-        excluded,
-        changed_deps,
-        with_bdeps,
-        changed_slot,
-        selective,
-        is_top_level,
         usepkg,
         usepkgonly,
         binpkg_respect_use,
         binpkg_respect_user_patches,
         usepkg_exclude,
         usepkg_include,
-        rebuilt_binaries,
-        rebuilt_binaries_timestamp,
-        newrepo,
-        empty,
         getbinpkg,
-        autounmask_keywords,
-        autounmask_use,
-        autounmask_license,
-        autounmask_masks,
+        newuse,
+        changed_use,
+        with_bdeps,
+        changed_slot,
+        force_source,
         extra_constraints,
-        depth,
-        deep,
-        complete_mode,
-        arg_atoms,
         ..
     } = *opts;
-    // Portage: create_depgraph_params.py (`--emptytree` pops `selective`).
-    let selective = selective && !empty;
     // drop-ok: argument atom; InvalidAtom error returned
     let atom = portage_dep::parse_atom(atom_str).ok_or_else(|| Error::InvalidAtom {
         atom: atom_str.to_string(),
@@ -891,10 +878,45 @@ fn select_outcome(
             usepkg_exclude,
             usepkg_include,
             gate,
+            changed_slot,
+            asked_use: &asked_use_tokens(&atom),
         },
         ebuilds_shared.as_ref(),
     );
+    // A `--rebuild-if-*` parent must be rebuilt from source: skip built
+    // candidates like Portage's `pkg.built and root_slot in rebuild_list`.
+    // Portage: depgraph.py, _select_pkg_highest_available_imp
+    if force_source {
+        candidates.retain(|c| c.source != CandidateSource::Binary);
+    }
 
+    if let Some(outcome) = select_avoid_update(source, opts, &atom, atom_str, &candidates) {
+        return outcome;
+    }
+    select_visible_candidates(source, opts, &atom, atom_str, &candidates)
+}
+
+/// Avoid-update shortcut for an installed satisfier of a dependency atom.
+fn select_avoid_update(
+    source: &SelectSource,
+    opts: &SelectOptions,
+    atom: &portage_dep::Atom,
+    atom_str: &str,
+    candidates: &[Candidate],
+) -> Option<Result<PretendOutcome, Error>> {
+    let SelectSource { root, config, .. } = *source;
+    let SelectOptions {
+        update,
+        excluded,
+        complete_mode,
+        arg_atoms,
+        extra_constraints,
+        depth,
+        deep,
+        empty,
+        is_top_level,
+        ..
+    } = *opts;
     // Portage's `avoid_update` early return for a dependency atom happens before it
     // ever looks for a "best available" candidate, so it is checked here too, before
     // the tree visibility filtering below can wrongly bail out with
@@ -918,14 +940,14 @@ fn select_outcome(
         if let Some(installed_best) =
             dependency_avoid_update_candidate(DependencyAvoidUpdateCandidateArgs {
                 root,
-                atom: &atom,
+                atom,
                 atom_str,
-                candidates: &candidates,
+                candidates,
                 installed: &installed,
                 config,
             })
             .filter(|c| {
-                satisfies_extra_constraints(c, &atom, extra_constraints)
+                satisfies_extra_constraints(c, atom, extra_constraints)
                     && !installed_version_masked(
                         extra_constraints,
                         &atom.category,
@@ -952,92 +974,129 @@ fn select_outcome(
             let want_update = !complete_mode
                 && (arg_match || update)
                 && !update_too_deep(deep, if arg_match { 0 } else { depth });
-            if !want_update && tree_knows_use_dep_flags(&candidates, &atom, config) {
-                return avoid_update_outcome(AvoidUpdateOutcomeArgs {
+            if !want_update && tree_knows_use_dep_flags(candidates, atom, config) {
+                return Some(avoid_update_outcome(AvoidUpdateOutcomeArgs {
                     source,
                     opts,
-                    atom: &atom,
-                    candidates: &candidates,
+                    atom,
+                    candidates,
                     installed_best,
                     config,
-                });
+                }));
             }
             if !update {
-                return already_installed_or_reinstall(
+                return Some(already_installed_or_reinstall(
                     source,
                     opts,
-                    &atom,
+                    atom,
                     installed_best,
-                    best_binary_build_time(&candidates, &installed_best.version),
-                );
+                    best_binary_build_time(candidates, &installed_best.version),
+                ));
             }
-        } else if let Some(inst_version) =
-            best_installed_matching(root, atom_str, config).filter(|v| {
-                !installed_version_masked(extra_constraints, &atom.category, &atom.package, v)
-            })
-        {
-            // No tree candidate sits at an installed version (an installed
-            // version with no ebuild, e.g. a removed tree version): Portage
-            // still keeps the installed instance when it does not want it
-            // updated (`:8445-8458`, the vardb half of `matched_packages`),
-            // with no reinstall comparison at all (no same-cpv ebuild is
-            // ever compared at `:8311-8329`). A wanted instance falls
-            // through to the ordinary search below. Build-time-only edges
-            // satisfy here too (the S0 `s0-e-gbapp-pvuD` capture keeps
-            // installed-only `pg34-gone` for a `BDEPEND` edge).
-            let (slot, sub_slot) = installed_candidates(root, &atom.category, &atom.package)
-                .into_iter()
-                .find(|(v, _, _)| v == &inst_version)
-                .map(|(_, s, ss)| (s, ss))
-                .unwrap_or_default();
-            let repo = installed_pkg_repo(root, &atom.category, &atom.package, &inst_version);
-            let probe = format!(
-                // match-str-ok: installed instance (vdb slot/repo), not a Candidate
-                "{}/{}-{inst_version}:{slot}/{sub_slot}::{repo}",
-                atom.category, atom.package
-            );
-            if installed_probe_satisfies_extra_constraints(&probe, extra_constraints) {
-                let arg_match = installed_matches_argument(InstalledArgumentMatchArgs {
-                    arg_atoms,
-                    category: &atom.category,
-                    package: &atom.package,
-                    version: &inst_version,
-                    slot: &slot,
-                    sub_slot: &sub_slot,
-                    repo_name: &repo,
-                });
-                let want_update = !complete_mode
-                    && (arg_match || update)
-                    && !update_too_deep(deep, if arg_match { 0 } else { depth });
-                if !want_update {
-                    return Ok(PretendOutcome::AlreadyInstalled {
-                        version: inst_version,
-                    });
-                }
-            }
-            // Otherwise falls through to the ordinary search below.
+        } else {
+            return select_installed_only_fallback(source, opts, atom, atom_str);
         }
     }
 
+    None
+}
+
+/// Installed-only fallback of the avoid-update shortcut.
+fn select_installed_only_fallback(
+    source: &SelectSource,
+    opts: &SelectOptions,
+    atom: &portage_dep::Atom,
+    atom_str: &str,
+) -> Option<Result<PretendOutcome, Error>> {
+    let SelectSource { root, config, .. } = *source;
+    let SelectOptions {
+        update,
+        complete_mode,
+        arg_atoms,
+        extra_constraints,
+        depth,
+        deep,
+        ..
+    } = *opts;
+    if let Some(inst_version) = best_installed_matching(root, atom_str, config)
+        .filter(|v| !installed_version_masked(extra_constraints, &atom.category, &atom.package, v))
+    {
+        // No tree candidate sits at an installed version (an installed
+        // version with no ebuild, e.g. a removed tree version): Portage
+        // still keeps the installed instance when it does not want it
+        // updated (`:8445-8458`, the vardb half of `matched_packages`),
+        // with no reinstall comparison at all (no same-cpv ebuild is
+        // ever compared at `:8311-8329`). A wanted instance falls
+        // through to the ordinary search below. Build-time-only edges
+        // satisfy here too (the S0 `s0-e-gbapp-pvuD` capture keeps
+        // installed-only `pg34-gone` for a `BDEPEND` edge).
+        let (slot, sub_slot) = installed_candidates(root, &atom.category, &atom.package)
+            .into_iter()
+            .find(|(v, _, _)| v == &inst_version)
+            .map(|(_, s, ss)| (s, ss))
+            .unwrap_or_default();
+        let repo = installed_pkg_repo(root, &atom.category, &atom.package, &inst_version);
+        let probe = format!(
+            // match-str-ok: installed instance (vdb slot/repo), not a Candidate
+            "{}/{}-{inst_version}:{slot}/{sub_slot}::{repo}",
+            atom.category, atom.package
+        );
+        if installed_probe_satisfies_extra_constraints(&probe, extra_constraints) {
+            let arg_match = installed_matches_argument(InstalledArgumentMatchArgs {
+                arg_atoms,
+                category: &atom.category,
+                package: &atom.package,
+                version: &inst_version,
+                slot: &slot,
+                sub_slot: &sub_slot,
+                repo_name: &repo,
+            });
+            let want_update = !complete_mode
+                && (arg_match || update)
+                && !update_too_deep(deep, if arg_match { 0 } else { depth });
+            if !want_update {
+                return Some(Ok(PretendOutcome::AlreadyInstalled {
+                    version: inst_version,
+                }));
+            }
+        }
+        // Otherwise falls through to the ordinary search below.
+    }
+    None
+}
+
+/// Select and classify a visible candidate after the avoid-update shortcut.
+fn select_visible_candidates(
+    source: &SelectSource,
+    opts: &SelectOptions,
+    atom: &portage_dep::Atom,
+    atom_str: &str,
+    candidates: &[Candidate],
+) -> Result<PretendOutcome, Error> {
+    let SelectSource { root, config, .. } = *source;
+    let SelectOptions {
+        update,
+        excluded,
+        selective,
+        is_top_level,
+        empty,
+        autounmask_use,
+        extra_constraints,
+        ..
+    } = *opts;
+    // Portage: create_depgraph_params.py (`--emptytree` pops `selective`).
+    let selective = selective && !empty;
     let mut visible: Vec<&Candidate> = candidates
         .iter()
         .filter(|c| is_visible(c, &atom.category, &atom.package, config))
         .collect();
-    if let Some(outcome) = relax_until_usable(RelaxUntilUsableArgs {
-        autounmask_license,
-        autounmask_keywords,
-        autounmask_masks,
-        visible: &mut visible,
-        atom: &atom,
+    if let Some(outcome) = relax_visible_candidates(RelaxVisibleArgs {
+        source,
+        opts,
+        atom,
         atom_str,
-        extra_constraints,
-        candidates: &candidates,
-        config,
-        empty,
-        is_top_level,
-        usepkg,
-        usepkgonly,
-        root,
+        candidates,
+        visible: &mut visible,
     }) {
         return outcome;
     }
@@ -1067,11 +1126,11 @@ fn select_outcome(
             matched,
             candidate_str_refs: &candidate_str_refs,
             visible: &visible,
-            atom: &atom,
+            atom,
             config,
             autounmask_use,
             atom_str,
-            candidates: &candidates,
+            candidates,
             root,
             is_top_level,
             empty,
@@ -1093,7 +1152,7 @@ fn select_outcome(
         by_str: &by_str,
         installed_pairs: &installed_pairs,
         extra_constraints,
-        atom: &atom,
+        atom,
         is_top_level,
         atom_str,
         config,
@@ -1101,7 +1160,7 @@ fn select_outcome(
         update,
         empty,
         selective,
-        candidates: &candidates,
+        candidates,
         source,
         opts,
     }) {
@@ -1109,11 +1168,115 @@ fn select_outcome(
         ControlFlow::Break(outcome) => return outcome,
     };
 
-    classify_best_against_installed(ClassifyBestAgainstInstalledArgs {
+    classify_selected_candidate(ClassifySelectedArgs {
+        source,
+        opts,
+        atom,
+        candidates,
         best,
         installed_pairs: &installed_pairs,
+    })
+}
+
+/// Arguments for the autounmask relaxation attempt on visible candidates.
+struct RelaxVisibleArgs<'a, 'b, 'c> {
+    source: &'a SelectSource<'a>,
+    opts: &'a SelectOptions<'a>,
+    atom: &'a portage_dep::Atom,
+    atom_str: &'a str,
+    candidates: &'c [Candidate],
+    visible: &'b mut Vec<&'c Candidate>,
+}
+
+/// Try the autounmask relaxation levels on the visible candidates.
+fn relax_visible_candidates(
+    args: RelaxVisibleArgs<'_, '_, '_>,
+) -> Option<Result<PretendOutcome, Error>> {
+    let RelaxVisibleArgs {
+        source,
+        opts,
+        atom,
+        atom_str,
+        candidates,
+        visible,
+    } = args;
+    let SelectSource { root, config, .. } = *source;
+    let SelectOptions {
+        autounmask_license,
+        autounmask_keywords,
+        autounmask_masks,
         extra_constraints,
-        atom: &atom,
+        empty,
+        is_top_level,
+        usepkg,
+        usepkgonly,
+        ..
+    } = *opts;
+    relax_until_usable(RelaxUntilUsableArgs {
+        autounmask_license,
+        autounmask_keywords,
+        autounmask_masks,
+        visible,
+        atom,
+        atom_str,
+        extra_constraints,
+        candidates,
+        config,
+        empty,
+        is_top_level,
+        usepkg,
+        usepkgonly,
+        root,
+    })
+}
+
+/// Arguments for classifying the selected candidate against installed ones.
+struct ClassifySelectedArgs<'a> {
+    source: &'a SelectSource<'a>,
+    opts: &'a SelectOptions<'a>,
+    atom: &'a portage_dep::Atom,
+    candidates: &'a [Candidate],
+    best: &'a Candidate,
+    installed_pairs: &'a [(String, String, String)],
+}
+
+/// Classify the selected best candidate against the installed instances.
+fn classify_selected_candidate(args: ClassifySelectedArgs<'_>) -> Result<PretendOutcome, Error> {
+    let ClassifySelectedArgs {
+        source,
+        opts,
+        atom,
+        candidates,
+        best,
+        installed_pairs,
+    } = args;
+    let SelectSource {
+        root, config, gate, ..
+    } = *source;
+    let SelectOptions {
+        newuse,
+        changed_use,
+        changed_deps,
+        with_bdeps,
+        changed_slot,
+        selective,
+        is_top_level,
+        usepkg,
+        usepkgonly,
+        rebuilt_binaries,
+        rebuilt_binaries_timestamp,
+        update,
+        newrepo,
+        empty,
+        extra_constraints,
+        ..
+    } = *opts;
+    let selective = selective && !empty;
+    classify_best_against_installed(ClassifyBestAgainstInstalledArgs {
+        best,
+        installed_pairs,
+        extra_constraints,
+        atom,
         newuse,
         changed_use,
         root,
@@ -1123,7 +1286,7 @@ fn select_outcome(
         changed_slot,
         usepkg,
         usepkgonly,
-        candidates: &candidates,
+        candidates,
         rebuilt_binaries,
         rebuilt_binaries_timestamp,
         update,
@@ -1419,6 +1582,9 @@ pub(crate) struct CollectBinaryCandidatesArgs<'a> {
     pub(crate) usepkg_exclude: &'a [String],
     pub(crate) usepkg_include: &'a [String],
     pub(crate) gate: CategoryGate<'a>,
+    pub(crate) changed_slot: bool,
+    /// See [`BinpkgRespectUseOkArgs::asked_use`].
+    pub(crate) asked_use: &'a [String],
 }
 
 /// Add the usable binary packages to the candidate pool (--usepkg, --usepkgonly, --getbinpkg).
@@ -1442,6 +1608,8 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         usepkg_exclude,
         usepkg_include,
         gate,
+        changed_slot,
+        asked_use,
     } = args;
     if usepkg || usepkgonly {
         let mut binary_candidates =
@@ -1461,59 +1629,42 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                 &atom.package,
             ));
         }
-        // `--binpkg-respect-use`: reject a binary built with the wrong USE and keep
-        // searching. A *candidate*-level filter, not a matched-string one: an ebuild
-        // and a binary at the same `cpv:slot::repo` collapse to one key downstream
-        // (`by_str`), so a mismatched binary left in the pool would take the
-        // same-version ebuild with it. `--newuse`/`--reinstall` open the gate on
-        // their own; a same-version ebuild is the comparison's `cur_` side.
-        // Portage: depgraph.py; gate reinstall_use or (not installed and respect_use)
-        if binpkg_respect_use || newuse || changed_use {
-            let ebuild_at_version = |version: &str| {
-                candidates
-                    .iter()
-                    .find(|e| e.source == CandidateSource::Ebuild && e.version == version)
-            };
+        // A *candidate*-level filter, not a matched-string one: an ebuild and a
+        // binary at the same `cpv:slot::repo` collapse to one key downstream
+        // (`by_str`), so a rejected binary left in the pool would take the
+        // same-version ebuild with it.
+        let checks = BinaryGate {
+            respect_use: binpkg_respect_use,
+            newuse,
+            changed_use,
+            user_patches: binpkg_respect_user_patches,
+            ebuilds: candidates,
+            changed_deps: binpkg_changed_deps_active(usepkgonly).then_some(BinaryChangedDepsGate {
+                root,
+                with_bdeps,
+                gate,
+            }),
+            // Asked below, where `--useoldpkg-atoms` is known.
+            ebuild_required: None,
+        };
+        let cp = (atom.category.as_str(), atom.package.as_str());
+        binary_candidates.retain(|c| checks.rejection(c, cp, config, asked_use).is_none());
+        // `--changed-slot`: a binary built for another slot than its ebuild
+        // has now is out of date.
+        // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
+        if changed_slot {
             binary_candidates.retain(|c| {
-                binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
-                    candidate: c,
-                    ebuild_at_version: ebuild_at_version(&c.version),
-                    category: &atom.category,
-                    package: &atom.package,
-                    config,
-                    newuse,
-                    changed_use,
-                    respect_use: binpkg_respect_use,
-                })
-            });
-        }
-        // `--binpkg-respect-user-patches` (default on, also with
-        // `--usepkgonly`): reject a binary whose recorded `USER_PATCHES`
-        // differs from the local patch-set digest, so a stale build is
-        // rebuilt from source. `=n` skips the comparison outright.
-        // Portage: depgraph.py, the binpkg_respect_user_patches gate
-        if binpkg_respect_user_patches {
-            binary_candidates
-                .retain(|c| binary_user_patches_ok(c, &atom.category, &atom.package, config));
-        }
-        // `--binpkg-changed-deps` (auto-enabled without `--usepkgonly`): reject a
-        // binhost binary whose recorded `*DEPEND` differs from the current ebuild's,
-        // so a stale build is rebuilt from source. Explicit `=y|n` forces the check
-        // on or off (`binpkg_changed_deps_active`).
-        // Portage: create_depgraph_params.py; depgraph.py ignored_binaries
-        if binpkg_changed_deps_active(usepkgonly) {
-            binary_candidates.retain(|c| {
-                !binary_deps_changed(BinaryDepsChangedArgs {
-                    root,
-                    candidate: c,
-                    category: &atom.category,
-                    package: &atom.package,
-                    with_bdeps,
+                let recorded = (c.slot.clone(), c.sub_slot.clone());
+                !ebuild_slot_differs(
                     gate,
-                })
+                    (&atom.category, &atom.package, &c.version),
+                    &c.repo_name,
+                    &recorded,
+                )
             });
         }
-        // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom, a binary
+        // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom (one this
+        // backtracking node did not mask, else nothing would be left), a binary
         // is only eligible if a visible ebuild exists at its *exact* version (a binhost
         // package whose ebuild left the tree or gained a mask is not merged stale).
         // Skipped for a binhost-only atom and under `--usepkgonly`;
@@ -1521,20 +1672,30 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         // Portage: depgraph.py
         let uev = use_ebuild_visibility();
         if (!usepkgonly || uev) && !binary_candidates.is_empty() {
+            // Under `--usepkgonly` the pool has no ebuilds; the option asks
+            // about the repository all the same.
+            let from_repo = usepkgonly
+                .then(|| gate.repo_candidates(&atom.category, &atom.package).ok())
+                .flatten();
+            let ebuilds = from_repo.as_deref().unwrap_or(candidates);
             let ebuild_visible_at = |ver: &str| {
-                candidates.iter().any(|c| {
+                ebuilds.iter().any(|c| {
                     c.source == CandidateSource::Ebuild
                         && c.version == ver
                         && is_visible(c, &atom.category, &atom.package, config)
                 })
             };
-            let some_ebuild_matches_atom = candidates.iter().any(|c| {
+            let some_ebuild_matches_atom = ebuilds.iter().any(|c| {
                 c.source == CandidateSource::Ebuild
                     && is_visible(c, &atom.category, &atom.package, config)
                     && {
                         let s = c.match_str(&atom.category, &atom.package);
-                        portage_dep::match_from_list(atom_str, &[s.as_str()])
-                            .is_some_and(|r| !r.is_empty())
+                        let masked_here = extra_constraints
+                            .iter()
+                            .any(|ec| ec.starts_with('!') && !extra_constraint_admits(ec, &s));
+                        !masked_here
+                            && portage_dep::match_from_list(atom_str, &[s.as_str()])
+                                .is_some_and(|r| !r.is_empty())
                     }
             });
             if some_ebuild_matches_atom || uev {
@@ -1972,14 +2133,32 @@ pub(crate) fn classify_best_against_installed(
         }
         // The same version already installed in another slot (a slot move
         // that `--package-moves=n` left unapplied): under `--update` Portage
-        // keeps the installed instance, as the cpv is equal.
+        // keeps the installed instance, as the cpv is equal and its ebuild is
+        // still visible. A masked instance, or no visible ebuild at that cpv,
+        // falls through to the fresh slot.
         // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
         None if update
             && !empty
             && !(newuse || changed_use || changed_deps || changed_slot || newrepo)
-            && installed_pairs
-                .iter()
-                .any(|(v, slot, _)| *v == best.version && *slot != best.slot) =>
+            && installed_pairs.iter().any(|(v, slot, _)| {
+                *v == best.version
+                    && *slot != best.slot
+                    && !installed_version_masked(
+                        extra_constraints,
+                        &atom.category,
+                        &atom.package,
+                        v,
+                    )
+                    && gate
+                        .repo_candidates(&atom.category, &atom.package)
+                        .is_ok_and(|cs| {
+                            cs.iter().any(|c| {
+                                c.source == CandidateSource::Ebuild
+                                    && c.version == *v
+                                    && is_visible(c, &atom.category, &atom.package, config)
+                            })
+                        })
+            }) =>
         {
             Ok(PretendOutcome::AlreadyInstalled {
                 version: best.version.clone(),

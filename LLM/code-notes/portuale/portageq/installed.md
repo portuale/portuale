@@ -23,3 +23,13 @@ Installed-database commands.
 
 ## fn metadata
 - Unknown pkgtype is rc 1 here but rc 2 for `best_visible` (Portage differs between the two). `::repo` and `:slot` are dropped from the spec.
+- Backlog #1352: the installed branch moved to `installed_values`. Portage's `vartree._aux_get` (`lib/portage/dbapi/vartree.py:1037-1110`) reads the 23 snapshot fields, then any same-named individual file (`CATEGORY`, `PF`, `SRC_URI`, ...), collapsing whitespace except `CONTENTS`/`NEEDED.*`, and finally searches `environment.bz2` (`_aux_env_search`, `vartree.py:1113-1195`) for a variable assignment (`MYVAR`). Expected output pinned by atlas `g20_auxget` (`SLOT EAPI HOMEPAGE DESCRIPTION MYVAR CATEGORY PF repository NOPE COUNTER`).
+
+## fn installed_values
+- Backlog #1352. Non-snapshot keys go through `InstalledDb::read_file`, so files/sqlite/redb agree; `environment.bz2` is decoded lazily only when a key reaches the environment search.
+
+## fn env_search
+- Backlog #1352. Ports Portage `_aux_env_search`'s line patterns: optional `declare -x`/`declare`/`export` prefix, `=` assignment, optional quote with multi-line continuation, and the `have_end_quote` rule. It keeps the raw value (bash's `$'...'` spelling included), which the caller then collapses like any single-line field.
+
+## fn match_cmd / match_atom
+- Backlog #1411: `match` first accepts a wildcard/repo atom as before; otherwise it runs `dep_expand_with` over the installed categories, matching `bin/portageq`'s `Atom` -> `dep_expand` fallback and `dbapi.match` expansion. The `ERROR: Invalid atom` line still quotes the original argument.

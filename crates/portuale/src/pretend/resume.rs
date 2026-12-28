@@ -88,14 +88,19 @@ pub(crate) fn entries_not_merged(
 /// A failed run's resume list and the boot marks of the rows in it.
 pub(crate) struct ResumeSave {
     pub(crate) mergelist: Vec<crate::mtimedb::ResumeCpv>,
+    /// The merge rows still unmerged, without the rows kept only to retry a
+    /// pending removal.
+    pub(crate) unmerged: Vec<crate::mtimedb::ResumeCpv>,
     pub(crate) boot: crate::mtimedb::BootMarks,
     pub(crate) cycle_break: crate::mtimedb::CycleBreakMarks,
 }
 
 /// The resume list a failed run re-saves: the still-unmerged entries, plus
-/// any postinst-failed entry, whose merge landed. Portage never removes a
-/// failed entry from the saved list except through a `--keep-going` resume
-/// pass, which already re-saved without it (see `MergePassReport::resumed`).
+/// any postinst-failed entry, whose merge landed, plus the merged rows whose
+/// blocked removal is still installed, so a resume recomputes and retries the
+/// removal. Portage never removes a failed entry from the saved list except
+/// through a `--keep-going` resume pass, which already re-saved without it
+/// (see `MergePassReport::resumed`).
 // Portage: Scheduler.py, _do_merge_exit / merge (`_save_resume_list`)
 pub(crate) fn unmerged_for_resume_save(
     root: &Path,
@@ -103,12 +108,32 @@ pub(crate) fn unmerged_for_resume_save(
     marks: &crate::mtimedb::BootMarks,
     report: &emerge_build::MergePassReport,
 ) -> ResumeSave {
+    let removal_anchors: std::collections::HashSet<(String, String)> = entries
+        .iter()
+        .filter_map(|e| {
+            let portage_repo::PretendOutcome::Uninstall { version } = &e.outcome else {
+                return None;
+            };
+            let pf = format!("{}-{version}", e.package);
+            crate::ebuild_merge::entry_file_is_regular(root, &e.category, &pf, "CONTENTS")
+                .then(|| e.required_by.clone())
+        })
+        .flatten()
+        .collect();
+    let still_pending = |e: &portage_repo::GraphEntry| {
+        let cp = (e.category.clone(), e.package.clone());
+        !entry_merged(root, marks, entries, e)
+            || (!report.resumed && report.postinst_failed.contains(&cp))
+    };
+    let unmerged: Vec<_> = entries
+        .iter()
+        .filter(|e| still_pending(e))
+        .filter_map(emerge_build::resume_cpv)
+        .collect();
     let kept: Vec<portage_repo::GraphEntry> = entries
         .iter()
         .filter(|e| {
-            let cp = (e.category.clone(), e.package.clone());
-            !entry_merged(root, marks, entries, e)
-                || (!report.resumed && report.postinst_failed.contains(&cp))
+            still_pending(e) || removal_anchors.contains(&(e.category.clone(), e.package.clone()))
         })
         .cloned()
         .collect();
@@ -117,7 +142,53 @@ pub(crate) fn unmerged_for_resume_save(
         boot: emerge_build::marks_in(marks, &mergelist),
         cycle_break: emerge_build::cycle_break_marks(root, &kept),
         mergelist,
+        unmerged,
     }
+}
+
+/// Merge the saved `myopts` with the current command line: the current
+/// options win (`resume_opts.update(myopts)`).
+// Portage: _emerge/actions.py, action_build
+pub(super) fn merge_resume_opts(saved: ResumeOpts, cli: &EmergeOpts<'_>) -> ResumeOpts {
+    ResumeOpts {
+        quiet: saved.quiet || cli.quiet,
+        quiet_build: cli.quiet_build.or(saved.quiet_build),
+        jobs: if cli.jobs_given {
+            Some(cli.jobs)
+        } else {
+            saved.jobs
+        },
+        keep_going: cli.keep_going.unwrap_or(saved.keep_going),
+        buildpkg: cli.buildpkg_opt.or(saved.buildpkg),
+        ..saved
+    }
+}
+
+/// Arguments of [`fill_resume_use_display`].
+struct FillResumeUseDisplayArgs<'a> {
+    repos: &'a [RepoConfig],
+    categories: &'a portage_repo::Categories,
+    config_root: &'a Path,
+    config: &'a portage_profile::Config,
+}
+
+/// Fill a resumed source entry's verbose USE display from its ebuild.
+fn fill_resume_use_display(
+    entry: &mut portage_repo::GraphEntry,
+    args: FillResumeUseDisplayArgs<'_>,
+) {
+    let portage_repo::PretendOutcome::New { version } = &entry.outcome else {
+        return;
+    };
+    let display = portage_repo::skipped_update_use_display_for(
+        portage_repo::CategoryGate::new(args.repos, args.categories, args.config_root),
+        args.config,
+        &entry.category,
+        &entry.package,
+        version,
+    );
+    entry.use_expand_display = display.clone();
+    entry.use_expand_display_p = display;
 }
 
 /// Arguments of [`run_resume`].
@@ -156,18 +227,14 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         root,
         config_root,
         config,
-        portage_tmpdir,
         skipfirst,
         pretend,
         color_opt,
-        jobs,
-        load_average,
-        shell,
-        debug,
         quiet,
         ask,
         read_news,
         opts: emerge_opts,
+        ..
     } = args;
     let color = Colorizer::new(color::resolve_havecolor(color_opt));
     let repos = match portage_repo::find_repos(config_root) {
@@ -213,11 +280,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // overrides them (`resume_opts.update(myopts)`), so a `-q` run's
     // resume stays quiet and the re-save keeps what either side set.
     // Portage: _emerge/actions.py, action_build
-    let opts = ResumeOpts {
-        quiet: saved_opts.quiet || quiet,
-        quiet_build: emerge_opts.quiet_build.or(saved_opts.quiet_build),
-        ..saved_opts
-    };
+    let opts = merge_resume_opts(saved_opts, emerge_opts);
     // The info-dir check reads the command line's own `--quiet` only:
     // Portage's `adjust_config` for a resume never reaches the settings
     // that check uses (oracle probe).
@@ -270,72 +333,165 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // The tree and the configuration may have changed since the list was
     // saved, and `--skipfirst` may have dropped a row another one needs.
     let nodeps = emerge_opts.nodeps || opts.nodeps;
-    emerge_build::revalidate_rows(
-        &emerge_build::RevalidateArgs {
+    {
+        let args = emerge_build::RevalidateArgs {
             root,
             repos: &repos,
             config,
             binary_index: &resume_bin_index,
             saved_binpkgs: &found,
             nodeps,
+            excluded: &emerge_opts.excluded,
             boot: &boot,
             cycle_break: &cycle_break,
-        },
-        &mut mergelist,
-    );
+        };
+        emerge_build::revalidate_rows(&args, &mut mergelist);
+        emerge_build::order_rows(&args, &mut mergelist);
+    }
     // Dropping the boot row keeps the mark (the definitive row still has to
     // replace the reduced build); dropping the definitive one drops it.
     boot = emerge_build::marks_in(&boot, &mergelist);
     cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
-    if mergelist.is_empty() {
-        // `--skipfirst` or the revalidation dropped every entry. Portage
-        // still re-resolves the empty list: a display run (`--pretend`, `--tree`, `--verbose`)
-        // prints the banner and then says there is nothing to resume, while
-        // a merge run prints `*** Resuming merge...`, merges nothing and
-        // re-saves the empty list.
-        // Portage: _emerge/actions.py, action_build; Scheduler.py, _calc_resume_list
-        let display = pretend || emerge_opts.tree || (emerge_opts.verbose > 0 && !quiet);
-        let notice =
-            super::gates::resolution_notice_shown(quiet || emerge_opts.debug, emerge_opts.nodeps);
-        if display {
-            if !quiet {
-                let banner = if emerge_opts.tree {
-                    "These are the packages that would be merged, in reverse order:"
-                } else {
-                    "These are the packages that would be merged, in order:"
-                };
-                println!("\n{}\n", color.c("darkgreen", banner));
-                if notice {
-                    println!("Calculating dependencies ... done!");
-                    print!("{}", super::timing_line(&color, None));
-                }
+    let ctx = ResumeContext {
+        args: &args,
+        config,
+        repos,
+        color,
+        favorites,
+        mergelist,
+        opts,
+        quiet,
+        cmdline_quiet,
+        boot,
+        cycle_break,
+        planned,
+        saved,
+        found,
+        resume_bin_index,
+        nodeps,
+    };
+    if ctx.mergelist.is_empty() {
+        return finish_empty_resume_list(&ctx);
+    }
+    let mut entries = build_resume_entries(&ctx);
+
+    // `emerge --resume --fetchonly`: fetch the saved list's sources, merge
+    // nothing; `-p` lists their URIs. The saved list stays as it is.
+    // Portage: _emerge/actions.py (`action_build`), Scheduler.py (fetchonly)
+    if emerge_opts.fetchonly {
+        return run_resume_fetchonly(&ctx, &entries);
+    }
+
+    if let Err(code) = check_resume_required_use(&ctx) {
+        return code;
+    }
+
+    // The saved list holds merge rows only, so the blocker removals are
+    // worked out again from the current tree and vdb.
+    // Portage: depgraph.py, _resume_depgraph
+    if let Err(code) = apply_resume_blocker_removals(&ctx, &mut entries) {
+        return code;
+    }
+
+    if let Some(code) = display_resume_and_save(&ctx, &entries) {
+        return code;
+    }
+
+    if let Some(code) = run_resume_merge_pass(&ctx, &entries) {
+        return code;
+    }
+
+    finish_resume_success(&ctx, &entries)
+}
+
+/// Fixed inputs and saved state of one `--resume` run.
+struct ResumeContext<'a, 'b> {
+    args: &'a RunResumeArgs<'b>,
+    config: &'a portage_profile::Config,
+    repos: Vec<RepoConfig>,
+    color: Colorizer,
+    favorites: Vec<String>,
+    mergelist: Vec<crate::mtimedb::ResumeCpv>,
+    opts: ResumeOpts,
+    quiet: bool,
+    cmdline_quiet: bool,
+    boot: crate::mtimedb::BootMarks,
+    cycle_break: crate::mtimedb::CycleBreakMarks,
+    planned: crate::mtimedb::PlannedRemovals,
+    saved: Vec<crate::mtimedb::ResumeBinpkg>,
+    found: emerge_build::SavedBinpkgs,
+    resume_bin_index: std::sync::Arc<portage_repo::BinaryIndex>,
+    nodeps: bool,
+}
+
+/// Finishes a resume whose saved list is empty after revalidation.
+fn finish_empty_resume_list(ctx: &ResumeContext<'_, '_>) -> ExitCode {
+    // `--skipfirst` or the revalidation dropped every entry. Portage
+    // still re-resolves the empty list: a display run (`--pretend`, `--tree`, `--verbose`)
+    // prints the banner and then says there is nothing to resume, while
+    // a merge run prints `*** Resuming merge...`, merges nothing and
+    // re-saves the empty list.
+    // Portage: _emerge/actions.py, action_build; Scheduler.py, _calc_resume_list
+    let display =
+        ctx.args.pretend || ctx.args.opts.tree || (ctx.args.opts.verbose > 0 && !ctx.quiet);
+    let notice = super::gates::resolution_notice_shown(
+        ctx.quiet || ctx.args.opts.debug,
+        ctx.args.opts.nodeps,
+    );
+    if display {
+        if !ctx.quiet {
+            let banner = if ctx.args.opts.tree {
+                "These are the packages that would be merged, in reverse order:"
+            } else {
+                "These are the packages that would be merged, in order:"
+            };
+            println!("\n{}\n", ctx.color.c("darkgreen", banner));
+            if notice {
+                println!("Calculating dependencies ... done!");
+                print!("{}", super::timing_line(&ctx.color, None));
             }
-            println!(
-                "{}",
-                color.c("darkgreen", "emerge: It seems we have nothing to resume...")
-            );
-            pretend_end_news_notice(pretend, &repos, root, config, &color);
-            return ExitCode::SUCCESS;
         }
-        let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
-        let _ = crate::mtimedb::write_resume_list_full(
-            root,
-            &fav_refs,
-            &mergelist,
-            &opts,
-            &boot,
-            &cycle_break,
-            &planned,
-            &saved,
+        println!(
+            "{}",
+            ctx.color
+                .c("darkgreen", "emerge: It seems we have nothing to resume...")
         );
-        if notice {
-            println!("Calculating dependencies ... done!");
-            print!("{}", super::timing_line(&color, None));
-        }
-        println!("{}", color.c("GOOD", "*** Resuming merge..."));
+        pretend_end_news_notice(
+            ctx.args.pretend,
+            &ctx.repos,
+            ctx.args.root,
+            ctx.config,
+            &ctx.color,
+        );
         return ExitCode::SUCCESS;
     }
-    let mut entries: Vec<portage_repo::GraphEntry> = mergelist
+    let fav_refs: Vec<&str> = ctx.favorites.iter().map(String::as_str).collect();
+    let _ = crate::mtimedb::write_resume_list_full(
+        ctx.args.root,
+        &fav_refs,
+        &ctx.mergelist,
+        &ctx.opts,
+        &ctx.boot,
+        &ctx.cycle_break,
+        &ctx.planned,
+        &ctx.saved,
+    );
+    if notice {
+        println!("Calculating dependencies ... done!");
+        print!("{}", super::timing_line(&ctx.color, None));
+    }
+    println!("{}", ctx.color.c("GOOD", "*** Resuming merge..."));
+    ExitCode::SUCCESS
+}
+
+/// Builds the resumed rows from the saved mergelist and applies their marks.
+fn build_resume_entries(ctx: &ResumeContext<'_, '_>) -> Vec<portage_repo::GraphEntry> {
+    let categories = ctx
+        .args
+        .pretend
+        .then(|| portage_repo::Categories::load_quiet(&ctx.repos, ctx.args.config_root));
+    let mut entries: Vec<portage_repo::GraphEntry> = ctx
+        .mergelist
         .iter()
         .map(|(kind, c, p, v)| {
             let source = match kind {
@@ -345,7 +501,8 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             // A resumed binary entry re-resolves its `::repo` from the
             // binary pool, never from the ebuild repos.
             // Portage: depgraph.py, _loadResumeCommand
-            let build = found
+            let build = ctx
+                .found
                 .get(&format!("{c}/{p}-{v}"))
                 .filter(|_| source == portage_repo::CandidateSource::Binary)
                 .and_then(|saved| saved.found.as_ref())
@@ -354,9 +511,9 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 Some(candidate.repo_name.clone())
             } else if source == portage_repo::CandidateSource::Binary {
                 emerge_build::resume_binary_repo(emerge_build::ResumeBinaryRepoArgs {
-                    local: &resume_bin_index,
-                    binrepos: &config.binrepos,
-                    root,
+                    local: ctx.resume_bin_index.as_ref(),
+                    binrepos: &ctx.config.binrepos,
+                    root: ctx.args.root,
                     category: c,
                     package: p,
                     version: v,
@@ -369,7 +526,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 package: p,
                 version: v,
                 source,
-                repos: &repos,
+                repos: &ctx.repos,
                 binary_repo: binary_repo.as_deref(),
             });
             if let Some(candidate) = build {
@@ -384,166 +541,226 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             // carries its own baked USE, so it needs nothing here.
             if source == portage_repo::CandidateSource::Ebuild {
                 entry.use_flags_display =
-                    portage_repo::candidate_use_flags_display(&repos, config, c, p, v);
-                entry.interactive = portage_repo::candidate_interactive(&repos, config, c, p, v);
+                    portage_repo::candidate_use_flags_display(&ctx.repos, ctx.config, c, p, v);
+                entry.interactive =
+                    portage_repo::candidate_interactive(&ctx.repos, ctx.config, c, p, v);
+                if let Some(categories) = &categories {
+                    fill_resume_use_display(
+                        &mut entry,
+                        FillResumeUseDisplayArgs {
+                            repos: &ctx.repos,
+                            categories,
+                            config_root: ctx.args.config_root,
+                            config: ctx.config,
+                        },
+                    );
+                }
             }
             entry
         })
         .collect();
-    emerge_build::apply_boot_marks(&mut entries, &boot);
-    emerge_build::apply_cycle_break_marks(&mut entries, &cycle_break);
+    emerge_build::apply_boot_marks(&mut entries, &ctx.boot);
+    emerge_build::apply_cycle_break_marks(&mut entries, &ctx.cycle_break);
+    entries
+}
 
-    // `emerge --resume --fetchonly`: fetch the saved list's sources, merge
-    // nothing; `-p` lists their URIs. The saved list stays as it is.
-    // Portage: _emerge/actions.py (`action_build`), Scheduler.py (fetchonly)
-    if emerge_opts.fetchonly {
-        if pretend {
-            println!(
-                "\n{}\n",
-                color.c(
-                    "darkgreen",
-                    "These are the packages that would be fetched, in order:"
-                )
-            );
-        }
-        if super::gates::resolution_notice_shown(quiet || emerge_opts.debug, emerge_opts.nodeps) {
-            println!("Calculating dependencies ... done!");
-            print!("{}", super::timing_line(&color, None));
-        }
-        println!("*** Resuming merge...");
-        return ExitCode::from(super::run_fetchonly_action(super::FetchonlyActionArgs {
-            opts: emerge_opts,
-            entries: &entries,
-            config,
-            repos: &repos,
-            root,
-            config_root,
-        }));
+/// The `--resume --fetchonly` action.
+fn run_resume_fetchonly(
+    ctx: &ResumeContext<'_, '_>,
+    entries: &[portage_repo::GraphEntry],
+) -> ExitCode {
+    if ctx.args.pretend {
+        println!(
+            "\n{}\n",
+            ctx.color.c(
+                "darkgreen",
+                "These are the packages that would be fetched, in order:"
+            )
+        );
     }
+    if super::gates::resolution_notice_shown(ctx.quiet || ctx.args.opts.debug, ctx.args.opts.nodeps)
+    {
+        println!("Calculating dependencies ... done!");
+        print!("{}", super::timing_line(&ctx.color, None));
+    }
+    println!("*** Resuming merge...");
+    ExitCode::from(super::run_fetchonly_action(super::FetchonlyActionArgs {
+        opts: ctx.args.opts,
+        entries,
+        config: ctx.config,
+        repos: &ctx.repos,
+        root: ctx.args.root,
+        config_root: ctx.args.config_root,
+    }))
+}
 
+/// Refuses a resumed list whose rows break `REQUIRED_USE`.
+fn check_resume_required_use(ctx: &ResumeContext<'_, '_>) -> Result<(), ExitCode> {
     let broken = emerge_build::rows_breaking_required_use(
         &emerge_build::RevalidateArgs {
-            root,
-            repos: &repos,
-            config,
-            binary_index: &resume_bin_index,
-            saved_binpkgs: &found,
-            nodeps,
-            boot: &boot,
-            cycle_break: &cycle_break,
+            root: ctx.args.root,
+            repos: &ctx.repos,
+            config: ctx.config,
+            binary_index: ctx.resume_bin_index.as_ref(),
+            saved_binpkgs: &ctx.found,
+            nodeps: ctx.nodeps,
+            excluded: &ctx.args.opts.excluded,
+            boot: &ctx.boot,
+            cycle_break: &ctx.cycle_break,
         },
-        &mergelist,
+        &ctx.mergelist,
     );
     if !broken.is_empty() {
         eprintln!("\n!!! Error: The resumed package list cannot be built as configured.\n");
         for line in &broken {
             eprintln!("  {line}");
         }
-        return ExitCode::from(1);
+        return Err(ExitCode::from(1));
     }
+    Ok(())
+}
 
-    // The saved list holds merge rows only, so the blocker removals are
-    // worked out again from the current tree and vdb.
-    // Portage: depgraph.py, _resume_depgraph
-    if !nodeps {
-        let seed_atoms = super::world::read_world_atoms(root).unwrap_or_default();
-        // The saved binhost builds are not in the local pool.
-        let blocker_index = resume_bin_index.with_records(
-            found
-                .values()
-                .filter_map(|saved| saved.found.as_ref())
-                .filter(|f| f.candidate.remote)
-                .map(|f| f.record.clone())
-                .collect(),
-        );
-        let pass = portage_repo::resume_blocker_removals(portage_repo::ResumeBlockerRemovalsArgs {
-            root,
-            config_root,
-            config,
-            repos: &repos,
+/// Recomputes and applies the blocker removals for the resumed rows.
+fn apply_resume_blocker_removals(
+    ctx: &ResumeContext<'_, '_>,
+    entries: &mut Vec<portage_repo::GraphEntry>,
+) -> Result<(), ExitCode> {
+    if ctx.nodeps {
+        return Ok(());
+    }
+    let seed_atoms = super::world::read_world_atoms(ctx.args.root).unwrap_or_default();
+    // The saved binhost builds are not in the local pool.
+    let blocker_index = ctx.resume_bin_index.with_records(
+        ctx.found
+            .values()
+            .filter_map(|saved| saved.found.as_ref())
+            .filter(|f| f.candidate.remote)
+            .map(|f| f.record.clone())
+            .collect(),
+    );
+    let pass = {
+        let entries_ref: &[portage_repo::GraphEntry] = entries;
+        portage_repo::resume_blocker_removals(portage_repo::ResumeBlockerRemovalsArgs {
+            root: ctx.args.root,
+            config_root: ctx.args.config_root,
+            config: ctx.config,
+            repos: &ctx.repos,
             binary_index: &blocker_index,
-            entries: &entries,
+            entries: entries_ref,
             seed_atoms: &seed_atoms,
-        });
-        let removed = pass.causes.iter().map(|c| c.cpv.clone()).collect();
-        let mut unresolved = pass.unresolved;
-        unresolved.extend(emerge_build::rows_broken_by_removals(
-            &emerge_build::RevalidateArgs {
-                root,
-                repos: &repos,
-                config,
-                binary_index: &resume_bin_index,
-                saved_binpkgs: &found,
-                nodeps,
-                boot: &boot,
-                cycle_break: &cycle_break,
-            },
-            &mergelist,
-            &removed,
-        ));
-        if !unresolved.is_empty() {
-            eprintln!(
-                "\n!!! Error: The resumed package list contains packages which cannot be \
-                 installed at the same time on the same system.\n"
-            );
-            for line in &unresolved {
-                eprintln!("  {line}");
-            }
-            return ExitCode::from(1);
+        })
+    };
+    let removed = pass.causes.iter().map(|c| c.cpv.clone()).collect();
+    let mut unresolved = pass.unresolved;
+    unresolved.extend(emerge_build::rows_broken_by_removals(
+        &emerge_build::RevalidateArgs {
+            root: ctx.args.root,
+            repos: &ctx.repos,
+            config: ctx.config,
+            binary_index: ctx.resume_bin_index.as_ref(),
+            saved_binpkgs: &ctx.found,
+            nodeps: ctx.nodeps,
+            excluded: &ctx.args.opts.excluded,
+            boot: &ctx.boot,
+            cycle_break: &ctx.cycle_break,
+        },
+        &ctx.mergelist,
+        &removed,
+    ));
+    if !unresolved.is_empty() {
+        eprintln!(
+            "\n!!! Error: The resumed package list contains packages which cannot be \
+             installed at the same time on the same system.\n"
+        );
+        for line in &unresolved {
+            eprintln!("  {line}");
         }
-        emerge_build::place_removals(&mut entries, pass.removals);
-        for line in emerge_build::planned_removals_notice(root, &planned, &pass.causes) {
-            eprintln!("{line}");
-        }
+        return Err(ExitCode::from(1));
     }
+    emerge_build::place_removals(entries, pass.removals);
+    emerge_build::attach_resumed_blockers(
+        &emerge_build::RevalidateArgs {
+            root: ctx.args.root,
+            repos: &ctx.repos,
+            config: ctx.config,
+            binary_index: ctx.resume_bin_index.as_ref(),
+            saved_binpkgs: &ctx.found,
+            nodeps: ctx.nodeps,
+            excluded: &ctx.args.opts.excluded,
+            boot: &ctx.boot,
+            cycle_break: &ctx.cycle_break,
+        },
+        entries,
+    );
+    for line in emerge_build::planned_removals_notice(ctx.args.root, &ctx.planned, &pass.causes) {
+        eprintln!("{line}");
+    }
+    Ok(())
+}
 
+/// Shows the resumed list under `--pretend` and re-saves the list to merge.
+fn display_resume_and_save(
+    ctx: &ResumeContext<'_, '_>,
+    entries: &[portage_repo::GraphEntry],
+) -> Option<ExitCode> {
     // `emerge --resume --pretend`: show the saved list and stop, merging
     // nothing and touching neither the resume list nor `world`. An entry
     // whose cpv is already installed renders `[ebuild R]` (Portage's
     // re-resolution); the rest render `[ebuild N ...]`.
     // Portage: _emerge/actions.py
-    let display_entries = resume_display_entries(root, &entries);
+    let display_entries = resume_display_entries(ctx.args.root, entries);
     if let Some(code) = resume_pretend(ResumePretendArgs {
-        pretend,
-        quiet,
-        nodeps: emerge_opts.nodeps,
-        debug: emerge_opts.debug,
+        pretend: ctx.args.pretend,
+        quiet: ctx.quiet,
+        nodeps: ctx.args.opts.nodeps,
+        debug: ctx.args.opts.debug,
+        verbose: ctx.args.opts.verbose > 0,
         entries: &display_entries,
-        root,
-        opts,
-        color,
-        repos: &repos,
-        config,
+        root: ctx.args.root,
+        opts: ctx.opts,
+        color: ctx.color,
+        repos: &ctx.repos,
+        config: ctx.config,
     }) {
-        return code;
+        return Some(code);
     }
 
     // A resumed run re-saves before merging too: this drops a
     // `--skipfirst`-skipped head and leaves exactly the tail behind if
     // this run is itself killed. A preview never touches the list.
     // Portage: Scheduler.merge, _save_resume_list
-    let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
+    let fav_refs: Vec<&str> = ctx.favorites.iter().map(String::as_str).collect();
     let _ = crate::mtimedb::write_resume_list_full(
-        root,
+        ctx.args.root,
         &fav_refs,
-        &mergelist,
-        &opts,
-        &boot,
-        &cycle_break,
-        &planned,
-        &saved,
+        &ctx.mergelist,
+        &ctx.opts,
+        &ctx.boot,
+        &ctx.cycle_break,
+        &ctx.planned,
+        &ctx.saved,
     );
 
     // Portage re-resolves the saved list (`resume_depgraph`) and then
     // `Scheduler.merge` prints the banner, ahead of the interactive-task
     // notice below.
     // Portage: _emerge/actions.py, Scheduler.py (merge, `*** Resuming merge...`)
-    if super::gates::resolution_notice_shown(quiet || emerge_opts.debug, emerge_opts.nodeps) {
+    if super::gates::resolution_notice_shown(ctx.quiet || ctx.args.opts.debug, ctx.args.opts.nodeps)
+    {
         println!("Calculating dependencies ... done!");
-        print!("{}", super::timing_line(&color, None));
+        print!("{}", super::timing_line(&ctx.color, None));
     }
-    println!("{}", color.c("GOOD", "*** Resuming merge..."));
-    let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
+    println!("{}", ctx.color.c("GOOD", "*** Resuming merge..."));
+    None
+}
+
+/// Builds the resumed merge options and runs the merge.
+fn run_resume_merge_pass(
+    ctx: &ResumeContext<'_, '_>,
+    entries: &[portage_repo::GraphEntry],
+) -> Option<ExitCode> {
+    let mut merge_options = ebuild_merge::MergeOptions::from_env(ctx.args.shell, ctx.args.debug);
+    merge_options.noconfmem |= ctx.args.opts.noconfmem;
     // Real `preinst_mask()`: config-resolved `INSTALL_MASK` + the
     // `no{man,info,doc}` `FEATURES` fold (the env read `from_env` did is
     // the `ebuild <file> merge` fallback -- override it here like the
@@ -551,66 +768,85 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     (
         merge_options.install_mask,
         merge_options.install_mask_prunes_usr_share,
-    ) = config_install_mask(config);
-    merge_options.set_resolved_features(&config_features_string(config));
+    ) = config_install_mask(ctx.config);
+    merge_options.set_resolved_features(&config_features_string(ctx.config));
     // `CONFIG_PROTECT[_MASK]` from the resolved config, as the non-resume
     // `emerge` path does.
-    merge_options.apply_config_protect(config);
+    merge_options.apply_config_protect(ctx.config);
+    merge_options.apply_collision_ignore(ctx.config);
+    merge_options.apply_package_empty_abort(ctx.config);
+    merge_options.apply_distdir(ctx.config);
     // The run-wide phase env and `package.env` vars the non-resume
     // `emerge` path resolves (see `run_wide_phase_env` there):
     // a resumed source build is a genuine build and needs the same phase
     // env -- without these a resumed `src_compile` sees `CFLAGS=""`.
     // (The per-entry resolved `USE` already flows via
     // `candidate_use_flags_display` above.)
-    merge_options.build_env = crate::emerge_build::run_wide_phase_env(config);
-    merge_options.resolved_config = Some(std::sync::Arc::new(config.clone()));
-    merge_options.package_env_vars = config.package_env_vars.clone();
+    merge_options.build_env = crate::emerge_build::run_wide_phase_env(ctx.config);
+    merge_options.resolved_config = Some(std::sync::Arc::new(ctx.config.clone()));
+    merge_options.package_env_vars = ctx.config.package_env_vars.clone();
     // The saved `myopts` replays the scope the original run used; unset
     // means Portage's `deep` default.
-    merge_options.merge_wait_scope = opts.merge_wait_scope.unwrap_or_default();
+    merge_options.merge_wait_scope = ctx.opts.merge_wait_scope.unwrap_or_default();
     // An all-source list goes through `run_source_merge`; a list with a
     // resumed binary entry goes through `run_merge_plan` instead (the
     // resume mergelist can mix both). The saved `myopts` carries no
     // `--quiet`/`--verbose`, so the display is serial unless `-j` > 1.
-    let resume_mode =
-        emerge_build::scheduler_status_mode(jobs, quiet, opts.quiet_build, entries.len(), false);
-    let (resume_mode, jobs) =
-        emerge_build::apply_interactive_tasks(resume_mode, jobs, &entries, root, &color);
-    if let Some(code) = resume_merge(ResumeMergeArgs {
-        entries: &entries,
-        repos: &repos,
-        root,
-        portage_tmpdir,
-        merge_options: &merge_options,
-        capture_log: opts.quiet_build.unwrap_or(false) || quiet,
+    let jobs = ctx.opts.jobs.unwrap_or(ctx.args.jobs);
+    let resume_mode = emerge_build::scheduler_status_mode(
         jobs,
-        load_average,
+        ctx.quiet,
+        ctx.opts.quiet_build,
+        entries.len(),
+        false,
+    );
+    let (resume_mode, jobs) = emerge_build::apply_interactive_tasks(
         resume_mode,
-        shell,
-        debug,
-        config,
-        favorites: &favorites,
-        boot: &boot,
-        planned: &planned,
-        binpkgs: &saved,
-        opts,
-        color,
-    }) {
-        return code;
-    }
+        jobs,
+        entries,
+        ctx.args.root,
+        &ctx.color,
+    );
+    resume_merge(ResumeMergeArgs {
+        entries,
+        repos: &ctx.repos,
+        root: ctx.args.root,
+        portage_tmpdir: ctx.args.portage_tmpdir,
+        merge_options: &merge_options,
+        capture_log: ctx.opts.quiet_build.unwrap_or(false) || ctx.quiet,
+        jobs,
+        load_average: ctx.args.load_average,
+        resume_mode,
+        shell: ctx.args.shell,
+        debug: ctx.args.debug,
+        config: ctx.config,
+        favorites: &ctx.favorites,
+        boot: &ctx.boot,
+        planned: &ctx.planned,
+        binpkgs: &ctx.saved,
+        buildpkg_exclude: &ctx.args.opts.buildpkg_exclude,
+        opts: ctx.opts,
+        color: ctx.color,
+    })
+}
 
-    crate::mtimedb::clear_resume_list(root);
-    let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
+/// Clears the resume list, records favorites and prints the post-merge tails.
+fn finish_resume_success(
+    ctx: &ResumeContext<'_, '_>,
+    entries: &[portage_repo::GraphEntry],
+) -> ExitCode {
+    crate::mtimedb::clear_resume_list(ctx.args.root);
+    let fav_refs: Vec<&str> = ctx.favorites.iter().map(String::as_str).collect();
     // The saved `favorites` are only world-recorded when the original run
     // would have recorded them (recorded `--oneshot`/`--onlydeps`).
     if let Err(e) = update_world_file(UpdateWorldFileArgs {
-        root,
+        root: ctx.args.root,
         target_atoms: &fav_refs,
-        entries: &entries,
+        entries,
         system_atoms: &[],
-        repos: &repos,
-        oneshot: opts.oneshot,
-        onlydeps: opts.onlydeps,
+        repos: &ctx.repos,
+        oneshot: ctx.opts.oneshot,
+        onlydeps: ctx.opts.onlydeps,
     }) {
         eprintln!("emerge: {e}");
         return ExitCode::from(1);
@@ -619,16 +855,23 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // The info-dir regen fires after a `--resume` too (the vdb changed),
     // before the preserved-libs advisory.
     // Portage: post_emerge.py, post_emerge
-    let noinfo = config_features_list(config).iter().any(|t| t == "noinfo");
-    if let Err(e) = crate::info_files::post_merge_info_update(root, &color, cmdline_quiet, noinfo) {
+    let noinfo = config_features_list(ctx.config)
+        .iter()
+        .any(|t| t == "noinfo");
+    if let Err(e) = crate::info_files::post_merge_info_update(
+        ctx.args.root,
+        &ctx.color,
+        ctx.cmdline_quiet,
+        noinfo,
+    ) {
         eprintln!("emerge: {e}");
         return ExitCode::from(1);
     }
-    crate::preserved_libs::show_preserved_libs_notice(root, &color, false, false);
+    crate::preserved_libs::show_preserved_libs_notice(ctx.args.root, &ctx.color, false, false);
     // The GLEP 42 notice prints a second time once the resumed merge
     // changed the vdb.
     // Portage: post_emerge.py, post_emerge
-    display_news_notice_if_any(&repos, root, config, &color);
+    display_news_notice_if_any(&ctx.repos, ctx.args.root, ctx.config, &ctx.color);
 
     ExitCode::SUCCESS
 }
@@ -678,6 +921,8 @@ pub(crate) struct ResumePretendArgs<'a> {
     pub(crate) nodeps: bool,
     /// `--debug`: the spinner's QUIET mode, so no resolution notice.
     pub(crate) debug: bool,
+    /// `--verbose`: show the repository, USE display and fetch size.
+    pub(crate) verbose: bool,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) root: &'a Path,
     pub(crate) opts: ResumeOpts,
@@ -693,6 +938,7 @@ pub(crate) fn resume_pretend(args: ResumePretendArgs<'_>) -> Option<ExitCode> {
         quiet,
         nodeps,
         debug,
+        verbose,
         entries,
         root,
         opts,
@@ -728,7 +974,7 @@ pub(crate) fn resume_pretend(args: ResumePretendArgs<'_>) -> Option<ExitCode> {
                 top_level_pkgs: &HashSet::new(),
                 onlydeps: false,
                 oneshot: opts.oneshot,
-                verbose: false,
+                verbose,
                 quiet,
                 alphabetical: false,
                 columns: false,
@@ -779,6 +1025,8 @@ pub(crate) struct ResumeMergeArgs<'a> {
     pub(crate) planned: &'a crate::mtimedb::PlannedRemovals,
     /// The saved binary builds, re-saved with the unmerged tail.
     pub(crate) binpkgs: &'a [crate::mtimedb::ResumeBinpkg],
+    /// `--buildpkg-exclude` from the current command line.
+    pub(crate) buildpkg_exclude: &'a [String],
     pub(crate) opts: ResumeOpts,
     pub(crate) color: Colorizer,
 }
@@ -802,9 +1050,20 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         boot,
         planned,
         binpkgs,
+        buildpkg_exclude,
         opts,
         color,
     } = args;
+    let mut package_options = package_options_from_env(
+        shell,
+        debug,
+        Some(&config_features_string(config)),
+        Some(config),
+    );
+    if let Some(header) = package_options.pkgindex_header.as_mut() {
+        portage_profile::pkgindex_header_apply_buildpkg_opt(header, opts.buildpkg);
+    }
+    let buildpkg = buildpkg_from_config(opts.buildpkg, config).then_some(&package_options);
     let merge_result = if entries
         .iter()
         .all(|e| e.source == portage_repo::CandidateSource::Ebuild)
@@ -815,21 +1074,23 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
             root,
             portage_tmpdir,
             options: merge_options,
-            keep_going: false,
-            buildpkg: None,
-            buildpkg_exclude: &[],
+            keep_going: opts.keep_going,
+            buildpkg,
+            buildpkg_exclude,
             jobs,
             load_average,
             capture_log,
             mode: resume_mode,
         })
+    } else if let Err(e) =
+        emerge_build::verify_source_manifests(emerge_build::VerifySourceManifestsArgs {
+            entries,
+            repos,
+            options: merge_options,
+        })
+    {
+        Err(emerge_build::MergePassError::from(e))
     } else {
-        let package_options = package_options_from_env(
-            shell,
-            debug,
-            Some(&config_features_string(config)),
-            Some(config),
-        );
         emerge_getbinpkg::run_merge_plan(emerge_getbinpkg::RunMergePlanArgs {
             entries,
             config,
@@ -838,9 +1099,9 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
             pkgdir: &package_options.pkgdir,
             portage_tmpdir,
             merge_options,
-            keep_going: false,
-            buildpkg: None,
-            buildpkg_exclude: &[],
+            keep_going: opts.keep_going,
+            buildpkg,
+            buildpkg_exclude,
             jobs,
             mode: resume_mode,
         })
@@ -864,16 +1125,18 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         }
         // A merge-time binpkg digest/missing-file failure already printed
         // its own tail: no `emerge:` line. The silent resume re-save above
-        // stays; Portage keeps the list resumable too.
+        // stays; Portage keeps the list resumable too. A failure the merge
+        // loop already reported adds no `emerge:` line either.
         if !crate::emerge_getbinpkg::is_binpkg_digest_failure(&e.message)
             && !crate::emerge_getbinpkg::is_binpkg_missing_failure(&e.message)
+            && !emerge_build::is_reported_failure(&e.message)
         {
             eprintln!("emerge: {}", e.message);
         }
         // The notice prints when the vdb changed (at least one resumed
         // entry landed); see `merge_failure_news_notice`.
         merge_failure_news_notice(
-            still.mergelist.len() < entries.len(),
+            still.unmerged.len() < entries.len(),
             repos,
             root,
             config,

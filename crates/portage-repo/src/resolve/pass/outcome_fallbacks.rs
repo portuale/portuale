@@ -46,9 +46,7 @@ pub(crate) fn installed_hidden_by_package_mask(
     let Some(version) = best_installed_matching(atom_root, current_atom, config) else {
         return false;
     };
-    let Some(c) =
-        crate::resolve::assemble::installed_masking_candidate(atom_root, &key.0, &key.1, &version)
-    else {
+    let Some(c) = installed_masking_candidate(atom_root, &key.0, &key.1, &version) else {
         return false;
     };
     crate::masked_deps::candidate_masking_reasons(&c, &key.0, &key.1, config)
@@ -219,20 +217,16 @@ pub(crate) fn apply_outcome_fallbacks(
     {
         outcome = PretendOutcome::AlreadyInstalled { version };
     }
-    // A top-level argument under `--update --selective` with no tree or
-    // binary candidate at all but an installed satisfier is already
-    // installed (`Total: 0`); without `--update` (or with `--selective=n`)
-    // it stays a miss (Portage wants the reinstall and fails: the S0-backed
-    // `360-gone-pv` capture).
+    // Nothing to merge for an argument whose installed version is good enough
+    // (`--update`, `--noreplace`, ...): it stays. Without those options the
+    // user asked for a merge, so the miss stands.
     // Portage: depgraph.py, select_files argument handling.
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
         && owner.is_none()
         && depth == 0
         && !from_disjunction
-        && ctx.update
         && ctx.selective
         && !ctx.empty
-        && !cp_has_tree_or_binary_candidate(ctx.gate(), &ctx.local_binpkg, &key.0, &key.1)
         && let Some(version) = best_installed_matching(atom_root, current_atom, config)
             .filter(|v| !installed_version_masked(&bp.masked_negatives_for(key), &key.0, &key.1, v))
     {
@@ -292,10 +286,29 @@ pub(crate) fn apply_outcome_fallbacks(
     // Each root has its own replace set.
     let replaces = |version: &str| {
         if item_targets_running_root {
-            bp.replaces_running(atom_root, key, version)
-        } else {
-            bp.replaces_installed(atom_root, key, version)
+            return bp.replaces_running(atom_root, key, version);
         }
+        if bp.replaces_installed(atom_root, key, version) {
+            return true;
+        }
+        // A replacement ebuild at the same version in another slot (a SLOT
+        // move without a new version): the replace set names the ebuild's
+        // slot, not the installed one.
+        // Portage: depgraph.py, _replace_installed_atom
+        if !bp.slot_operator_replace_installed.contains(key) {
+            return false;
+        }
+        let Some(slots) = bp.slot_operator_replace_slots.get(key) else {
+            return false;
+        };
+        ctx.gate().repo_candidates(&key.0, &key.1).is_ok_and(|cs| {
+            cs.iter().any(|c| {
+                c.source == CandidateSource::Ebuild
+                    && c.version == version
+                    && slots.contains(&c.slot)
+                    && is_visible(c, &key.0, &key.1, config)
+            })
+        })
     };
     // A rebuilt package selected like an argument may come back as a plain
     // reinstall of the best version: it is still the slot-operator rebuild.

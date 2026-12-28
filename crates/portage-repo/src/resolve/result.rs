@@ -17,20 +17,6 @@ pub struct ChangedDepsReportEntry {
     pub repo_name: String,
 }
 
-/// One installed package `package.mask` hides in the tree yet the resolve keeps
-/// (Portage ignores visibility when every match is masked): an entry of the
-/// `!!! The following installed packages are masked:` block. `mask_entry` is the
-/// stacked `package.mask` entry whose file and comment the block prints.
-// Portage: depgraph.py, display_problems (_masked_installed); show_masked_packages
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledMaskedEntry {
-    pub category: String,
-    pub package: String,
-    pub version: String,
-    pub repo_name: String,
-    pub mask_entry: Option<String>,
-}
-
 /// One restart cause counted during a failed backtracking search:
 /// `(root, category, package, description)` repeated `count` times.
 // Portage: depgraph.py, _backtrack_restart_causes
@@ -339,6 +325,9 @@ pub struct GraphResult {
     /// keeps where it is for an installed consumer that cannot follow; the
     /// skip block adds the one action the user has (unmerge the consumer).
     pub pin_holds: Vec<(String, String)>,
+    /// The plan leaves an installed package without a dependency it had. Only
+    /// a walk without the required sets may say so; the next one mends it.
+    pub breaks_installed: bool,
     /// The installed packages (`cat/pkg-ver`) a depclean keeps that an unresolved
     /// blocker would leave unmet. The plan is refused by the block rows already;
     /// this only tells the older-owner retry that the block matters.
@@ -355,11 +344,8 @@ pub struct GraphResult {
     /// counts them in `Conflict:`, and fails the run (Portage's n1b/n6b shape).
     pub orphan_blockers: Vec<OrphanBlocker>,
     pub changed_deps_report: Vec<ChangedDepsReportEntry>,
-    /// Kept installed packages `package.mask` hides in the tree (see
-    /// [`InstalledMaskedEntry`]); `display_problems` prints them after the
-    /// changed-deps report. Scope: the `package.mask` reason only.
-    // Portage: depgraph.py, display_problems
-    pub installed_masked: Vec<InstalledMaskedEntry>,
+    /// Masks that did not stop the plan but the user should know of.
+    pub mask_notices: MaskNotices,
     /// Packages merged before one of their runtime dependencies to break a
     /// cycle, sorted by package CPV; each `requires` list is sorted.
     // Portage: depgraph.py, _find_ignored_runtime_deps; _show_ignored_runtime_deps
@@ -373,11 +359,9 @@ pub struct GraphResult {
     /// circular dependency, one per masked package (highest per slot).
     // Portage: depgraph.py, _show_missed_update_circular_dep
     pub circular_dependency_skips: Vec<CircularDependencySkip>,
-    /// Binaries the `--binpkg-respect-user-patches` filter dropped for cps
-    /// that merge (ebuild or binary): the success-path ignored-binaries
-    /// block. Empty unless a binary pool was consulted.
-    // Portage: depgraph.py, _show_ignored_binaries_user_patches
-    pub ignored_user_patch_binaries: Vec<IgnoredUserPatchBinary>,
+    /// Binaries of the versions the plan builds from source, and why each is not
+    /// used. Empty unless binary packages were asked for.
+    pub ignored_binaries: Vec<IgnoredBinary>,
     /// `--buildpkgonly`: `true` when some entry that would newly merge has a
     /// `required_by` owner that would *also* newly merge. Portage only ever builds a
     /// binary without merging it, so every dependency of a to-be-built package must

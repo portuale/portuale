@@ -29,6 +29,12 @@ pub(crate) fn is_postinst_failure(err: &str) -> bool {
     err.contains(": postinst failed (") && !err.contains('\n')
 }
 
+/// Whether `err` comes from the merge half of an entry: the package was built,
+/// and installing it failed.
+pub(crate) fn is_install_failure(err: &str) -> bool {
+    is_postinst_failure(err) || (is_phase_failure(err) && err.contains("merge failed ("))
+}
+
 /// The error of one entry whose `pkg_postinst` exited `status` after an
 /// otherwise successful merge: files and the vdb entry are live (the
 /// `_postinst_failure` rule), so the loops print `>>> Completed`, skip the
@@ -140,6 +146,7 @@ pub(crate) fn source_paths_for(
 enum ElogItem {
     Failed {
         cpv: String,
+        cpv_slot: String,
         t_dir: PathBuf,
         log: PathBuf,
     },
@@ -155,7 +162,6 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
-    removal_failed: bool,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -254,6 +260,22 @@ pub(crate) fn failed_pkg_label(entry: &GraphEntry, cpv_slot: &str, root: &Path) 
     )
 }
 
+/// ` (cpv:slot/sub::repo, installed in 'root/' scheduled for uninstall)`,
+/// one failed removal.
+// Portage: _emerge/Package.py, Package.__str__
+pub(crate) fn failed_uninstall_label(entry: &GraphEntry, version: &str, root: &Path) -> String {
+    let where_installed = if root == Path::new("/") {
+        String::new()
+    } else {
+        format!(" in '{}'", portage_repo::root_with_trailing_slash(root))
+    };
+    format!(
+        " ({}::{}, installed{where_installed} scheduled for uninstall)",
+        entry_cpv_slot(entry, version),
+        entry_repo(entry)
+    )
+}
+
 /// The `cat/pkg-ver:slot/sub` identity for a failure label: a `Binary`
 /// entry whose index carried `BUILD_ID` shows `<cpv>-<build_id>`, like
 /// the merge-list rows do.
@@ -308,12 +330,11 @@ pub(crate) fn print_failed_pkgs_summary(
 }
 
 impl Ledger {
-    /// One failed `entry`: prints the `Failed to emerge` block when it is a source
-    /// phase failure (or the `Failed to install` block for a postinst failure
-    /// whose merge landed), keeps its summary row and its elog for the end of
-    /// the run. A failed removal is only named here, and fails the run.
-    /// Returns whether the failure is fully reported (no `emerge:` line
-    /// wanted).
+    /// One failed `entry`: prints the `Failed to emerge` block for a source build
+    /// and `Failed to install` for a failure while installing, keeps its summary row and its elog for the end of
+    /// the run. A failed removal is named and gets its summary row; either
+    /// fails the run. Returns whether the failure is fully reported (no
+    /// `emerge:` line wanted).
     pub(crate) fn failed(
         &mut self,
         report: &FailReport<'_>,
@@ -325,7 +346,8 @@ impl Ledger {
                 "!!! Failed to unmerge {}/{}-{version}: {err}",
                 entry.category, entry.package
             );
-            self.removal_failed = true;
+            self.rows
+                .push(failed_uninstall_label(entry, version, report.root));
             return true;
         }
         let Some(version) = entry_version(entry) else {
@@ -333,33 +355,28 @@ impl Ledger {
         };
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let cpv_slot = label_cpv_slot(entry, version);
+        let elog_slot = entry_cpv_slot(entry, version);
         let color = progress_color();
         let paths = (report.source_paths)(entry);
         let mut label = failed_pkg_label(entry, &cpv_slot, report.root);
         let mut reported = false;
+        let installing = is_install_failure(err);
         if let Some(paths) = &paths
-            && is_postinst_failure(err)
+            && (installing || (entry.source != CandidateSource::Binary && is_phase_failure(err)))
         {
-            // The merge landed (`>>> Completed` already printed by the
-            // caller, like `PackageMerge._install_exit`): report the
-            // install-phase failure, never the build-phase one. The summary
-            // row carries no `(postinst failed)` suffix on this path (that
-            // suffix is the returncode-OK binary-merge arm, which never
-            // reaches here).
-            // Portage: Scheduler.py, _failed_pkg_msg / _do_merge_exit
-            let msg = crate::emerge_getbinpkg::failed_install_pkg_msg(
-                &cpv,
-                report.root,
-                Some(&paths.log),
-            );
-            print!(
-                "{}",
-                if report.background {
-                    msg.trim_start_matches('\n').replace("\n\n", "\n")
-                } else {
-                    msg
-                }
-            );
+            // A binary that fails earlier keeps its own message.
+            // Portage: Scheduler.py, _failed_pkg_msg
+            let message = if installing {
+                crate::emerge_getbinpkg::failed_install_pkg_msg
+            } else {
+                crate::emerge_getbinpkg::failed_pkg_msg
+            }(&cpv, report.root, Some(&paths.log));
+            // Only the foreground output starts with a blank line.
+            if report.background {
+                print!("{}", message.trim_start_matches('\n').replace("\n\n", "\n"));
+            } else {
+                print!("{message}");
+            }
             label.push_str(&format!(
                 ", Log file:\n{}  '{}'",
                 color.c("BAD", " * "),
@@ -367,39 +384,7 @@ impl Ledger {
             ));
             self.elog.push(ElogItem::Failed {
                 cpv,
-                t_dir: paths.t_dir.clone(),
-                log: paths.log.clone(),
-            });
-            self.reported = true;
-            self.rows.push(label);
-            return true;
-        }
-        if let Some(paths) = &paths
-            && entry.source != CandidateSource::Binary
-            && is_phase_failure(err)
-        {
-            // Source entries only: a binary entry's non-postinst merge
-            // error (`binpkg merge failed`, digest/missing sentinels) keeps
-            // its own tail below -- the `Failed to emerge` block and its
-            // unconditional `, Log file:` suffix are the source
-            // build-phase shape, un-oracled for binary merges.
-            let msg = crate::emerge_getbinpkg::failed_pkg_msg(&cpv, report.root, Some(&paths.log));
-            // `_status_msg` writes a leading blank line only in the foreground.
-            print!(
-                "{}",
-                if report.background {
-                    msg.trim_start_matches('\n').replace("\n\n", "\n")
-                } else {
-                    msg
-                }
-            );
-            label.push_str(&format!(
-                ", Log file:\n{}  '{}'",
-                color.c("BAD", " * "),
-                paths.log.display()
-            ));
-            self.elog.push(ElogItem::Failed {
-                cpv,
+                cpv_slot: elog_slot,
                 t_dir: paths.t_dir.clone(),
                 log: paths.log.clone(),
             });
@@ -531,13 +516,17 @@ impl Ledger {
         let root = report.root.display().to_string();
         for item in std::mem::take(&mut self.elog) {
             match item {
-                ElogItem::Failed { cpv, t_dir, .. } => {
+                ElogItem::Failed {
+                    cpv,
+                    cpv_slot,
+                    t_dir,
+                    ..
+                } => {
                     crate::elog::process_batch(crate::elog::ProcessBatchArgs {
                         logdir: &crate::elog::logdir(report.root),
                         root_display: &root,
-                        items: &[(cpv, t_dir)],
+                        items: &[crate::elog::ElogTarget::new(cpv, t_dir, Some(cpv_slot))],
                         phases: None,
-                        color: &color,
                         split_elog: report
                             .features
                             .split_whitespace()
@@ -556,18 +545,21 @@ impl Ledger {
                             text,
                         })
                         .collect();
-                    crate::elog::echo_summary(
-                        &[crate::elog::ElogPackage {
-                            cpv,
-                            root: root.clone(),
-                            logfile: None,
-                            messages,
-                        }],
-                        &color,
-                    );
+                    crate::elog::queue_echo_package(crate::elog::ElogPackage {
+                        cpv,
+                        root: root.clone(),
+                        logfile: None,
+                        messages,
+                    });
                 }
             }
         }
+        crate::elog::flush_echo_summary(&color);
+    }
+
+    /// Whether any failure row is recorded.
+    pub(crate) fn has_failures(&self) -> bool {
+        !self.rows.is_empty()
     }
 
     /// The stderr list of failed packages; the error to return when anything failed
@@ -579,10 +571,7 @@ impl Ledger {
         first_error: Option<String>,
     ) -> Result<(), String> {
         if self.rows.is_empty() {
-            // A failed removal has no summary row but still fails the run.
-            if self.removal_failed {
-                return Err(REPORTED_FAILURE.to_string());
-            }
+            crate::elog::flush_echo_summary(&progress_color());
             return Ok(());
         }
         self.show_lone_failure_log(report);
@@ -740,14 +729,6 @@ mod tests {
 
     fn label_entry(source: CandidateSource, build_id: Option<&str>) -> GraphEntry {
         GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
-            category: "dev-util".into(),
-            package: "f459-postinstfail".into(),
-            outcome: PretendOutcome::New {
-                version: "1".into(),
-            },
             blockers: vec![],
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
@@ -756,25 +737,16 @@ mod tests {
             use_flags_display: vec![],
             use_expand_display: vec![],
             use_expand_display_p: vec![],
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
             required_by: vec![],
             source,
-            provenance: Default::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
             build_id: build_id.map(str::to_string),
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
+            ..GraphEntry::bare(
+                "dev-util".into(),
+                "f459-postinstfail".into(),
+                PretendOutcome::New {
+                    version: "1".into(),
+                },
+            )
         }
     }
 
@@ -824,6 +796,28 @@ mod tests {
         assert!(
             text.join(" ").contains("for /var/tmp/b423/root/ dropped"),
             "dropped notice without trailing slash: {text:?}"
+        );
+    }
+
+    #[test]
+    fn failed_uninstall_label_matches_portages_uninstall_row() {
+        // Portage `Package.__str__`: an installed operation=uninstall row
+        // shows `installed in '<ROOT>/' scheduled for uninstall`; ROOT `/`
+        // omits the `in '...'` part.
+        let mut entry = label_entry(CandidateSource::Ebuild, None);
+        entry.outcome = PretendOutcome::Uninstall {
+            version: "1".into(),
+        };
+        entry.slot = Some("0".into());
+        entry.sub_slot = Some("0".into());
+        entry.repo_name = Some("testrepo".into());
+        assert_eq!(
+            failed_uninstall_label(&entry, "1", Path::new("/var/tmp/b423/root")),
+            " (dev-util/f459-postinstfail-1:0/0::testrepo, installed in '/var/tmp/b423/root/' scheduled for uninstall)"
+        );
+        assert_eq!(
+            failed_uninstall_label(&entry, "1", Path::new("/")),
+            " (dev-util/f459-postinstfail-1:0/0::testrepo, installed scheduled for uninstall)"
         );
     }
 

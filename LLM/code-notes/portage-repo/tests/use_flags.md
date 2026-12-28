@@ -50,8 +50,11 @@ Effective-USE layer-precedence, stable-flag and memo tests.
 ## fn effective_use_flags_skips_stable_force_and_mask_when_not_stable
 - Replacing "~amd64" with its own already-"~"-prefixed form changes nothing, so the candidate stays visible either way and `is_stable` is false.
 
-## fn specificity_ordered_flags_processes_entries_in_source_order
-- This is Portage's `stack_lists(incremental=True)` over `[src0, src1]`, and the `targets/*` un-mask pattern (a broad child `cat/pkg -flag` overriding a narrow parent `>=cat/pkg-N flag`).
+## fn specificity_ordered_flags_puts_the_more_specific_atom_last
+- Entries are stable-sorted ascending by `atom_specificity` before application: the more specific atom wins whatever its line, and equal-specificity atoms keep line order (the later line wins).
+
+## fn effective_use_flags_orders_package_use_and_package_env_by_specificity
+- User `package.use` and `package.env` USE walks both put the more specific atom last whatever its line; equal-specificity atoms keep line order (the later line wins).
 
 ## fn resolved_use_mask_interleaves_per_level_across_sources
 - Portage's `getUseMask` per-level interleave: level 0's `package.use.mask` masks `xmc` for the candidate, a *later* level's *global* `use.mask` un-masks it with `-xmc`. The flat union (global stack {} union per-package {xmc}) would keep it masked; the interleave must not.

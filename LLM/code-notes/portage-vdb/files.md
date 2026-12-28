@@ -41,7 +41,7 @@
 ## fn entries / category_entries
 - Portage `vardbapi._excluded_dirs`.
 
-## fn category_entries (d_type filter)
+## fn subdirs (d_type filter)
 - The `path().is_dir()` fallback keeps exact semantics for symlinked entries and `DT_UNKNOWN` filesystems.
 
 ## fn read_file
@@ -49,6 +49,7 @@
 
 ## fn read_file_all
 - Moved from `needed_elf::read_all_needed_entries`: the same walk and the same order of `open`s. Today's `read_to_string(..).unwrap_or_default()` is why an unreadable file is `None`.
+- An unlistable VDB or category directory is an error (it was an empty or shorter list): callers use the result to decide which files and libraries nobody else needs. Only an absent directory is empty.
 
 ## fn entry_image
 - Sorted by name like `list_files`; a sub-directory is not part of an entry and is skipped. Directory `stat`ed first; reads do not change its mtime. Stamp judged by the reader rule (`parse_metadata_text` + dir-mtime equality).
@@ -58,7 +59,7 @@
 - Only the small `metadata` file is read, to judge its stamp.
 
 ## fn owners
-- Moved from `ebuild_merge::find_owners` (its directory walk plus the per-entry `installed_contents_files`). Keeps the `statx` that `resolve_vdb_entry` tests the entry with before the read.
+- Moved from `ebuild_merge::find_owners` (its directory walk plus the per-entry `installed_contents_files`).
 
 ## fn open_vdb_dir
 - N12: the remote `server:<path>` shadow and its `pull_dir` copy. D4-store behaviour changed across S1.2/S1.7.
@@ -87,3 +88,6 @@
 
 ## fn owner_wanted
 - For `owners` on every backend (S8.2; the `files` scan since #314): each distinct normal form (one leading `/` stripped, as [`claim_paths`] compares) of `paths`, with the first input path that has it, which is the one `claim_paths` reports.
+
+## fn subdirs
+#1446: a missing directory is empty, one that cannot be listed is an error. Every listing of the backend goes through it; before, a damaged category read as not installed.

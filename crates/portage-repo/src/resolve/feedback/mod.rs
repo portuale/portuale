@@ -7,12 +7,15 @@ use std::ops::ControlFlow;
 mod autounmask;
 mod circular_dead_end;
 mod co_upgrade;
+mod merge_needs;
 mod missing_dep;
 mod missing_dep_similar;
 mod no_leaf_restart;
+mod pin_hold;
 mod rebuild_if_restart;
 mod removal_orphans;
 mod reverse_dep_pins;
+mod running_plan;
 mod running_root;
 mod slot_conflict_abi;
 pub(super) mod slot_conflict_backtrack;
@@ -22,14 +25,19 @@ mod unsatisfied_dead_end;
 pub(crate) use autounmask::*;
 pub(crate) use circular_dead_end::*;
 pub(crate) use co_upgrade::{
-    Followers, HolderRouteArgs, WithheldProvider, co_upgrade_request, drop_menu_rows,
-    hold_is_clean, hold_refusal, holder_has_route, holder_routes, pin_hold_request, provider_atoms,
-    recorded_runtime, request_updates, tree_follow_atoms, tree_route_atoms,
+    Followers, HolderRouteArgs, Route, WithheldProvider, co_upgrade_request, drop_menu_rows,
+    holder_has_route, holder_routes, provider_atoms, recorded_runtime, request_updates,
+    tree_follow_atoms, tree_route_atoms,
 };
 pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
+pub(crate) use merge_needs::unmet_merge;
 pub(crate) use missing_dep::*;
 pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;
+pub(crate) use pin_hold::{
+    PinHold, breaks_installed, costs_nothing, hold_is_clean, hold_refusal, no_sound_plan,
+    note_orphaned, unrebuildable,
+};
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{
     Orphan, PlanRemovals, RemovalOrphans, blocker_refusal, installed_blockers, kept_by_depclean,
@@ -37,10 +45,11 @@ pub use removal_orphans::{
 };
 pub(crate) use removal_orphans::{
     RemovalOrphansArgs, alternative_owner_plan_ok, alternative_owner_request, blocked_orphans,
-    insert_orphan_removals, older_owner_plan_ok, older_owner_request, orphans_refusal,
+    insert_orphan_removals, kept_at_end, older_owner_plan_ok, older_owner_request, orphans_refusal,
     removal_orphans, removal_owners,
 };
 pub(crate) use reverse_dep_pins::*;
+pub(crate) use running_plan::{mend_running_root, running_refusal};
 pub(crate) use running_root::*;
 pub(crate) use slot_conflict_abi::*;
 pub(crate) use slot_conflict_backtrack::*;

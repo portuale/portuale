@@ -140,11 +140,14 @@ pub(crate) fn validate_and_early_actions(
     }
 
     // `config`, `metadata` and `regen` only ever do real work, so a dry run
-    // is meaningless: they reject `--pretend` outright. (`--config` keeps
-    // ignoring `--pretend` for compatibility instead.)
-    // Portage: _emerge/actions.py, action dispatch
+    // is meaningless: they reject `--pretend` outright.
+    // Portage: _emerge/actions.py, run_action
     if pretend {
-        for (flag, name) in [(regen_action, "regen"), (metadata_action, "metadata")] {
+        for (flag, name) in [
+            (config_action, "config"),
+            (metadata_action, "metadata"),
+            (regen_action, "regen"),
+        ] {
             if flag {
                 eprintln!("emerge: The '{name}' action does not support '--pretend'.");
                 return Some(ExitCode::from(1));

@@ -118,16 +118,14 @@ impl Db {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sestante-db-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d.join("db")
+    fn scratch(name: &str) -> portage_util::TempDir {
+        portage_util::TempDir::new(&format!("sestante-db-{name}"))
     }
 
     #[test]
     fn round_trips_sorted_and_atomic() {
-        let path = scratch("round-trip");
+        let dir = scratch("round-trip");
+        let path = dir.join("db");
         let mut db = Db::open(&path, false).unwrap();
         db.set("b", "2");
         db.set("a", "1");
@@ -150,7 +148,8 @@ mod tests {
 
     #[test]
     fn refuses_tabs_and_newlines() {
-        let path = scratch("tabs");
+        let dir = scratch("tabs");
+        let path = dir.join("db");
         let mut db = Db::open(&path, false).unwrap();
         db.set("a\tb", "1");
         assert!(db.commit().is_err());
@@ -162,7 +161,8 @@ mod tests {
 
     #[test]
     fn dry_run_never_writes() {
-        let path = scratch("dry");
+        let dir = scratch("dry");
+        let path = dir.join("db");
         let mut db = Db::open(&path, true).unwrap();
         db.set("a", "1");
         db.commit().unwrap();
@@ -171,7 +171,8 @@ mod tests {
 
     #[test]
     fn refuses_a_foreign_file() {
-        let path = scratch("foreign");
+        let dir = scratch("foreign");
+        let path = dir.join("db");
         fs::write(&path, b"\x00\x01other\n").unwrap();
         let err = Db::open(&path, false).err().unwrap();
         assert!(err.contains("not a sestante emirrordist database"), "{err}");

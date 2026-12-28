@@ -27,6 +27,8 @@ pub(crate) fn step_slot_operator_probe(
                 excluded: ctx.excluded,
                 config,
                 gate: ctx.gate(),
+                local_binpkg: (ctx.usepkg || ctx.usepkgonly).then_some(ctx.local_binpkg.as_ref()),
+                usepkgonly: ctx.usepkgonly,
             });
         // A non-installed built (binary) parent is masked, not seeded; filed
         // through the shared helper with the missing-dep trigger arm. Builds of

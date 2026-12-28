@@ -58,7 +58,8 @@ pub(crate) fn constraint_withheld_updates(
         let settled = entries.iter().find_map(|e| {
             if (e.category.clone(), e.package.clone()) == pin.cp {
                 match &e.outcome {
-                    PretendOutcome::AlreadyInstalled { version } => Some(version.clone()),
+                    PretendOutcome::AlreadyInstalled { version }
+                    | PretendOutcome::Reinstall { version, .. } => Some(version.clone()),
                     _ => None,
                 }
             } else {
@@ -111,6 +112,8 @@ pub(crate) fn constraint_withheld_updates(
                                 package: &pin.cp.1,
                                 eapi: &cand.eapi,
                                 masked_use: &cand.masked_use,
+                                restrict: &cand.restrict,
+                                properties: &cand.properties,
                             });
                             let declared: HashSet<String> = cand
                                 .iuse

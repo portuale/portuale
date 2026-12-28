@@ -44,76 +44,15 @@ pub(crate) fn solve_pass_slot_conflicts(
                     state.entries.remove(idx);
                     continue;
                 }
-                // An installed keeper becomes AlreadyInstalled (no row); a merge
-                // keeper stays New. Slot data comes from the vdb or the tree.
-                let vdb_hit = installed_candidates(ctx.root, c, p)
-                    .into_iter()
-                    .find(|(v, _, _)| v == k);
-                let (slot, sub_slot, repo) = match &vdb_hit {
-                    Some((_, s, ss)) => {
-                        let repo = installed_pkg_repo(ctx.root, c, p, k);
-                        (s.clone(), ss.clone(), repo)
-                    }
-                    None => {
-                        let (sub, repo, slot) = slot_conflict_meta(ctx.gate(), c, p, k);
-                        (slot, sub, repo)
-                    }
-                };
-                let entry = &mut state.entries[idx];
-                entry.slot = Some(slot);
-                entry.sub_slot = Some(sub_slot);
-                entry.repo_name = Some(repo);
-                // Per-flag `(flag, enabled)` pairs: vdb record for an installed
-                // keeper, tree candidate + effective USE for a merge keeper.
-                if vdb_hit.is_some() {
-                    let (iuse, use_flags) = installed_pkg_iuse_and_use(ctx.root, c, p, k);
-                    entry.use_flags_display = iuse
-                        .into_iter()
-                        .map(|f| {
-                            let on = use_flags.contains(&f);
-                            (f, on)
-                        })
-                        .collect();
-                    entry.outcome = PretendOutcome::AlreadyInstalled { version: k.clone() };
-                } else {
-                    let (declared, enabled) = slot_conflict_flag_sets(ctx.gate(), config, c, p, k);
-                    entry.use_flags_display = declared
-                        .into_iter()
-                        .map(|f| {
-                            let on = enabled.contains(&f);
-                            (f, on)
-                        })
-                        .collect();
-                    // A slot that already holds a version is an update or a
-                    // downgrade of it, never `New`.
-                    // Portage: depgraph.py, _get_installed_best (slot_atom match)
-                    let held = installed_candidates(ctx.root, c, p)
-                        .into_iter()
-                        .filter(|(_, s, _)| Some(s) == entry.slot.as_ref())
-                        .map(|(v, _, _)| v)
-                        .max_by(|a, b| vercmp_ordering(a, b));
-                    entry.outcome = match held {
-                        Some(from) if vercmp_ordering(k, &from) == Ordering::Less => {
-                            PretendOutcome::Downgrade {
-                                from,
-                                to: k.clone(),
-                            }
-                        }
-                        Some(from) => PretendOutcome::Upgrade {
-                            from,
-                            to: k.clone(),
-                        },
-                        None => PretendOutcome::New { version: k.clone() },
-                    };
-                }
+                repoint_entry(&mut state.entries[idx], ctx, config, k);
             }
             state.slot_conflicts = solved.surviving;
             state.skipped_updates.extend(solved.skipped);
         }
-        // A repointed keeper was never walked, so nothing checked its
-        // dependencies against the plan either.
+        // A repointed keeper was never walked, so what it needs may be missing
+        // from the plan or refused by it.
         for (c, p, removed, keeper) in &solved.removed {
-            if !keeper.is_empty() && keeper_contradicts_plan(state, ctx, config, (c, p, keeper)) {
+            if !keeper.is_empty() && keeper_lacks_something(state, ctx, config, (c, p, keeper)) {
                 state
                     .keeper_needs_walk
                     .push((c.clone(), p.clone(), removed.clone()));
@@ -144,11 +83,24 @@ pub(crate) fn solve_pass_slot_conflicts(
                 continue;
             };
             let (_declared, enabled) = slot_conflict_flag_sets(ctx.gate(), config, c, p, k);
+            // Repoint the kept version's own dependency edges; the removed
+            // instance's deps are not the keeper's.
+            refresh_repointed_keeper_deps(RefreshKeeperDepsArgs {
+                state,
+                ctx,
+                category: c,
+                package: p,
+                version: k,
+                meta: &meta,
+                enabled: &enabled,
+            });
             let owner_key = (c.clone(), p.clone());
             for dep_key in ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"] {
                 let Some(dep_str) = meta.get(dep_key) else {
                     continue;
                 };
+                let running =
+                    ctx.cross_root().is_some() && !matches!(dep_key, "RDEPEND" | "PDEPEND");
                 let toks: Vec<String> = dep_str.split_whitespace().map(String::from).collect();
                 let Ok(flat) = portage_use_reduce::use_reduce_flat(
                     &toks,
@@ -168,6 +120,7 @@ pub(crate) fn solve_pass_slot_conflicts(
                             pb.owner_key == owner_key
                                 && pb.owner_version == *k
                                 && pb.atom_str == tok
+                                && pb.running == running
                         });
                         if !duplicate {
                             state.pending_blockers.push(PendingBlocker {
@@ -176,6 +129,7 @@ pub(crate) fn solve_pass_slot_conflicts(
                                 buildtime: dep_key == "DEPEND" || dep_key == "BDEPEND",
                                 target_category: dep_atom.category,
                                 target_package: dep_atom.package,
+                                running,
                                 owner_key: owner_key.clone(),
                                 owner_version: k.clone(),
                                 owner_merging: true,
@@ -189,17 +143,66 @@ pub(crate) fn solve_pass_slot_conflicts(
     }
 }
 
-/// Whether a merge keeper has a dependency, outside `||` groups, on a package
-/// the plan merges at a version it rejects.
-fn keeper_contradicts_plan(
+/// The values [`refresh_repointed_keeper_deps`] reads from its caller.
+struct RefreshKeeperDepsArgs<'a> {
+    state: &'a mut PassState,
+    ctx: &'a ResolveCtx<'a>,
+    category: &'a str,
+    package: &'a str,
+    version: &'a str,
+    meta: &'a std::sync::Arc<HashMap<String, String>>,
+    enabled: &'a HashSet<String>,
+}
+
+/// Replace a repointed merge entry's dependency edges with its own metadata's.
+fn refresh_repointed_keeper_deps(args: RefreshKeeperDepsArgs<'_>) {
+    let RefreshKeeperDepsArgs {
+        state,
+        ctx,
+        category,
+        package,
+        version,
+        meta,
+        enabled,
+    } = args;
+    let Some(idx) = state.entries.iter().position(|e| {
+        e.category == category
+            && e.package == package
+            && merge_bound_version(&e.outcome).map(String::as_str) == Some(version)
+    }) else {
+        return;
+    };
+    let order_keys: &[&str] = if state.entries[idx].targets_running_root {
+        &["DEPEND", "BDEPEND", "RDEPEND", "IDEPEND", "PDEPEND"]
+    } else {
+        &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
+    };
+    let deps = merge_order::dep_edges_from_metadata(meta, enabled, order_keys, false);
+    state.entries[idx].deps = deps;
+    let running = state.entries[idx].targets_running_root;
+    crate::mark_cross_edges(
+        &mut state.entries[idx].deps,
+        ctx.cross_root().is_some(),
+        running,
+    );
+    state.entries[idx].dep_input = Some(std::sync::Arc::new(DepInput {
+        metadata: meta.clone(),
+        use_flags: enabled.clone(),
+    }));
+}
+
+/// Whether a merge keeper has a dependency that neither the plan nor an
+/// installed package the plan leaves alone satisfies.
+fn keeper_lacks_something(
     state: &PassState,
     ctx: &ResolveCtx<'_>,
     config: &Config,
     (category, package, version): (&str, &str, &str),
 ) -> bool {
-    if installed_candidates(ctx.root, category, package)
-        .iter()
-        .any(|(v, _, _)| v == version)
+    if ctx.nodeps
+        || installed_candidates(ctx.root, category, package)
+            .iter()
+            .any(|(v, _, _)| v == version)
     {
         return false;
     }
@@ -217,46 +220,113 @@ fn keeper_contradicts_plan(
     };
     let (_declared, enabled) =
         slot_conflict_flag_sets(ctx.gate(), config, category, package, version);
-    ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"]
-        .iter()
+    // With two roots the build dependencies are not this root's.
+    let keys: &[&str] = if ctx.cross_root().is_some() {
+        &["RDEPEND", "PDEPEND"]
+    } else {
+        &["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"]
+    };
+    keys.iter()
         .filter_map(|key| meta.get(*key))
         .filter_map(|text| {
             let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
             crate::resolve::cycle_report::reduced_dep_tree(&tokens, &enabled)
         })
-        .any(|tree| tree.iter().any(|node| plan_rejects(state, node)))
+        .any(|tree| !tree.iter().all(|node| is_met(node, state, ctx, config)))
 }
 
-fn plan_rejects(state: &PassState, node: &DepTree) -> bool {
+fn is_met(node: &DepTree, state: &PassState, ctx: &ResolveCtx<'_>, config: &Config) -> bool {
     match node {
-        DepTree::Atom(text) => parse_dep_atom(text, "keeper_walk").is_some_and(|atom| {
-            atom.blocker == portage_dep::Blocker::None
-                && state.entries.iter().any(|e| {
-                    let (Some(version), Some(slot)) =
-                        (merge_bound_version(&e.outcome), e.slot.as_deref())
-                    else {
-                        return false;
-                    };
-                    // Only the slot the atom asks for, when it names one.
-                    if e.category != atom.category
-                        || e.package != atom.package
-                        || atom.slot.as_deref().is_some_and(|s| s != slot)
-                    {
-                        return false;
-                    }
-                    let found = format!(
-                        // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
-                        "{}/{}-{version}:{slot}/{}",
-                        e.category,
-                        e.package,
-                        e.sub_slot.as_deref().unwrap_or(slot)
-                    );
-                    let probe = portage_dep::without_use(text);
-                    portage_dep::match_from_list(probe, &[found.as_str()])
-                        .is_some_and(|m| m.is_empty())
-                })
-        }),
-        DepTree::AllOf(children) => children.iter().any(|n| plan_rejects(state, n)),
-        DepTree::AnyOf(_) => false,
+        DepTree::Atom(text) => {
+            let Some(atom) = parse_dep_atom(text, "keeper_walk") else {
+                return true;
+            };
+            atom.blocker != portage_dep::Blocker::None
+                || pprovided_matches(text, &config.package_provided)
+                || atom_matches_graph(text, &state.entries, config, &HashSet::new())
+                || left_installed_matches(text, &atom, state, ctx, config)
+        }
+        DepTree::AllOf(children) => children.iter().all(|n| is_met(n, state, ctx, config)),
+        DepTree::AnyOf(children) => {
+            children.is_empty() || children.iter().any(|n| is_met(n, state, ctx, config))
+        }
     }
+}
+
+/// Whether an installed instance the plan does not replace satisfies `atom`
+/// (`text` when parsed).
+fn left_installed_matches(
+    text: &str,
+    atom: &portage_dep::Atom,
+    state: &PassState,
+    ctx: &ResolveCtx<'_>,
+    config: &Config,
+) -> bool {
+    let (category, package) = (&atom.category, &atom.package);
+    let use_deps = atom.use_deps.as_deref().unwrap_or_default();
+    installed_candidates(ctx.root, category, package)
+        .iter()
+        .filter(|(_, slot, _)| {
+            !state.entries.iter().any(|e| {
+                (&e.category, &e.package) == (category, package)
+                    && merge_bound_version(&e.outcome).is_some()
+                    && e.slot.as_ref() == Some(slot)
+            })
+        })
+        .any(|(version, slot, sub_slot)| {
+            // match-str-ok: an installed instance, not a Candidate
+            let found = format!("{category}/{package}-{version}:{slot}/{sub_slot}");
+            portage_dep::match_from_list(portage_dep::without_use(text), &[found.as_str()])
+                .is_some_and(|m| !m.is_empty())
+                && installed_entry_satisfies_use(
+                    ctx.root,
+                    category,
+                    package,
+                    version,
+                    use_deps,
+                    &config.iuse_effective,
+                )
+        })
+}
+
+/// Turns the row of a dropped instance into the row of its keeper `version`: no
+/// merge when that is installed, else an update of what its slot holds or a new
+/// package. Slot data comes from the vdb or the tree.
+// Portage: depgraph.py, _get_installed_best (slot_atom match)
+fn repoint_entry(entry: &mut GraphEntry, ctx: &ResolveCtx<'_>, config: &Config, version: &str) {
+    let cp = (entry.category.clone(), entry.package.clone());
+    let installed = installed_candidates(ctx.root, &cp.0, &cp.1);
+    if let Some((_, slot, sub_slot)) = installed.iter().find(|(v, _, _)| v == version) {
+        entry.repo_name = Some(installed_pkg_repo(ctx.root, &cp.0, &cp.1, version));
+        entry.slot = Some(slot.clone());
+        entry.sub_slot = Some(sub_slot.clone());
+        let (iuse, enabled) = installed_pkg_iuse_and_use(ctx.root, &cp.0, &cp.1, version);
+        entry.use_flags_display = iuse
+            .into_iter()
+            .map(|flag| (flag.clone(), enabled.contains(&flag)))
+            .collect();
+        entry.outcome = PretendOutcome::AlreadyInstalled {
+            version: version.to_string(),
+        };
+        return;
+    }
+    let (sub_slot, repo, slot) = slot_conflict_meta(ctx.gate(), &cp.0, &cp.1, version);
+    let held = installed
+        .into_iter()
+        .filter(|(_, s, _)| *s == slot)
+        .map(|(v, _, _)| v)
+        .max_by(|a, b| vercmp_ordering(a, b));
+    entry.slot = Some(slot);
+    entry.sub_slot = Some(sub_slot);
+    entry.repo_name = Some(repo);
+    let to = version.to_string();
+    entry.outcome = match held {
+        Some(from) if vercmp_ordering(version, &from) == Ordering::Less => {
+            PretendOutcome::Downgrade { from, to }
+        }
+        Some(from) => PretendOutcome::Upgrade { from, to },
+        None => PretendOutcome::New { version: to },
+    };
+    let row = std::slice::from_mut(entry);
+    refresh_entry_use_display(ctx.gate(), row, ctx.root, &cp, config);
 }

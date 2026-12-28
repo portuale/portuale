@@ -319,3 +319,54 @@ fn user_patch_table_truncates_long_names_like_portage() {
     assert!(row.starts_with(&"p".repeat(66)));
     assert!(row.ends_with(&"8".repeat(8)));
 }
+
+/// `CATEGORY` and `PF` come from the package file and name the directory the
+/// merge clears first, before any signature is checked: a name that leads
+/// elsewhere is refused and nothing is removed.
+#[test]
+fn a_binpkg_naming_a_path_outside_the_build_directory_removes_nothing() {
+    use crate::ebuild_merge::{PretendBinaryEntryArgs, merge_binpkg, pretend_binary_entry};
+    let tmp = portage_util::TempDir::new("portuale-binpkg-name-test");
+    let kept = tmp.join("victim/keep-1/file");
+    for dir in ["build/portage", "root", "victim/keep-1"] {
+        std::fs::create_dir_all(tmp.join(dir)).unwrap();
+    }
+    std::fs::write(&kept, "x").unwrap();
+    let binpkg = tmp.join("a-1.tbz2");
+    let options = MergeOptions::default();
+    for (category, pf) in [
+        ("../../victim", "keep-1"),
+        ("dev-libs", "../../../victim/keep-1"),
+        ("..", "a-1"),
+        ("dev-libs", "a"),
+        ("dev-libs", "a-1:0"),
+    ] {
+        let xpak = crate::binpkg::xpak_segment(&[
+            ("CATEGORY", category),
+            ("PF", pf),
+            ("EAPI", "8"),
+            ("SLOT", "0"),
+            ("DEFINED_PHASES", "pretend"),
+        ]);
+        std::fs::write(&binpkg, crate::binpkg::join_tbz2(b"", &xpak)).unwrap();
+        let (root, build) = (tmp.join("root"), tmp.join("build"));
+        let merged = merge_binpkg(&binpkg, &root, &build, &options).unwrap_err();
+        let pretended = pretend_binary_entry(PretendBinaryEntryArgs {
+            binpkg_path: &binpkg,
+            root: &root,
+            portage_tmpdir: &build,
+            options: &options,
+        })
+        .unwrap_err();
+        assert!(kept.is_file(), "{category}/{pf} removed a file elsewhere");
+        for message in [merged, pretended] {
+            assert!(
+                message.contains(&format!(
+                    "invalid package name {:?}",
+                    format!("{category}/{pf}")
+                )),
+                "{message}"
+            );
+        }
+    }
+}

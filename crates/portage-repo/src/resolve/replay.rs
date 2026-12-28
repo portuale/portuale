@@ -43,6 +43,8 @@ pub(crate) fn replay_use_of(
             package: &e.package,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         })
         .as_ref()
         .clone(),
@@ -449,9 +451,17 @@ pub(crate) fn apply_replay_flips(
         let Ok(cands) = ctx.repo_candidates(&cp.0, &cp.1) else {
             continue;
         };
-        for e in entries.iter_mut().filter(|e| {
+        let of_package = |e: &GraphEntry| {
             e.category == cp.0 && e.package == cp.1 && e.source == CandidateSource::Ebuild
-        }) {
+        };
+        // Another version of the package needs no change. A change an earlier
+        // walk found names no entry here.
+        let named = r.flipped.iter().any(|&i| of_package(&entries[i]));
+        for (_, e) in entries
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, e)| of_package(e) && (!named || r.flipped.contains(i)))
+        {
             let Some(version) = merge_bound_version(&e.outcome).cloned() else {
                 continue;
             };

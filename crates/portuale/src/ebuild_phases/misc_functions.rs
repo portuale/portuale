@@ -251,6 +251,47 @@ pub(crate) fn shared_runtime() -> Result<&'static tokio::runtime::Runtime, Strin
         .map_err(Clone::clone)
 }
 
+/// Arguments of [`run_success_hooks`].
+pub(crate) struct RunSuccessHooksArgs<'a> {
+    pub(crate) env: &'a Environment,
+    pub(crate) root: &'a Path,
+    pub(crate) debug: bool,
+    pub(crate) config_root: &'a Path,
+    pub(crate) shell: ShellBackend,
+    pub(crate) build_env: &'a [(String, String)],
+    pub(crate) log_file: PhaseLog<'a>,
+}
+
+/// Runs the `register_success_hook` functions once after a successful merge.
+/// Portage: dbapi/vartree.py, dblink.merge; bin/misc-functions.sh, success_hooks
+pub(crate) fn run_success_hooks(args: RunSuccessHooksArgs<'_>) -> Result<i32, String> {
+    let RunSuccessHooksArgs {
+        env,
+        root,
+        debug,
+        config_root,
+        shell,
+        build_env,
+        log_file,
+    } = args;
+    let runtime = shared_runtime()?;
+    runtime.block_on(async {
+        run_misc_functions(RunMiscFunctionsArgs {
+            env,
+            root,
+            ebuild_phase_value: "postinst",
+            dyn_command: "success_hooks",
+            extra_env: build_env,
+            debug,
+            config_root,
+            shell,
+            log_file,
+            drop_ebuild_phase: true,
+        })
+        .await
+    })
+}
+
 /// Arguments of [`run_misc_function`].
 pub(crate) struct RunMiscFunctionArgs<'a> {
     pub(crate) ebuild_path: &'a Path,
@@ -296,6 +337,7 @@ pub(crate) fn run_misc_function(args: RunMiscFunctionArgs<'_>) -> Result<i32, St
     runtime.block_on(async {
         let env = compute_environment(ebuild_path, portage_tmpdir)?;
         create_directories(&env)?;
+        set_workdir_mode(&env, extra_env)?;
         // Portage: _emerge/EbuildBinpkg.py -- the misc-functions child's
         // stdout and stderr share the phase logging pipe, so `__vecho`'s
         // stderr lines reach stdout.

@@ -194,6 +194,8 @@ fn phase_has_version_uses_native_portageq() {
             .env("HOME", std::env::var("HOME").unwrap_or_default())
             .env("ROOT", &root)
             .env("PORTAGE_TMPDIR", &portage_tmpdir)
+            .env("PORTUALE_LOGDIR", "")
+            .env("PORTAGE_LOGDIR", "")
             .args(["ebuild", ebuild.to_str().unwrap(), "pretend"]);
         for (k, v) in vdb {
             c.env(k, v);
@@ -271,6 +273,8 @@ fn replacing_the_running_binary_mid_run_keeps_later_phases_working() {
         .env("HOME", std::env::var("HOME").unwrap_or_default())
         .env("ROOT", &fx)
         .env("PORTAGE_TMPDIR", &portage_tmpdir)
+        .env("PORTUALE_LOGDIR", "")
+        .env("PORTAGE_LOGDIR", "")
         .args([
             "ebuild",
             pkg_dir.join("selfreplacepkg-1.0.ebuild").to_str().unwrap(),

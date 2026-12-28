@@ -9,3 +9,9 @@ Incremental-variable folding tests (USE token replay, wildcard removal, snapshot
 
 ## fn a_files_incremental_layer_is_its_final_assignment
 - L3 finding: Portage config files are sourced. `emerge --info` drops the first line's tokens entirely.
+
+## fn stack_accept_token_layers_keeps_order_negatives_and_prune_cut
+- Pure stacker checks: layer order preserved, a lone `-token` survives after `*` (so `resolve_acceptable_tokens` removes only that token), `prune_incremental` drops noise before the last boundary, and a trailing `-*` survives alone.
+
+## fn accept_value_layers_take_the_last_assignment_per_layer_in_order
+- `accept_value_layers` keeps only the last raw assignment in each requested layer (Portage `stack_dicts` non-incremental behavior), skipping absent layers and preserving layer order.

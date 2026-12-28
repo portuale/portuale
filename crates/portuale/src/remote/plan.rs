@@ -9,25 +9,18 @@ use crate::remote::*;
 pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
     let json = matches.get_flag("json");
     if matches.get_flag("remote_list_ledger") {
-        if let Some(other) = not_with_list_ledger(matches, &ctx) {
+        let both = matches
+            .get_flag("remote_list_installed")
+            .then(|| "--remote-list-installed".to_string());
+        if let Some(other) = both.or_else(|| not_with_a_listing(matches, &ctx)) {
             eprintln!("mrg: --remote-list-ledger cannot be combined with {other}");
             return ExitCode::from(2);
         }
         return run_list_ledger(&ctx);
     }
     if matches.get_flag("remote_list_installed") {
-        if matches.get_many::<String>("package").is_some() {
-            eprintln!("mrg: --remote-list-installed cannot be combined with target atoms");
-            return ExitCode::from(2);
-        }
-        if ctx.binpkg.is_some() {
-            eprintln!("mrg: --remote-list-installed cannot be combined with --remote-binpkg");
-            return ExitCode::from(2);
-        }
-        if let Some(action) = crate::mrg::action_selected(matches) {
-            eprintln!(
-                "mrg: --remote-list-installed cannot be combined with --{action} (remote runs install, not actions)"
-            );
+        if let Some(other) = not_with_a_listing(matches, &ctx) {
+            eprintln!("mrg: --remote-list-installed cannot be combined with {other}");
             return ExitCode::from(2);
         }
         return run_list_installed(&ctx);
@@ -49,8 +42,8 @@ pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String
     run_remote_resolve(matches, ctx, argv)
 }
 
-/// What the ledger listing was asked to run with, if anything.
-fn not_with_list_ledger(matches: &ArgMatches, ctx: &RemoteContext) -> Option<String> {
+/// What a listing was asked to run with, if anything.
+fn not_with_a_listing(matches: &ArgMatches, ctx: &RemoteContext) -> Option<String> {
     if matches.get_many::<String>("package").is_some() {
         return Some("target atoms".to_string());
     }
@@ -60,17 +53,10 @@ fn not_with_list_ledger(matches: &ArgMatches, ctx: &RemoteContext) -> Option<Str
     if let Some(action) = crate::mrg::actions_selected(matches).next() {
         return Some(format!("--{action}"));
     }
-    [
-        "remote_list_installed",
-        "pretend",
-        "update",
-        "deep",
-        "newuse",
-        "oneshot",
-    ]
-    .into_iter()
-    .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
-    .map(|id| format!("--{}", id.replace('_', "-")))
+    ["pretend", "update", "deep", "newuse", "oneshot"]
+        .into_iter()
+        .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+        .map(|id| format!("--{}", id.replace('_', "-")))
 }
 
 // --- Resolve-path support ----------------------------------------------------------
@@ -343,7 +329,9 @@ fn run_readonly_gates(
             ));
         }
     }
-    check_moves_reach_vdb(ctx)?;
+    if ctx.moves.is_some() {
+        check_moves_reach_vdb(ctx)?;
+    }
     // Vdb shadow for the pre-ship pre-check: pulled once for client
     // placement, read directly for server placement.
     let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;
@@ -466,6 +454,8 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     // regen install too, so the scrubbed vdb env records the client's
     // configured compressor.
     let regen_bzip2 = crate::pretend::config_bzip2_command(config);
+    let unmerge_env = unmerge_env_exports(config);
+    let config_root = portage_repo::config_root_from_env();
     // Client-binary install (a client mutation, so after the read-only
     // stages): one stage per invocation, only when at least one unit
     // ships. `--pretend` never reaches here.
@@ -479,7 +469,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     }
     // The plan was made on the moved state: move the client first.
     if let Some(moves) = &ctx.moves {
-        ship_moves(ctx, control, moves).map_err(crate::events::remote_fail)?;
+        carry_out_moves(ctx, control, moves).map_err(crate::events::remote_fail)?;
     }
     // Packages whose merge failed or was dropped: an `[uninstall]` row
     // that follows one of them stays undone.
@@ -501,6 +491,11 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
                 package: &entry.package,
                 pf: &pf,
                 keep_libs: false,
+                env_exports: &unmerge_env,
+                hooks: HookSource {
+                    config,
+                    config_root: &config_root,
+                },
             }) {
                 Ok(unmerged) => {
                     if unmerged {
@@ -612,8 +607,11 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
         skipped.len() as u64,
     );
     let _ = portage_tmpdir;
-    if failures.is_empty() {
+    if failures.is_empty() && !world.postinst_failed {
         return Ok(());
+    }
+    if failures.is_empty() {
+        return Err("Remote plan finished with a failed pkg_postinst".to_string());
     }
     let mut msg = format!(
         "Remote plan finished with {} failed unit(s) (--keep-going):\n{}",
@@ -758,6 +756,10 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
         install_mask_prunes_usr_share,
         regen_features,
         regen_bzip2,
+        hooks: HookSource {
+            config,
+            config_root: &portage_repo::config_root_from_env(),
+        },
     })?;
     // As locally, a failed `pkg_postinst` records no world entry.
     if postinst_ok {

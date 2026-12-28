@@ -1,5 +1,9 @@
 use super::*;
 
+fn expand_license_token(token: &str, groups: &HashMap<String, Vec<String>>) -> Vec<String> {
+    expand_license_tokens_reporting(&[token.to_string()], groups, &mut Vec::new())
+}
+
 #[test]
 fn expand_license_token_passes_through_a_plain_license_name() {
     let groups = HashMap::new();
@@ -61,6 +65,52 @@ fn expand_license_token_guards_against_a_circular_group_reference() {
 fn expand_license_token_leaves_an_undefined_group_as_literal_text() {
     let groups = HashMap::new();
     assert_eq!(expand_license_token("@NOPE", &groups), vec!["@NOPE"]);
+}
+
+#[test]
+fn expand_license_token_reports_a_circular_group_once() {
+    let groups = HashMap::from([
+        ("A".to_string(), vec!["@B".to_string()]),
+        ("B".to_string(), vec!["@A".to_string()]),
+    ]);
+    let mut warnings = Vec::new();
+    let expanded = expand_license_tokens_reporting(&["@A".to_string()], &groups, &mut warnings);
+    assert_eq!(expanded, vec!["@A"]);
+    let texts: Vec<&str> = warnings.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["Circular license group reference detected in 'A'"]
+    );
+}
+
+#[test]
+fn expand_license_token_reports_an_undefined_group_once_and_silently_without_groups() {
+    let groups = HashMap::from([("A".to_string(), vec!["MIT".to_string()])]);
+    let mut warnings = Vec::new();
+    let expanded = expand_license_tokens_reporting(
+        &["@NOPE".to_string(), "@NOPE".to_string()],
+        &groups,
+        &mut warnings,
+    );
+    assert_eq!(expanded, vec!["@NOPE", "@NOPE"]);
+    let texts: Vec<&str> = warnings.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, vec!["Undefined license group 'NOPE'"]);
+
+    let mut warnings = Vec::new();
+    let expanded =
+        expand_license_tokens_reporting(&["@NOPE".to_string()], &HashMap::new(), &mut warnings);
+    assert_eq!(expanded, vec!["@NOPE"]);
+    assert!(warnings.is_empty());
+}
+
+#[test]
+fn parse_package_accept_keywords_lines_stops_at_an_inline_comment() {
+    // Portage `grabdict` breaks at the first token starting with `#`.
+    let lines = vec!["dev-libs/a env1 # trailing note words".to_string()];
+    assert_eq!(
+        parse_package_accept_keywords_lines(&lines),
+        vec![("dev-libs/a".to_string(), vec!["env1".to_string()])]
+    );
 }
 
 #[test]

@@ -31,6 +31,9 @@ Portage's `pquery` package query: candidate lookup, maintainer/orphaned filters 
 ## fn sort_matches
 - Portage `_cpv_sort_ascending`: `vercmp` on the version half, oldest first; duplicates across repositories are removed after sorting.
 
+## fn atom_matches
+- Backlog #1436: an atom's USE deps are checked against the candidate's resolved USE through `portage_repo::candidate_use_deps_satisfied`, the same resolver rule `best_visible` uses (Portage's `match_from_list(atom, [pkg])` second pass, `bin/portageq:1205-1218`). The check applies even with `--no-filters`: a USE dependency is part of atom matching, not a visibility filter.
+
 ## fn pquery
 - Portage's category/name widening: any `*` in an atom's category widens categories to the repo allow-list, any `*` in a package widens names to every package; otherwise the atoms' categories/packages are used, both sorted.
 - `--repo` (backlog #953) filters the repo list to the named repo right after loading it, so every later step (categories, candidates, XML filters, visibility) is scoped; the resolved config still comes from the full set, like Portage's `RootConfig` built before the filter. Lookup is by resolved repo name only, matching `repositories[opts.repo]` (`prepos` is keyed by section name, not alias).

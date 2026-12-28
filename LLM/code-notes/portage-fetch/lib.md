@@ -35,9 +35,12 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 
 ## fn resolve_mirror_candidates
 - Portage `fetch.py:1136-1160`: `<name>` is looked up in `custommirrors` first, then `thirdpartymirrors`, expanding to `<mirror_root>/<path>` per root (Portage's comment: "Try user-defined mirrors first", `fetch.py:1143`).
-- A `mirror://` token whose name isn't known to either map, or that's malformed (`mirror://` with no further `/` at all), yields no candidates -- Portage's own `writemsg` warning, not a hard error; the caller still fails loudly if this leaves a file with no working candidate at all, the same Portage end result.
+- A `mirror://` token whose name isn't known to either map, or that's malformed (`mirror://` with no further `/` at all), yields no candidates -- Portage's own `writemsg` warning, not a hard error; the caller still fails loudly if this leaves a file with no working candidate at all, the same Portage end result. The unknown-name warning is emitted by `unknown_mirror_name`'s caller (`portuale::fetch::expand_mirror_entries`).
 - Order is Portage's exact order (its comment: "Try user-defined mirrors first"): `custommirrors` roots for the name, then `thirdpartymirrors` roots; each side string-built identically (`cmirr.rstrip("/") + "/" + path` / `locmirr.rstrip("/") + "/" + path`). Portage `random.shuffle`s the `thirdpartymirrors` half only (deliberately not replicated; see module notes).
 - Usable uniformly for every `SrcUriEntry.uri`: a non-`mirror://` URI returns unchanged as its own single candidate.
+
+## fn unknown_mirror_name
+- Ports the condition behind Portage `fetch.py:1159-1162` (`!!! No known mirror by the name: <name>`): for a `mirror://<name>/<path>` URI, returns `<name>` when it is in neither `custommirrors` nor `thirdpartymirrors`. `None` for a non-`mirror://` URI, a malformed token with no slash (Portage's separate `Invalid mirror definition` warning is not modelled), or a known name. Added for #1392; pinned by `unknown_mirror_name_reports_only_an_unknown_named_mirror` and the pmtest `test_1392_unknown_mirror_warns.py`.
 
 ## fn digests_variable
 - Portage `fetch.py:1797-1803`: `" ".join(f"{k.lower()}:{v}")` over every hash (the `size` entry excluded), e.g. `blake2b:<hex> sha512:<hex>`.
@@ -55,7 +58,7 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 
 ## struct PlannedFetch
 - Portage `fetch.py:1652-1716` through `:1830`: select `FETCHCOMMAND` (or its protocol variant) and `RESUMECOMMAND` (both are selected and checked, regardless of which one this attempt runs), warn about a command without `${FILE}`, substitute `${URI}`/`${FILE}`/`${DIGESTS}`/`${DISTDIR}`/`${PORTAGE_SSH_OPTS}`, and spawn the subprocess (never an in-process HTTP client).
-- A failed fresh fetch removes whatever partial file it left behind; a failed resume keeps it for the next candidate -- the split `portuale::fetch::fetch_src_uri`'s candidate loop relies on.
+- A failed fetch (fresh or resumed) keeps a non-empty partial for the next candidate or run; an empty file is removed -- Portage `fetch.py` leaves a short partial so the retry and next run resume it.
 
 ## const MANIFEST_HASH_NAMES
 - The exact 10-name table S0 recorded for Portage 3.0.83
@@ -75,13 +78,22 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 ## fn verify_digests_reader
 - The bytes come from a reader -- the gpkg outer-container member stream (`#58` S5), so a large member is neither buffered in memory nor copied to a scratch file. `name` labels the member in the error messages (the `path` field the file variant fills with the on-disk path).
 
+## fn apply_checksum_filter
+- Ports `portage.checksum._hash_filter` + `_apply_hash_filter`: whitespace tokens uppercased, a leading `-` negates, `*` matches every hash, the last matching token wins; an empty filter or one whose last token is `*` is transparent; at least one hash always survives. Moved here from `portage-binpkg` so distfile (`filter_distfile_digests`) and binpkg (`selected_digest_names`) verification share it. Hash names are compared case-insensitively so a lowercase Manifest key is filtered too.
+
+## fn filter_distfile_digests
+- Applies `apply_checksum_filter` to a Manifest entry's known hash names (`canonical_manifest_hash`), preserving `size` and keeping the original entry when the filter is transparent, removes nothing, or there is at most one known hash -- the unknown names therefore stay for `digests_usable`, and only a real narrowing drops them, mirroring Portage's `_apply_hash_filter` (which counts only `hashfunc_keys` and rebuilds a narrowed dict without the unknown keys).
+
 ## fn plan_fetch_command
 - Both `FETCHCOMMAND` and `RESUMECOMMAND` are selected and `${FILE}`-checked regardless of which one this attempt runs (`fetch.py:1667-1716`).
 - The `${FILE}` refusal, verbatim: each command missing the parameter prints its own `!!! <VAR> does not contain the required ${FILE} parameter.` line, then the shared make.conf(5) hint, and the fetch aborts only when the distfile name differs from the URL basename (`fetch.py:1713-1715`: `if myfile != os.path.basename(loc): return 0`). When the names match, Portage falls through and runs the command anyway (`wget -P "${DISTDIR}" "${URI}"` still lands the right file).
-- `FILE` divergence: Portage downloads to `<myfile>.__download__` (`_download_suffix`, `fetch.py:63`) and renames after verification, while portuale writes `dest` directly. This slice deliberately does not change portuale's download path. Recorded in `docs/history/02.68-74.md` §6.
+- `FILE` divergence: Portage downloads to `<myfile>.__download__` (`_download_suffix`, `fetch.py:63`) and renames after verification. The transport still writes to the `dest` its caller passes; `portuale/src/fetch.rs`'s verified source fetch now passes `<myfile>.__download__` so the final name only appears after verification, while `fetch_unverified` still writes `dest` directly. The original cut is recorded in `docs/history/02.68-74.md` §6.
 
 ## struct QuietFetchError
 - Carries the transcript as data so the caller can shape a Portage-style message from it instead of leaking it onto the terminal.
+
+## fn download_with_commands_quiet
+- The capturing sibling of `download_with_commands`: same command selection, `${FILE}` check, substitution and spawn, but the child's stdout is dropped and stderr captured. On success it now returns the captured stderr (`String`) so the binhost index refresh can read `--server-response` headers (`Last-Modified`); on failure the same transcript travels in [`QuietFetchError::stderr`] (#1383). `download_via_wget_quiet`, `download_via_wget_quiet_with` and `download_via_wget_quiet_with_progress` return the transcript too. The captured stream also shapes Portage's `!!! [repo] Error fetching ...` pair for the binhost refresh.
 
 ## mod tests
 - `SPAWN_SERIAL` (#128): `ETXTBSY` here is a cross-thread fd race, not a name collision, and `fs::write`'s own handle is not the one that matters: it closes before the spawn. All threads of one test process share a single fd table, so a `Command` fork that happens while any thread still has a script open `O_WRONLY` copies that fd into the child. `fork` shares the file description, so the writer's own close does not drop the inode's write count -- the child's copy still pins it until that child itself execs (dropping the `O_CLOEXEC` fd). Captured with `strace -f -tt` (2026-09-21): thread A opens `wget-p.sh` for write at t0 and closes at t2; thread B's `clone3(CLONE_VM|CLONE_VFORK)` for another test's child lands at t1, between them; A's own child then `execve`s `wget-p.sh` before B's child has exec'd, and the kernel answers `Text file busy` even though A's write handle is long closed. Holding the lock across each script write (`stub_fetch_script`) and each spawn (`download_serialized`, which returns only after the child has exited) makes fork-during-write impossible. Data-file writes (`source.tar.gz`, manifests, ...) stay outside the lock: pinning those is harmless, since `execve` only checks the exec'd file.
@@ -92,8 +104,10 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 - `download_with_commands_warns_for_both_commands_and_aborts_only_when_renamed` (#70 R3): the abort's messages travel in the `Err` (where this crate's callers surface command diagnostics).
 - `flatten_src_uri_negated_conditional_is_active_when_the_flag_is_unset`: `is_set` here stands in for the always-empty USE set (every flag unset).
 - `verify_digests_accepts_a_real_matching_file` / `verify_digests_reader_matches_verify_digests_on_the_same_bytes`: the digests are the standard test-vector values for the literal bytes "hello world", not invented. The gpkg outer-container path (`#58` S5) streams a member through the reader variant; the bytes and the two digests are the same "hello world" vectors as the file tests.
+- `apply_checksum_filter_matches_portage` / `filter_distfile_digests_keeps_the_size_and_the_surviving_hash`: the `PORTAGE_CHECKSUM_FILTER` token grammar (`-* SHA512`, `* -SHA512`, `sha512`, lone-hash survival, transparent `*`/empty/absent) and the entry-level narrowing (size kept, filtered hash dropped).
 - `parse_thirdpartymirrors_reads_a_real_grabdict_style_file`: `bare-name-no-urls` pins the `empty=0` skip.
 - `resolve_mirror_candidates_tries_custommirrors_before_thirdpartymirrors`: Portage's "Try user-defined mirrors first".
+- `unknown_mirror_name_reports_only_an_unknown_named_mirror`: #1392, the unknown-name predicate for Portage's `No known mirror by the name` warning (known names, malformed and non-mirror URIs return `None`).
 - `shell_split`: inside double quotes only `\"`/`\\` lose the backslash; `\$`, `` \` ``, `\ ` keep it (fetch commands run through `shlex.split`, not a shell).
 
 ## type FetchProgress

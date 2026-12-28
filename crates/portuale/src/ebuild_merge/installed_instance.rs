@@ -58,20 +58,74 @@ pub(crate) fn read_installed_slot(
     }
 }
 
-/// The installed same-slot instance this merge upgrades over: among
-/// every other installed version of this `category/package/slot`, the
-/// one with the highest `COUNTER`. `None` when none exists.
+/// Whether a recorded `SLOT` value is invalid for Portage's slot
+/// grammar (`[\w][\w+.-]*`, optional `/` sub-slot). Empty is missing,
+/// not invalid.
+pub(crate) fn slot_value_is_invalid(raw: &str) -> bool {
+    let slot = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if slot.is_empty() {
+        return false;
+    }
+    let valid_part = |part: &str| {
+        let mut chars = part.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '.' | '-'))
+    };
+    let mut parts = slot.split('/');
+    let first = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    !valid_part(first) || rest.len() > 1 || rest.first().is_some_and(|p| !valid_part(p))
+}
+
+/// Whether the installed entry's recorded `SLOT` is present but invalid.
+pub(crate) fn installed_slot_is_invalid(root: &Path, category: &str, pf: &str) -> bool {
+    read_entry_text(root, category, pf, "SLOT").is_some_and(|raw| slot_value_is_invalid(&raw))
+}
+
+/// Whether an installed entry is one the merge replaces: same main
+/// slot, or the same `pf` being merged. Portage's `treewalk` appends
+/// the installed same-cpv entry to `others_in_slot` when its recorded
+/// slot differs (`vartree.py`, `dblink.treewalk`).
+pub(crate) fn is_replaced_instance(
+    pf: &str,
+    installed_slot: Option<&str>,
+    new_pf: &str,
+    main_slot: &str,
+) -> bool {
+    pf == new_pf || installed_slot == Some(main_slot)
+}
+
+/// Arguments of [`installed_instance_pf`].
+pub(crate) struct InstalledInstancePfArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
+    pub(crate) slot: &'a str,
+}
+
+/// The installed instance this merge upgrades over: among every
+/// replaced instance of this `category/package`, the one with the
+/// highest `COUNTER`. `None` when none exists.
 /// Portage: vartree.py, _installed_instance
-pub(crate) fn installed_instance_pf(
-    root: &Path,
-    category: &str,
-    package: &str,
-    slot: &str,
-) -> Option<String> {
+pub(crate) fn installed_instance_pf(args: InstalledInstancePfArgs<'_>) -> Option<String> {
+    let InstalledInstancePfArgs {
+        root,
+        category,
+        package,
+        new_pf,
+        slot,
+    } = args;
     portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
-            read_installed_slot(root, category, package, version).as_deref() == Some(slot)
+            let pf = format!("{package}-{version}");
+            is_replaced_instance(
+                &pf,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                slot,
+            )
         })
         .filter_map(|version| {
             let pf = format!("{package}-{version}");
@@ -85,30 +139,137 @@ pub(crate) fn installed_instance_pf(
         .map(|(pf, _)| pf)
 }
 
+/// Arguments of [`package_empty_abort_message`].
+pub(crate) struct PackageEmptyAbortArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
+    pub(crate) main_slot: &'a str,
+    pub(crate) image: &'a Path,
+    pub(crate) options: &'a MergeOptions,
+}
+
+/// The abort message when `PORTAGE_PACKAGE_EMPTY_ABORT="1"`, the image has
+/// no regular file or non-directory symlink, and an installed same-slot
+/// package has files. `None` when the merge may proceed.
+/// Portage: vartree.py, dblink.treewalk
+pub(crate) fn package_empty_abort_message(
+    args: PackageEmptyAbortArgs<'_>,
+) -> Result<Option<String>, String> {
+    let PackageEmptyAbortArgs {
+        root,
+        category,
+        package,
+        new_pf,
+        main_slot,
+        image,
+        options,
+    } = args;
+    if !options.package_empty_abort {
+        return Ok(None);
+    }
+    let installed: Vec<String> = portage_repo::installed_versions(root, category, package)
+        .into_iter()
+        .filter(|version| {
+            let pf = format!("{package}-{version}");
+            is_replaced_instance(
+                &pf,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                main_slot,
+            )
+        })
+        .collect();
+    if installed.is_empty() || image_has_files_or_symlinks(image)? {
+        return Ok(None);
+    }
+    let new_cpv = format!("{category}/{new_pf}");
+    let mut blocks = Vec::new();
+    for version in installed {
+        let old_pf = format!("{package}-{version}");
+        let Some(contents) = read_contents_pf(root, category, &old_pf) else {
+            continue;
+        };
+        let files = contents_full_paths(root, &contents);
+        if files.is_empty() {
+            continue;
+        }
+        let old_cpv = format!("{category}/{old_pf}");
+        blocks.push(empty_package_message(&new_cpv, &old_cpv, &files));
+    }
+    Ok((!blocks.is_empty()).then(|| blocks.join("\n")))
+}
+
+/// One empty-package abort block for `old_cpv`'s installed files.
+/// Portage: vartree.py, dblink.treewalk
+fn empty_package_message(new_cpv: &str, old_cpv: &str, files: &[String]) -> String {
+    let mut lines = vec![
+        format!(
+            "The '{new_cpv}' package will not install any files, but the \
+             currently installed '{old_cpv}' package has the following files: "
+        ),
+        String::new(),
+    ];
+    lines.extend(files.iter().map(|path| format!("\t{path}")));
+    lines.push(String::new());
+    lines.push(format!("package {new_cpv} NOT merged"));
+    lines.push(String::new());
+    lines.push(format!(
+        "Manually run `emerge --unmerge ={old_cpv}` if you really want to \
+         remove the above files. Set PORTAGE_PACKAGE_EMPTY_ABORT=\"0\" in \
+         /etc/portage/make.conf if you do not want to abort in cases like this."
+    ));
+    lines.join("\n")
+}
+
+/// Whether `image` holds at least one regular file or non-directory
+/// symlink (directories and directory-target symlinks do not count, like
+/// Portage's `filelist`/`linklist`).
+fn image_has_files_or_symlinks(image: &Path) -> Result<bool, String> {
+    let mut stack = vec![image.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let path = entry.path();
+            let file_type = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .file_type();
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if file_type.is_file() || file_type.is_symlink() && !path.is_dir() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `CONTENTS` paths prefixed with `root`, with every parent directory up to
+/// `root` added, like Portage's `dblink.getcontents()`.
+/// Portage: vartree.py, dblink.getcontents
+fn contents_full_paths(root: &Path, contents: &str) -> Vec<String> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for (_, path) in portage_vdb::paths(contents) {
+        let mut current = Path::new(path.trim_start_matches('/'));
+        while !current.as_os_str().is_empty() {
+            paths.insert(root.join(current).to_string_lossy().into_owned());
+            match current.parent() {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+    }
+    paths.into_iter().collect()
+}
+
 /// The versions of the installed same-slot instances this merge
 /// replaces, for `REPLACING_VERSIONS`. `None` for a first-ever install.
 /// Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
 pub(crate) fn replacing_versions(pn: &str, installed_instance_pf: Option<&str>) -> Option<String> {
     let version = installed_instance_pf?.strip_prefix(pn)?.strip_prefix('-')?;
     (!version.is_empty()).then(|| version.to_string())
-}
-
-/// Whether the installed `<package>-<version>` already claims `abs_path`
-/// in its `CONTENTS`, through the `PackagesDb` seam. `abs_path` is a
-/// logical absolute path; the leading `/` is stripped to meet the seam's
-/// shape.
-pub(crate) fn owns_path(
-    root: &Path,
-    category: &str,
-    package: &str,
-    version: &str,
-    abs_path: &str,
-) -> bool {
-    let relative = abs_path.strip_prefix('/').unwrap_or(abs_path);
-    mrg_director::VdbReader::new(root)
-        .contents_files(category, package, version)
-        .iter()
-        .any(|path| path == relative)
 }
 
 /// The `CONTENTS` text of `category/pf`: the live entry first, falling
@@ -125,7 +286,7 @@ pub(crate) fn read_contents_pf(root: &Path, category: &str, pf: &str) -> Option<
         .read_pending_file(&portage_vdb::EntryKey::new(category, pf), "CONTENTS")
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// One `stat` through the installed-db seam; a missing entry, file or
@@ -138,35 +299,28 @@ pub(crate) fn entry_file_is_regular(root: &Path, category: &str, pf: &str, name:
         .is_some_and(|meta| meta.mode & 0o170000 == 0o100000)
 }
 
-/// One file of the live entry `category/pf` as UTF-8 text. `None` when
-/// missing, unreadable or not UTF-8.
+/// One file of the live entry `category/pf` as lossy UTF-8 text. `None`
+/// when missing or unreadable.
 pub(crate) fn read_entry_text(root: &Path, category: &str, pf: &str, name: &str) -> Option<String> {
     portage_vdb::for_root(root)
         .read_file(&portage_vdb::EntryKey::new(category, pf), name)
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Same `CONTENTS`-ownership check as `owns_path`, but keyed by a bare
-/// `category`/`pf` pair (the vdb directory-name convention) for callers
-/// holding only the directory name. Stays a direct `CONTENTS` read: the
-/// seam keys by split `(package, version)` and has no `pf`-keyed query.
-pub(crate) fn owns_path_pf(root: &Path, category: &str, pf: &str, abs_path: &str) -> bool {
-    read_contents_pf(root, category, pf).is_some_and(|text| contents_text_owns(&text, abs_path))
+/// The installed entry's `cat/pf:slot/sub` identity, for matching
+/// `package.env` against it.
+pub(crate) fn installed_cpv_slot(root: &Path, category: &str, pf: &str) -> String {
+    let slot = read_entry_text(root, category, pf, "SLOT").unwrap_or_default();
+    crate::ebuild_phases::cpv_slot_from_slot(&format!("{category}/{pf}"), &slot)
 }
 
-/// Whether a `CONTENTS` text lists `abs_path`.
-pub(crate) fn contents_text_owns(text: &str, abs_path: &str) -> bool {
-    portage_vdb::paths(text).any(|(_, path)| path == abs_path)
-}
-
-/// The node type a `CONTENTS` text records for `abs_path`.
-pub(crate) fn contents_text_node_type(text: &str, abs_path: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let entry = portage_vdb::parse_line(line)?;
-        (entry.path() == abs_path).then(|| entry.kind().to_string())
-    })
+/// The installed entry's repository name from its `repository` file.
+pub(crate) fn installed_repo_name(root: &Path, category: &str, pf: &str) -> Option<String> {
+    read_entry_text(root, category, pf, "repository")
+        .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
+        .filter(|name| !name.is_empty())
 }
 
 /// The `CONTENTS` text of a package being merged over `category/pf`: its
@@ -180,7 +334,7 @@ pub(crate) fn read_replacing_contents_pf(root: &Path, category: &str, pf: &str) 
         .read_pending_file(&portage_vdb::EntryKey::new(category, pf), "CONTENTS")
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .or_else(|| read_contents_pf(root, category, pf))
 }
 

@@ -1,26 +1,6 @@
 use super::*;
 
 #[test]
-fn disabled_path_matches_direct_scans() {
-    // The PORTAGE_SERIALIZE_FRONTIER_DISABLE fallback routes every
-    // query to the plain scans.
-    let mut rng = Rng(0xabcdef);
-    let n = 8;
-    let mut edges = Vec::new();
-    for _ in 0..14 {
-        edges.push((rng.below(n), rng.below(n), prio(rng.next() & 127)));
-    }
-    let edges: Vec<_> = edges.into_iter().filter(|(p, c, _)| p != c).collect();
-    let g = test_graph(n, &edges);
-    for ig in all_filters() {
-        assert_eq!(leaves_via(None, &g, ig), g.leaf_nodes(ig));
-        for node in 0..n {
-            assert_eq!(is_leaf_via(None, &g, node, ig), g.is_leaf(node, ig));
-        }
-    }
-}
-
-#[test]
 fn frontier_levels_cover_every_ladder_rung() {
     let g = test_graph(2, &[(0, 1, prio(0))]);
     let fr = SerializeFrontier::build(&g);
@@ -109,38 +89,6 @@ fn frontier_matches_direct_scans_on_random_graphs() {
             assert_equivalent(&g, &mut fr);
         }
     }
-}
-
-#[test]
-fn frontier_add_edge_only_grows_survival() {
-    // Parity with Portage's add_edge contract: adding a priority only
-    // makes an edge survive more levels, never fewer.
-    let mut g = test_graph(2, &[(0, 1, prio(32))]);
-    let mut fr = SerializeFrontier::build(&g);
-    let before: Vec<u32> = fr.surv[0].to_vec();
-    // Sync a grown priority list (a second priority on the edge that
-    // survives strictly more levels).
-    g.add_edge(0, 1, prio(2));
-    fr.add_edge(
-        1,
-        Some(0),
-        &g.children[0].iter().find(|(c, _)| *c == 1).unwrap().1,
-    );
-    for (l, (&b, &a)) in before.iter().zip(fr.surv[0].iter()).enumerate() {
-        assert!(a >= b, "counts must not shrink at level {l}");
-    }
-    assert_equivalent(&g, &mut fr);
-    // Re-adding the identical mask is a no-op.
-    let snapshot: Vec<u32> = fr.surv[0].to_vec();
-    fr.add_edge(
-        1,
-        Some(0),
-        &g.children[0].iter().find(|(c, _)| *c == 1).unwrap().1,
-    );
-    assert_eq!(fr.surv[0], snapshot);
-    // A brand-new node gets an appended index and starts isolated.
-    fr.add_edge(2, None, &[]);
-    assert!(fr.surv.len() > 2);
 }
 
 // -----------------------------------------------------------------

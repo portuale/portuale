@@ -3,6 +3,14 @@ Config queries.
 
 ## fn lookup
 - Owner decision (2026-12-01): for `envvar` the process environment wins over the config files (the layer order of `emerge --info`). The incremental keys (`CONFIG_PROTECT`, `CONFIG_PROTECT_MASK`, `ENV_UNSET`, `FEATURES`) use `Config::resolved_incremental`, which already stacks the environment tokens. Portage prints `PKGDIR` as `<root>//pkgdir` from a trailing `/` of the config root; portuale prints the normalised value.
+- Backlog #1318: `lookup` now asks `incremental_lookup` first for every `const.INCREMENTALS` key, `ACCEPT_LICENSE`/`ACCEPT_PROPERTIES`/`ACCEPT_RESTRICT` (Portage `config.py:2804-2871`), and every `USE_EXPAND`/`USE_EXPAND_UNPREFIXED` variable (Portage `config.py:3097-3135`). The old path returned the raw last scalar (`-*` tokens included, inherited layers lost).
+
+## fn incremental_lookup
+- Backlog #1318. Mirrors Portage `config.py::regenerate`: `ACCEPT_KEYWORDS` and the set-valued incrementals are sorted; `CONFIG_PROTECT` etc. come from `resolved_incremental`; `ACCEPT_*` are pruned at the last `*`/`-*` boundary (`prune_token_layers`) rather than folded; `USE` is the global fold (`global_use`); `USE_EXPAND` variables show the values present in the resolved USE, preserving the raw order then appending sorted extras (`use_expand_display_value`).
+- Portage `config.py` uses `USE_EXPAND`/`USE_EXPAND_UNPREFIXED` names from the final config; unknown names fall through to the scalar/env lookup.
+
+## fn global_use
+- Backlog #1318. Reconstructs the global `USE` in `USE_ORDER` (`env.d`, main repo `make.defaults`, `features`, profile `defaults` layers, `conf`, `env`), then `use_force` add / `use_mask` remove and `ARCH` (`config.py:2901-3094`). `Config::use_flags` already holds most file layers but drops env.d, the repo layer and `ARCH`, so the env.d layer cannot be folded after the fact.
 
 ## fn filter_protected
 - Portage `portageq:492-493`: prints the lines that ARE protected, rc 2 when any line was rejected (relative path with no cwd, outside `<eroot>`). Each line is a plain path, no CONTENTS form. `is_protected` is the merge code's own longest-prefix test (`ebuild_merge/protect.rs`); a mask entry that is not a directory matches its exact path only.

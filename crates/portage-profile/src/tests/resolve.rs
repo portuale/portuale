@@ -298,6 +298,121 @@ fn license_groups_come_from_each_repo_profiles_dir_not_the_profile_chain() {
 }
 
 #[test]
+fn accept_values_stack_profile_make_conf_and_environment() {
+    let root = TempDir::new("portage-profile-test-accept-stack");
+    let repo = root.join("repo");
+    let prof = repo.join("profiles/default");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&prof).unwrap();
+    fs::create_dir_all(&portage_dir).unwrap();
+    fs::write(
+        prof.join("make.defaults"),
+        "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n\
+         ACCEPT_LICENSE=\"* -@EULA\"\n\
+         ACCEPT_PROPERTIES=\"* -interactive\"\n\
+         ACCEPT_RESTRICT=\"* -bindist\"\n",
+    )
+    .unwrap();
+    fs::write(
+        portage_dir.join("make.conf"),
+        "ACCEPT_LICENSE=\"MyEULA\"\nACCEPT_PROPERTIES=\"-live\"\nACCEPT_RESTRICT=\"-test\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("profiles/license_groups"), "EULA SomeEula\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&prof, portage_dir.join("make.profile")).unwrap();
+
+    with_test_env(
+        &[
+            ("ACCEPT_LICENSE", "OTHER"),
+            ("ACCEPT_PROPERTIES", "foo"),
+            ("ACCEPT_RESTRICT", "bar"),
+        ],
+        || {
+            let config = resolve_config(ResolveConfigArgs {
+                config_root: &root,
+                main_repo_location: &repo,
+                overlay_repos: &[],
+                repo_aliases: &[],
+                main_repo_name: "testrepo",
+                repo_masters: &HashMap::new(),
+                eroot: &root,
+            })
+            .expect("config must resolve");
+            assert_eq!(
+                config.accept_license,
+                vec![
+                    "*".to_string(),
+                    "-SomeEula".to_string(),
+                    "MyEULA".to_string(),
+                    "OTHER".to_string()
+                ]
+            );
+            assert_eq!(
+                config.accept_properties,
+                vec![
+                    "*".to_string(),
+                    "-interactive".to_string(),
+                    "-live".to_string(),
+                    "foo".to_string()
+                ]
+            );
+            assert_eq!(
+                config.accept_restrict,
+                vec![
+                    "*".to_string(),
+                    "-bindist".to_string(),
+                    "-test".to_string(),
+                    "bar".to_string()
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn package_env_accept_values_become_per_package_accept_entries() {
+    let root = TempDir::new("portage-profile-test-pkg-env-accepts");
+    let repo = root.join("repo");
+    let portage_dir = root.join("etc/portage");
+    let env_dir = portage_dir.join("env");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::create_dir_all(&env_dir).unwrap();
+    fs::write(portage_dir.join("make.conf"), "ACCEPT_LICENSE=\"-*\"\n").unwrap();
+    fs::write(portage_dir.join("package.env"), "dev-libs/a e\n").unwrap();
+    fs::write(
+        env_dir.join("e"),
+        "ACCEPT_LICENSE=\"-* MIT\"\nACCEPT_PROPERTIES=\"-live\"\nACCEPT_RESTRICT=\"-bindist\"\n",
+    )
+    .unwrap();
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+    assert_eq!(
+        config.package_license,
+        vec![(
+            "dev-libs/a".to_string(),
+            vec!["-*".to_string(), "MIT".to_string()]
+        )]
+    );
+    assert_eq!(
+        config.package_properties,
+        vec![("dev-libs/a".to_string(), vec!["-live".to_string()])]
+    );
+    assert_eq!(
+        config.package_accept_restrict,
+        vec![("dev-libs/a".to_string(), vec!["-bindist".to_string()])]
+    );
+}
+
+#[test]
 fn missing_profile_and_make_conf_yield_empty_config() {
     let empty_root = TempDir::new("portage-profile-test-empty-root");
     let _ = fs::create_dir_all(&empty_root);
@@ -549,9 +664,9 @@ fn same_repo_colon_profile_parent_outside_any_known_repo_is_a_clear_error() {
 }
 
 #[test]
-fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor() {
-    // Diamond: "shared" must contribute its USE flag once, and the
-    // visited-set mechanism must not block a legitimate multi-path DAG.
+fn diamond_profile_inheritance_sources_a_shared_ancestor_on_each_visit() {
+    // Diamond: PMS 5.2.1 sources a shared ancestor on every visit, so
+    // `shared` runs again after `left` removed `sharedflag`.
     let root = TempDir::new("portage-profile-test-diamond");
     let profile_dir = root.join("etc/portage");
     fs::create_dir_all(&profile_dir).unwrap();
@@ -560,6 +675,7 @@ fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor() {
     }
     fs::write(root.join("shared/make.defaults"), "USE=\"sharedflag\"\n").unwrap();
     fs::write(root.join("left/parent"), "../shared\n").unwrap();
+    fs::write(root.join("left/make.defaults"), "USE=\"-sharedflag\"\n").unwrap();
     fs::write(root.join("right/parent"), "../shared\n").unwrap();
     fs::write(root.join("top/parent"), "../left\n../right\n").unwrap();
     fs::write(root.join("top/make.defaults"), "USE=\"${USE} topflag\"\n").unwrap();
@@ -2229,6 +2345,75 @@ fn package_env_resolves_env_file_use_including_source_and_missing_files() {
 }
 
 #[test]
+fn package_env_orders_entries_by_atom_specificity() {
+    let root = TempDir::new("portage-profile-test-package-env-specificity");
+    let repo = root.join("repo");
+    let portage_dir = root.join("etc/portage");
+    let env_dir = portage_dir.join("env");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::create_dir_all(&env_dir).unwrap();
+    for name in ["on", "off", "on2", "off2"] {
+        fs::write(
+            env_dir.join(name),
+            format!("USE=\"{name}\"\nVAR=\"{name}\"\n"),
+        )
+        .unwrap();
+    }
+    // Specific line first, wildcard after; two equal-specificity lines keep
+    // their file order.
+    fs::write(
+        portage_dir.join("package.env"),
+        "dev-libs/a off\n\
+         dev-libs/* on\n\
+         <=dev-libs/a-1 on2\n\
+         >=dev-libs/a-0 off2\n",
+    )
+    .unwrap();
+
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+
+    let expected = vec![
+        "dev-libs/*",
+        "dev-libs/a",
+        "<=dev-libs/a-1",
+        ">=dev-libs/a-0",
+    ];
+    assert_eq!(
+        config
+            .package_env
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        config
+            .package_env_use
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        config
+            .package_env_vars
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
 fn package_env_expands_dollar_vars_against_the_global_map_with_chaining() {
     // Portage `_grab_pkg_env`'s per-package expand map: make.conf values plus
     // same-file and earlier-file chaining. The scalar half expands the same way.
@@ -2799,7 +2984,7 @@ fn user_package_keywords_feeds_the_accept_dict_first_with_a_deprecation_warning(
     let accept_path = root.join("etc/portage/package.accept_keywords");
     assert!(config.config_warnings.iter().any(|w| w
         == &format!(
-            "portage/package/ebuild/_config/KeywordsManager.py:89: UserWarning: {} is deprecated, use {} instead\n  warnings.warn(",
+            "!!! {} is deprecated, use {} instead",
             keywords_path.display(),
             accept_path.display()
         )));
@@ -2855,7 +3040,7 @@ fn user_profile_eapi_gates_package_use_wildcards() {
     // file (S0 u11) the same line is kept, silently.
     let root = user_profile_test_root(
         "portage-profile-test-user-eapi5",
-        &[],
+        &[("make.defaults", "ARCH=\"amd64\"\n")],
         &[("eapi", "5\n"), ("package.use", "*/t341-dep x\n")],
     );
     let config = resolve_user_profile_test_root(&root);
@@ -2869,7 +3054,7 @@ fn user_profile_eapi_gates_package_use_wildcards() {
 
     let root = user_profile_test_root(
         "portage-profile-test-user-noeapi",
-        &[],
+        &[("make.defaults", "ARCH=\"amd64\"\n")],
         &[("package.use", "*/t341-dep x\n")],
     );
     let config = resolve_user_profile_test_root(&root);
@@ -2947,5 +3132,102 @@ fn bashrc_files_for_orders_package_bashrc_by_atom_specificity() {
             p("/u/slot2"),
             p("/u/exact"),
         ]
+    );
+}
+
+#[test]
+fn use_expand_flag_tokens_prefix_and_replace() {
+    assert_eq!(
+        use_expand_flag_tokens("VIDEO_CARDS", "y", false),
+        vec!["video_cards_y".to_string()]
+    );
+    assert_eq!(
+        use_expand_flag_tokens("VIDEO_CARDS", "y -x", true),
+        vec![
+            "-video_cards_*".to_string(),
+            "video_cards_y".to_string(),
+            "-video_cards_x".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn envd_package_env_and_env_use_expand_fold_in_their_tiers() {
+    let root = TempDir::new("portage-profile-test-use-expand-tiers");
+    let repo = root.join("repo");
+    let profile = repo.join("profiles/default");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(portage_dir.join("env")).unwrap();
+    fs::write(
+        profile.join("make.defaults"),
+        "ARCH=\"amd64\"\nUSE_EXPAND=\"VIDEO_CARDS\"\nUSE=\"profileflag\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&profile, portage_dir.join("make.profile")).unwrap();
+    fs::write(
+        root.join("etc/profile.env"),
+        "export USE=\"envdflag\"\nexport VIDEO_CARDS=\"y\"\n",
+    )
+    .unwrap();
+    fs::write(portage_dir.join("package.env"), "app-misc/b e\n").unwrap();
+    fs::write(
+        portage_dir.join("env/e"),
+        "USE=\"-* baz\"\nVIDEO_CARDS=\"y\"\n",
+    )
+    .unwrap();
+
+    let resolve = || {
+        resolve_config(ResolveConfigArgs {
+            config_root: &root,
+            main_repo_location: &repo,
+            overlay_repos: &[],
+            repo_aliases: &[],
+            main_repo_name: "testrepo",
+            repo_masters: &HashMap::new(),
+            eroot: &root,
+        })
+        .expect("config must resolve")
+    };
+
+    let config = with_test_env(&[], resolve);
+    assert_eq!(
+        config.envd_use_tokens,
+        vec![
+            "envdflag".to_string(),
+            "-video_cards_*".to_string(),
+            "video_cards_y".to_string(),
+        ]
+    );
+    assert_eq!(
+        config.package_env_use,
+        vec![(
+            "app-misc/b".to_string(),
+            vec![
+                "-*".to_string(),
+                "baz".to_string(),
+                "-video_cards_*".to_string(),
+                "video_cards_y".to_string(),
+            ]
+        )]
+    );
+
+    let env_config = with_test_env(&[("USE", "-* baz"), ("VIDEO_CARDS", "y")], resolve);
+    assert!(
+        env_config
+            .env_use_tokens
+            .iter()
+            .any(|t| t == "-video_cards_*")
+    );
+    assert_eq!(
+        env_config.env_use_tokens.last().map(String::as_str),
+        Some("video_cards_y")
+    );
+    assert!(
+        !env_config
+            .conf_use_tokens
+            .iter()
+            .any(|t| t.contains("video_cards_y"))
     );
 }

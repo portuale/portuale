@@ -13,4 +13,7 @@ The client's world files on a remote install (#1170).
 
 ## fn unit_merged
 - Portage `Scheduler._world_atom`, per merged package. Called before the server ledger write: the package is on the client even if the ledger fails.
-- A failed `pkg_postinst` records nothing, as locally. The remote run still exits 0 for it (not changed by #1170).
+- A failed `pkg_postinst` records nothing and makes the run exit 1, as locally.
+
+## fn ship_pending_moves
+- Empty-plan path: installs the client binary when needed, and calls `carry_out_moves` before the world favorites are sent.

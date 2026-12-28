@@ -16,14 +16,18 @@
 use crate::fetch::{self, FetchOptions};
 
 mod brush_launcher;
+mod build_log_qa;
 mod commands;
 mod depend_phase;
 mod environment;
 mod fetch_sources;
+mod image_qa;
+mod lafile;
 mod misc_functions;
 mod package_env;
 mod phase_env;
 mod phase_hooks;
+mod phase_notes;
 mod post_install_meta;
 mod run_phase;
 mod runtime_paths;
@@ -38,14 +42,17 @@ mod standalone_config;
 mod tests;
 
 pub(crate) use brush_launcher::*;
+pub(crate) use build_log_qa::*;
 pub use commands::*;
 pub(crate) use depend_phase::*;
 pub(crate) use environment::*;
 pub(crate) use fetch_sources::*;
+pub(crate) use image_qa::*;
 pub(crate) use misc_functions::*;
 pub(crate) use package_env::*;
 pub(crate) use phase_env::*;
 pub(crate) use phase_hooks::*;
+pub(crate) use phase_notes::*;
 pub(crate) use post_install_meta::*;
 pub(crate) use run_phase::*;
 pub(crate) use runtime_paths::*;

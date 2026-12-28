@@ -289,6 +289,8 @@ pub struct BuildBundleArgs<'a> {
     pub gpg: &'a crate::binpkg::GpgVerify,
     pub install_mask: &'a str,
     pub install_mask_prunes_usr_share: bool,
+    /// Where the hook files of the client's phases come from.
+    pub hooks: Option<crate::remote::HookSource<'a>>,
 }
 
 /// Stage one binpkg file (`.gpkg.tar` or `.tbz2`) into a wire bundle
@@ -306,6 +308,7 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
         gpg,
         install_mask,
         install_mask_prunes_usr_share,
+        hooks,
     } = args;
     let name = binpkg_path
         .file_name()
@@ -328,10 +331,8 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let category = meta_get("CATEGORY")
-        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
-    let pf =
-        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
+    let crate::ebuild_merge::BinpkgName { category, pf, .. } =
+        crate::ebuild_merge::binpkg_name(&meta, binpkg_path)?;
     let slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
     let repo = meta_get("repository")
         .or_else(|| meta_get("REPO"))
@@ -400,7 +401,7 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
     let manifest = BundleManifest {
         format: 1,
         cpv: format!("{category}/{pf}"),
-        slot,
+        slot: slot.clone(),
         repo,
         has_environment,
     };
@@ -428,7 +429,15 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
     }
 
     let ebuild_file = build_info.join(format!("{pf}.ebuild"));
-    let defined = std::fs::read_to_string(build_info.join("DEFINED_PHASES")).unwrap_or_default();
+    let mut defined =
+        std::fs::read_to_string(build_info.join("DEFINED_PHASES")).unwrap_or_default();
+    if let Some(source) = hooks {
+        let package = source.package(&category, &pf, &slot);
+        defined = crate::ebuild_phases::defined_or_hooked(&defined, package);
+        source
+            .files_for(&category, &pf, &slot)?
+            .write(&unit.join("hooks"))?;
+    }
     let phases = select_phases(&defined, ebuild_file.is_file(), has_environment);
     let postinst_defined = has_environment
         && ebuild_file.is_file()
@@ -546,6 +555,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         assert_eq!(staged.manifest.cpv, "dev-libs/packagepkg-1.0");
@@ -586,6 +596,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         assert_eq!(staged.manifest.repo, "testrepo");
@@ -598,6 +609,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         assert_eq!(staged.manifest.repo, "__unknown__");
@@ -618,6 +630,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         let bytes = std::fs::read(&binpkg).unwrap();
@@ -653,6 +666,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "/usr/share/packagepkg",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         assert_eq!(
@@ -698,6 +712,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         assert!(
@@ -730,6 +745,7 @@ mod tests {
             gpg: &crate::binpkg::GpgVerify::default(),
             install_mask: "",
             install_mask_prunes_usr_share: false,
+            hooks: None,
         })
         .expect("fixture tbz2 stages");
         let passthrough = tmp.join("packagepkg-1.0/bin/bzip2-passthrough");

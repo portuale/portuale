@@ -91,18 +91,24 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         on: lib_check,
         preserve_libs: config_has_preserve_libs(config),
     };
-    let (result, recomputed) =
-        apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
-            portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
-                root,
-                repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                args: &args,
-                lib_protected_providers: providers,
-                package_provided: &config.package_provided,
-            })
-        });
+    let checked = apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
+        portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            args: &args,
+            lib_protected_providers: providers,
+            package_provided: &config.package_provided,
+        })
+    });
+    let (result, recomputed) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            eprintln!("emerge: nothing removed: {e}");
+            return ExitCode::from(1);
+        }
+    };
     if recomputed {
         if resolution_notice_shown(quiet || debug, false) {
             println!("\nCalculating dependencies ... done!");
@@ -140,6 +146,7 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         config,
         repos,
         preserve_order: result.ordered,
+        clean_world: true,
         pretend,
         json,
         ask,
@@ -370,9 +377,9 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
 
     // `sys-apps/portage` self-skip: selected versions move to `protected`
     // with the eerror. Dead code in practice (never installed twice), kept
-    // for fidelity. `--clean` does not self-skip.
+    // for fidelity. `--clean` and a foreign ROOT do not self-skip.
     // Portage: unmerge.py, _unmerge_display
-    if !is_clean {
+    if !is_clean && root == Path::new("/") {
         for cp in &mut selection {
             if (cp.category.as_str(), cp.package.as_str()) == ("sys-apps", "portage") {
                 for v in std::mem::take(&mut cp.other_versions) {
@@ -398,8 +405,8 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
     // "Still listed in package sets" warning; same machinery as the
     // unmerge path.
     // Portage: unmerge.py, _unmerge_display
-    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(config_root, root)
-    {
+    let sets = package_sets(root, config_root, repos, config);
+    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(&sets, root) {
         Ok(sets) => sets,
         Err(e) => {
             eprintln!("emerge: {e}");
@@ -490,10 +497,13 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
             load_average,
             ordered: false,
             unmerge_deps: None,
+            clean_world: true,
+            active_sets: &[],
         });
     }
-    if json {
-        print_removal_json(root, config, &removal_list);
+    if json && let Err(e) = print_removal_json(root, config, &removal_list) {
+        eprintln!("!!! {e}");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }

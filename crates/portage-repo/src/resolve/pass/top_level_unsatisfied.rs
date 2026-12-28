@@ -100,8 +100,27 @@ pub(crate) fn user_patches_abort_prefix(
     if ctx.binpkg_respect_user_patches_explicit {
         return String::new();
     }
-    let rows = ignored_user_patches_for_atom(binaries, &key.0, &key.1, config, &[]);
-    render_ignored_user_patch_binaries(&rows, ctx.root, ctx.verbose).unwrap_or_default()
+    let mut rows = Vec::new();
+    for binary in binaries {
+        let (category, package) = key;
+        if !ctx.binpkg_respect_user_patches
+            || binary_user_patches_ok(binary, category, package, config)
+        {
+            continue;
+        }
+        rows.push(IgnoredBinary {
+            cpv: format!("{category}/{package}-{}", binary.version),
+            repo_name: binary.repo_name.clone(),
+            reason: BinaryRejection::UserPatches(user_patch_files_for(
+                config,
+                category,
+                package,
+                &binary.version,
+                &binary.slot,
+            )),
+        });
+    }
+    render_ignored_binaries(&rows, ctx.verbose)
 }
 
 /// The values [`note_world_member_kept_without_package`] reads from its caller.
@@ -281,20 +300,7 @@ pub(crate) fn step_top_level_unsatisfied(
                         atom_str: current_atom,
                         config,
                         xinfo: &format!("{current_atom:?}"),
-                        gate: BinaryRespectUseGate {
-                            respect_use: ctx.binpkg_respect_use,
-                            newuse: ctx.newuse,
-                            changed_use: ctx.changed_use,
-                            user_patches: ctx.binpkg_respect_user_patches,
-                            ebuilds: &[],
-                            changed_deps: binpkg_changed_deps_active(ctx.usepkgonly).then_some(
-                                BinaryChangedDepsGate {
-                                    root: ctx.root,
-                                    with_bdeps: ctx.with_bdeps,
-                                    gate: ctx.gate(),
-                                },
-                            ),
-                        },
+                        gate: BinaryGate::of_ctx(ctx, &[]),
                         binary_header: true,
                     })
                 {
@@ -316,10 +322,19 @@ pub(crate) fn step_top_level_unsatisfied(
                 return Err(Error::Detail(report));
             }
             // A binary the `--usepkg-exclude`/`--usepkg-include` filters dropped is
-            // reported as a reason-less masked row, not as a miss.
+            // reported with the option named as its mask reason, not as a miss.
             // Portage: _show_unsatisfied_dep
             if ctx.usepkg || ctx.usepkgonly {
-                let binaries = list_binary_candidates(&ctx.local_binpkg, &key.0, &key.1);
+                let mut binaries = list_binary_candidates(&ctx.local_binpkg, &key.0, &key.1);
+                if ctx.getbinpkg {
+                    binaries.extend(list_remote_binary_candidates(
+                        &config.binrepos,
+                        ctx.root,
+                        &ctx.local_binpkg,
+                        &key.0,
+                        &key.1,
+                    ));
+                }
                 if let Some(report) = usepkg_dropped_binary_report(
                     &binaries,
                     current_atom,
@@ -366,20 +381,7 @@ pub(crate) fn step_top_level_unsatisfied(
                         atom_str: current_atom,
                         config,
                         xinfo: &format!("{current_atom:?}"),
-                        gate: BinaryRespectUseGate {
-                            respect_use: ctx.binpkg_respect_use,
-                            newuse: ctx.newuse,
-                            changed_use: ctx.changed_use,
-                            user_patches: ctx.binpkg_respect_user_patches,
-                            ebuilds: ebuild_pool,
-                            changed_deps: binpkg_changed_deps_active(ctx.usepkgonly).then_some(
-                                BinaryChangedDepsGate {
-                                    root: ctx.root,
-                                    with_bdeps: ctx.with_bdeps,
-                                    gate: ctx.gate(),
-                                },
-                            ),
-                        },
+                        gate: BinaryGate::of_ctx(ctx, ebuild_pool),
                         binary_header: ctx.usepkgonly,
                     })
                 {

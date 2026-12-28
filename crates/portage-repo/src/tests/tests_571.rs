@@ -147,7 +147,10 @@ fn unlisted_category_line_renders_config_root_with_one_trailing_slash() {
         let gate = CategoryGate::new(&repos, &categories, std::path::Path::new(root));
         assert_eq!(
             gate.unlisted_category_line("hidden", "hidden"),
-            format!("\n!!! 'hidden/hidden' has a category that is not listed in {want}")
+            format!(
+                "\n!!! 'hidden/hidden' has a category that no repository lists in profiles/categories.\n\
+                 !!! To use it anyway, add 'hidden' to {want}"
+            )
         );
     }
     std::fs::remove_dir_all(&_base).unwrap();

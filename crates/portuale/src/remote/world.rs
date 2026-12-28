@@ -80,6 +80,26 @@ impl ClientWorld {
         }
     }
 
+    /// Applies the pending package moves on the client, installing the
+    /// client binary first when it is not there yet.
+    ///
+    /// # Errors
+    ///
+    /// The moves cannot reach the client vdb, a transport failure, or the
+    /// client binary cannot be installed.
+    pub(crate) fn ship_pending_moves(&mut self) -> Result<(), String> {
+        let Some(moves) = self.ctx.moves.clone() else {
+            return Ok(());
+        };
+        let control_dir = control_dir();
+        let control = control_dir.as_deref();
+        if !self.binary_ready {
+            ensure_client_binary(&self.ctx, control)?;
+            self.binary_ready = true;
+        }
+        carry_out_moves(&self.ctx, control, &moves)
+    }
+
     /// Adds to the client the lines recorded on the stand-in since it was
     /// copied. Does nothing when there are none.
     ///

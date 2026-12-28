@@ -40,8 +40,9 @@ Rows follow the original: ` - CAT/PF: N KiB` for each archive written and one
 whose build fails is reported as `CAT/PF: <error>` and skipped; the other
 selected packages still build. `Ok(None)` (an archive already there, which
 `quickpkg_from_vdb` leaves alone) counts as success without a row. Exit is 0
-when everything selected was built, 1 when an atom matched nothing or a package
-failed, 2 when the database or `$PKGDIR` cannot be used.
+when everything selected was built and no argument was unmatched, 1 when an
+atom matched nothing (even after building the others; backlog #1358) or a
+package failed, 2 when the database or `$PKGDIR` cannot be used.
 
 ## fn select
 Atom order, as the original iterates its arguments; `world` selects every
@@ -55,6 +56,16 @@ from the config chain (no `-P`), `--include-config`, `--include-unmodified-confi
 `QUICKPKG_DEFAULT_OPTS` (calling env over `make.conf`; command line wins).
 `--help`/`--version` answer as everywhere; an invalid `y`/`n` choice, a bad
 octal `--umask`, no atom and an unknown option are usage errors (rc 2).
+
+`expand_sets` expands every `@set` argument before `build` (backlog #1348):
+`@world` is `@profile` + `@selected` + `@system`, `@selected` is the world
+file plus the sets in `world_sets`, `@installed` is every installed package
+as `cat/pkg:slot`, `@preserved-rebuild` comes from the preserved-libs
+registry, and any other `@name` is read from `etc/portage/sets/<name>`
+(following nested `@sets` once). It reads the same root-scoped profile and
+world files the front end already uses. A set with no definition or no
+members is left as typed, so `build` reports it unmatched and returns 1.
+Portage: bin/quickpkg, quickpkg_set; _sets/__init__.py, files.py.
 
 ## fn binpkgs
 Uses `crate::binpkgs::read` (one reader shared with `qwhich`, `qlist -k` and
@@ -74,9 +85,11 @@ the shared `crate::binpkgs::pkgdir(common, -P value)`.
   original always writes a plain `.tbz2` and no index
   (`qpkg.c:238-295`), so its binpkg is invisible to `emerge -k` until
   something else indexes it.
-- A missing installed file is a reported per-package error and that package
-  is skipped; the original's `tar` ignores the missing file and still writes
-  an archive with no member (`qpkg.c:238-243`, host probe 2026-12-03).
+- A missing installed file is reported (`Missing file from local system:
+  "<path>"`) and skipped, and the rest of the package is still written
+  (backlog #1345, #1347; Portage's `gpkg._quickpkg` / `tar_contents`); the
+  original's `tar` drops the missing file without a word and still writes
+  the archive (`qpkg.c:238-243`, host probe 2026-12-03).
 - The build's diagnostics come from the shared `build` and carry no `qpkg:`
   program prefix; option errors still do. The original prefixes `errp`/
   `warn` with the program name.

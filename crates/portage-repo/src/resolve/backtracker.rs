@@ -183,9 +183,16 @@ impl Backtracker {
             .expect("feedback() only after get() returned params");
         let current_terminal = self.nodes[current_idx].terminal;
         let (mut params, terminal, mask_cost) = match kind {
-            BacktrackFeedback::Config { params }
-            | BacktrackFeedback::RevDep { params }
-            | BacktrackFeedback::Circular { params } => (*params, current_terminal, 0),
+            BacktrackFeedback::Config { params } | BacktrackFeedback::Circular { params } => {
+                (*params, current_terminal, 0)
+            }
+            // The report of a failed search must not call a version missing
+            // that only the search itself masked.
+            BacktrackFeedback::RevDep { params } => {
+                let masked = &self.nodes[current_idx].params.runtime_pkg_mask;
+                let terminal = current_terminal && params.runtime_pkg_mask == *masked;
+                (*params, terminal, 0)
+            }
             BacktrackFeedback::SlotConflict { base, choices } => {
                 // Keep the pass's merged accumulators on the node itself: the
                 // mask children below are non-terminal, so `get_best_run`

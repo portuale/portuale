@@ -28,8 +28,9 @@
 ## fn colon_profile_parent_is_not_expanded_when_the_repo_lacks_portage_2
 - Portage `_allow_parent_colon` gate.
 
-## fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor
-- Since flags are a set, double-application isn't observable via membership; the test proves the visited-set/cycle-safety mechanism (which also protects genuine cycles) doesn't block a legitimate multi-path DAG.
+## fn diamond_profile_inheritance_sources_a_shared_ancestor_on_each_visit
+- Renamed from `diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor` for backlog #1289: the old test encoded the non-PMS assumption that a shared ancestor is applied once (its comment said "`shared` must contribute its USE flag once" and relied on the global `visited` set).
+- PMS 5.2.1 requires sourcing a duplicate parent every time it is encountered (depth first, left to right). To make double sourcing observable in the set-valued `use_flags`, `left` now has `make.defaults` `USE="-sharedflag"` in addition to `parent` `../shared`, so order is `shared` (`+sharedflag`) -> `left` (`-sharedflag`) -> `shared` (`+sharedflag` again) -> `right` -> `top` (`+topflag`). Final `use_flags` must be `{sharedflag, topflag}`; under the old deduplicated chain `[shared, left, right, top]` `left` removed `sharedflag` permanently and the test fails with `{topflag}`.
 
 ## fn package_mask_unmask_accept_keywords_load_correctly
 - Fixture sets no global ACCEPT_KEYWORDS, so the bare atom's Portage `accept_keywords_defaults` substitution has nothing to derive a "~arch" set from; see the dedicated accept_keywords_defaults tests for the substitution producing tokens.
@@ -79,6 +80,13 @@
 ## fn profile_make_defaults_use_expand_is_folded_per_level_before_package_use
 - Portage config.py 2849-2889: a USE_EXPAND value set in a profile level's make.defaults is translated to its equivalent USE flag in that level's make_defaults_use, prepended before the raw `USE=`, so the same level's package.use can still cancel it -- and it is NOT also folded into the high-priority conf tier. Portage skips `configdict["defaults"]` in its re-fold (2964). The neovim `^^ ( lua_single_target_* )` case in miniature.
 
+## fn accept_values_stack_profile_make_conf_and_environment
+- Backlogs #1305/#1306/#1308 unit pin: profile `make.defaults` sets `* -@EULA` / `* -interactive` / `* -bindist`, make.conf adds `MyEULA` / `-live` / `-test`, env adds `OTHER` / `foo` / `bar`; resolved lists keep the stacked order, expand `@EULA` after pruning, and default to `* -@EULA` only when empty.
+- Expected value grounded in Portage `config.py:2811-2846` (`regenerate` pools env.d/globals/defaults/conf/pkg/env raw tokens, calls `prune_incremental`, then `set_accept_license_str` expands groups).
+
+## fn package_env_accept_values_become_per_package_accept_entries
+- Backlog #1307 unit pin: `dev-libs/a e` with env file `ACCEPT_LICENSE="-* MIT"`, `ACCEPT_PROPERTIES="-live"`, `ACCEPT_RESTRICT="-bindist"` adds the tokens to the three per-package accept lists for `dev-libs/a`.
+
 ## fn use_expand_value_set_at_two_profile_levels_stacks_incrementally
 - Real Gentoo shape: `profiles/default/linux/make.defaults` sets `VIDEO_CARDS="dummy fbdev"`; `profiles/arch/amd64/make.defaults` sets `VIDEO_CARDS="amdgpu fbdev intel ..."`. VIDEO_CARDS is not in INCREMENTALS, but Portage config.py folds each level's value into that level's USE (2853-2866), and USE is incremental.
 
@@ -111,6 +119,9 @@
 
 ## fn package_env_resolves_env_file_use_including_source_and_missing_files
 - Fixture: `debug` sources `common` (which sets "commonflag"); `debug` itself sets "dbgflag" plus a non-USE var; `shared` sets "sharedflag -commonflag". Non-USE scalar half: `debug`'s CFLAGS only.
+
+## fn package_env_orders_entries_by_atom_specificity
+- `package.env` entries are stable-sorted ascending by `atom_specificity` before expansion: wildcard first, plain atom next, then two equal-specificity atoms in file order. All three derived fields (`package_env`, `package_env_use`, `package_env_vars`) keep that order.
 
 ## fn package_env_expands_dollar_vars_against_the_global_map_with_chaining
 - Portage `_grab_pkg_env`'s per-package expand map: `${SHARED}` from make.conf (already global), `INNER` from the same file's earlier line, `ACROSS` from an earlier file of the same entry.

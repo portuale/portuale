@@ -81,6 +81,7 @@ fn resolve_blockers_matches_a_graph_resolved_package_with_no_installed_candidate
         graph_entry("dev-libs", "target", "2.0"),
     ];
     let pending = vec![PendingBlocker {
+        running: false,
         atom_str: "!!dev-libs/target".to_string(),
         strong: true,
         buildtime: true,
@@ -122,6 +123,7 @@ fn resolve_blockers_matches_a_graph_resolved_package_with_no_installed_candidate
 fn resolve_blockers_skips_a_blocker_matching_its_own_owner() {
     let entries = vec![graph_entry("dev-libs", "owner", "1.0")];
     let pending = vec![PendingBlocker {
+        running: false,
         atom_str: "!dev-libs/owner".to_string(),
         strong: false,
         buildtime: false,
@@ -152,6 +154,7 @@ fn resolve_blockers_drops_a_use_dep_blocker_the_target_does_not_satisfy() {
         resolve_blockers(
             Path::new("/nonexistent-root-for-this-test"),
             &[PendingBlocker {
+                running: false,
                 atom_str: atom.to_string(),
                 strong: true,
                 buildtime: true,
@@ -194,6 +197,7 @@ fn resolve_blockers_buildpkgonly_gate() {
         resolve_blockers(
             &dir,
             &[PendingBlocker {
+                running: false,
                 atom_str: atom.to_string(),
                 strong,
                 buildtime,
@@ -241,6 +245,7 @@ fn resolve_blockers_drops_a_blocker_from_a_superseded_walk_candidate() {
     });
     let entries = vec![graph_entry("dev-libs", "blk0x", "2")];
     let stale = PendingBlocker {
+        running: false,
         atom_str: "!=dev-libs/blk0y-3".to_string(),
         strong: false,
         buildtime: false,
@@ -257,6 +262,7 @@ fn resolve_blockers_drops_a_blocker_from_a_superseded_walk_candidate() {
     );
     // Control: the merged instance's own blocker still files.
     let current = PendingBlocker {
+        running: false,
         atom_str: "!=dev-libs/blk0y-3".to_string(),
         strong: false,
         buildtime: false,
@@ -298,6 +304,7 @@ fn resolve_blockers_keeps_an_installed_match_replaced_in_its_slot_as_satisfied()
         to: "2.0".into(),
     };
     let pending = PendingBlocker {
+        running: false,
         atom_str: "!<dev-libs/blocked-2.0".to_string(),
         strong: false,
         buildtime: false,
@@ -318,6 +325,7 @@ fn resolve_blockers_keeps_an_installed_match_replaced_in_its_slot_as_satisfied()
     assert_eq!(
         conflicts[0].conflict.satisfied_by,
         Some(BlockerSatisfiedBy::Replacement {
+            running: false,
             cp: ("dev-libs".to_string(), "blocked".to_string()),
             slot: "0".to_string(),
         })
@@ -329,6 +337,7 @@ fn resolve_blockers_keeps_an_installed_match_replaced_in_its_slot_as_satisfied()
     other_slot.slot = Some("1".to_string());
     other_slot.sub_slot = Some("1".to_string());
     let pending = PendingBlocker {
+        running: false,
         atom_str: "!<dev-libs/blocked-2.0".to_string(),
         strong: false,
         buildtime: false,
@@ -374,6 +383,7 @@ fn resolve_blockers_keeps_an_installed_match_replaced_in_its_slot_as_satisfied()
         slot_operator_rebuild: false,
     };
     let pending = PendingBlocker {
+        running: false,
         atom_str: "!<dev-libs/blocked-2.0".to_string(),
         strong: false,
         buildtime: false,
@@ -438,6 +448,7 @@ fn resolve_blockers_uninstalls_a_settled_block_when_the_cp_moves_slot() {
     upgrade.slot = Some("1".to_string());
     upgrade.sub_slot = Some("2".to_string());
     let pending = || PendingBlocker {
+        running: false,
         atom_str: "!dev-libs/blocked:0".to_string(),
         strong: false,
         buildtime: false,
@@ -558,6 +569,7 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
         walk_chosen: false,
     };
     let pb = |atom: &str, owner: &str| PendingBlocker {
+        running: false,
         atom_str: atom.to_string(),
         strong: false,
         buildtime: false,
@@ -679,6 +691,7 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
     let conflicts = resolve_blockers(
         Path::new("/nonexistent-root-for-this-test"),
         &[PendingBlocker {
+            running: false,
             atom_str: "!<dev-libs/blocked-3".to_string(),
             strong: false,
             buildtime: false,
@@ -768,6 +781,7 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
             .conflict
             .satisfied_by,
         Some(BlockerSatisfiedBy::Replacement {
+            running: false,
             cp: ("dev-libs".to_string(), "blocked".to_string()),
             slot: "0".to_string(),
         })
@@ -851,6 +865,7 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
     let soft = resolve_blockers(
         Path::new("/nonexistent-root-for-this-test"),
         &[PendingBlocker {
+            running: false,
             atom_str: "!dev-libs/blocked".to_string(),
             strong: false,
             buildtime: false,
@@ -869,6 +884,7 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
     let strong = resolve_blockers(
         Path::new("/nonexistent-root-for-this-test"),
         &[PendingBlocker {
+            running: false,
             atom_str: "!!dev-libs/blocked".to_string(),
             strong: true,
             buildtime: true,
@@ -908,6 +924,7 @@ fn resolve_blockers_tags_a_scanned_nomerge_owner_with_its_own_removal() {
         installed_use: "flip",
     });
     let pb = || PendingBlocker {
+        running: false,
         atom_str: "!<dev-libs/blocked-2.0".to_string(),
         strong: false,
         buildtime: false,
@@ -942,7 +959,7 @@ fn resolve_blockers_tags_a_scanned_nomerge_owner_with_its_own_removal() {
     // the removal entry and the row rides it.
     let mut entries = vec![upgrade];
     let mut orphans: Vec<OrphanBlocker> = Vec::new();
-    file_blocker_conflicts(&mut entries, &dir, conflicts, &mut orphans);
+    file_blocker_conflicts(&mut entries, &dir, false, conflicts, &mut orphans);
     assert_eq!(entries.len(), 2);
     let removal_entry = entries
         .iter()
@@ -980,7 +997,7 @@ fn resolve_blockers_tags_a_scanned_nomerge_owner_with_its_own_removal() {
     );
     let mut entries = vec![upgrade];
     let mut orphans: Vec<OrphanBlocker> = Vec::new();
-    file_blocker_conflicts(&mut entries, &dir, conflicts, &mut orphans);
+    file_blocker_conflicts(&mut entries, &dir, false, conflicts, &mut orphans);
     assert!(
         entries.iter().all(|e| e.package != "bparent"),
         "an unresolved absent-owner row fabricates no removal"
@@ -1086,6 +1103,7 @@ fn unwalked_scan_skips_without_merge_bound_entries_and_blocker_free_owners() {
 fn resolve_blockers_returns_nothing_when_the_target_matches_nothing() {
     let entries = vec![graph_entry("dev-libs", "owner", "1.0")];
     let pending = vec![PendingBlocker {
+        running: false,
         atom_str: "!dev-libs/nonexistent".to_string(),
         strong: false,
         buildtime: false,

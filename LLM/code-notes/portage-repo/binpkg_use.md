@@ -34,3 +34,8 @@
 ## fn read_binary_metadata_any_instance (BinaryBuild, backlog #1070 bug A)
 - Backlog #1070 bug A: the exact lookup now matches `BUILD_TIME` too. Before, the local index was asked first for the `BUILD_ID` alone, so a stale local build with the chosen binhost build's id shadowed it and the walk read the wrong dependency strings (libfido2 build 2 `openssl:0/3=` versus `openssl:0/4=`). Callers: `enqueue_graphed_entry`, `built_parent_update_probe`, the pubgrub bridge's binary facts (`solver_bridge.rs`), `RemoteBinhostIndex::metadata`.
 - The fallback (newest build of the version) is tried only when the exact build is in no index.
+
+## fn asked_use_tokens, BinpkgRespectUseOkArgs::asked_use
+- #1220 (owner decision D1): a binary that differs from the configured USE only in values a dependency asks for is used. Portage gets there by applying the atom's USE to the ebuild first (`_pkg_use_enabled(myeb, target_use)` in `_wrapped_select_pkg_highest_available_imp`). Here the difference is forgiven instead: the rule can only admit a binary, never refuse one that was fine, and it needs no changed configuration.
+- A flag the profile forces or masks, or one the ebuild dropped from `IUSE`, is still a mismatch.
+- The default solver takes the values from the atom it resolves. A pubgrub pool belongs to a package, not to an atom, so `note_asked_use` (`solver_bridge/solve.rs`) takes them from the USE changes the last round would need and solves again with those binaries offered.

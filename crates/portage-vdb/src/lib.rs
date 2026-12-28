@@ -46,8 +46,10 @@ mod types;
 pub use contents::{ContentsLine, parse_line, paths};
 pub use convert::{CopyReport, VerifyReport, copy_all, verify};
 pub use error::{Error, Result};
-pub use files::FilesDb;
-pub use files_write::{STORE_FILES, format_preserved_libs, parse_preserved_libs};
+pub use files::{FilesDb, vdb_dir_path};
+pub use files_write::{
+    STORE_FILES, format_preserved_libs, parse_preserved_libs, preserved_libs_path,
+};
 pub use frozen::{FrozenScope, freeze};
 #[cfg(feature = "vdb-redb")]
 pub use redb_db::{RedbDb, SCHEMA_VERSION as REDB_SCHEMA_VERSION};
@@ -221,6 +223,9 @@ pub trait InstalledDb: Send + Sync {
 
     /// One named file of every live entry, in listing order; `None`
     /// where the file is missing.
+    ///
+    /// # Errors
+    /// The entries cannot be listed.
     fn read_file_all(&self, name: &str) -> Result<Vec<(EntryKey, Option<Vec<u8>>)>>;
 
     /// A whole live entry for a converter: every file with its bytes,
@@ -292,7 +297,8 @@ pub trait WriteTxn {
     fn put_entry_file(&mut self, key: &EntryKey, name: &str, data: &[u8]) -> Result<()>;
 
     /// Copy the regular file `src` into the pending entry for `key` as
-    /// `name` (the mode comes with it).
+    /// `name` (content only; the mode is `0644`).
+    // Portage: vartree.py, dblink.copyfile (`shutil.copyfile`)
     fn copy_entry_file(&mut self, key: &EntryKey, name: &str, src: &Path) -> Result<()>;
 
     /// Tick the counter store and return the new value: the larger of the
@@ -394,17 +400,10 @@ mod redb_tests {
 
     #[test]
     fn test_redb_smoke() {
-        let temp_dir = std::env::temp_dir().join("redb-smoke-test");
+        let temp_dir = portage_util::TempDir::new("redb-smoke-test");
         let db_path = temp_dir.join("test.db");
-
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir(&temp_dir);
-        let _ = std::fs::create_dir_all(&temp_dir);
 
         let result = redb_smoke(&db_path);
         assert!(result.is_ok(), "redb_smoke failed: {:?}", result);
-
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir(&temp_dir);
     }
 }

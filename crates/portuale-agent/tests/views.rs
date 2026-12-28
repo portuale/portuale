@@ -6,10 +6,9 @@
 //! ended, `screen.dat`; one test runs a real job to cover the live emulator.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use portage_util::TempDir as TestDir;
 use portuale_agent::lines::{FrozenLines, write_screen};
 use portuale_agent::meta::{LINES_FILE, LINES_INDEX_FILE, META_FILE, PTY_FILE, SCREEN_FILE};
 use portuale_agent::{Error, MAX_LOG_BYTES, Runner};
@@ -17,34 +16,6 @@ use portuale_agent_proto::{
     Anchor, DEFAULT_MAX_FRAME_BYTES, JobId, JobState, Line, LogRequest, LogResponse, RunRequest,
     ViewFrame, ViewMode,
 };
-
-/// A scratch directory removed when the test ends.
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "portuale-agent-views-{}-{name}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// A runner over the scratch directory. Its worker never gets a job from these
 /// tests unless one is submitted.

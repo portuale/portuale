@@ -111,6 +111,7 @@ struct BinaryDepsKey {
     category: String,
     package: String,
     version: String,
+    repo_name: String,
     with_bdeps: bool,
     built_use_fp: (usize, u64),
     binary_deps_fp: u64,
@@ -153,6 +154,7 @@ impl BinaryDepsKey {
             category: args.category.to_string(),
             package: args.package.to_string(),
             version: args.candidate.version.clone(),
+            repo_name: args.candidate.repo_name.clone(),
             with_bdeps: args.with_bdeps,
             built_use_fp: (len, acc),
             binary_deps_fp: hasher.finish(),
@@ -179,10 +181,8 @@ fn binary_deps_changed_uncached(args: BinaryDepsChangedArgs<'_>) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
-        .iter()
-        .filter(|c| c.version == candidate.version)
-        .max_by_key(|c| c.repo_priority)
+    let Some(resolved) =
+        equivalent_ebuild(&repo_candidates, &candidate.version, &candidate.repo_name)
     else {
         return false;
     };
@@ -222,6 +222,21 @@ fn binary_deps_changed_uncached(args: BinaryDepsChangedArgs<'_>) -> bool {
     }
     built_by_key != ebuild_by_key
 }
+
+/// The ebuild a built package is compared with: the one of the repository it
+/// came from, else the one of the first repository that has the version.
+// Portage: depgraph.py, _equiv_ebuild
+fn equivalent_ebuild<'a>(
+    candidates: &'a [Candidate],
+    version: &str,
+    repo: &str,
+) -> Option<&'a Candidate> {
+    candidates
+        .iter()
+        .filter(|c| c.version == version)
+        .max_by_key(|c| (c.repo_name == repo, c.repo_priority))
+}
+
 /// Arguments of [`deps_changed`].
 pub(crate) struct DepsChangedArgs<'a> {
     pub(crate) root: &'a Path,
@@ -277,11 +292,8 @@ fn deps_changed_for(args: DepsChangedArgs<'_>, dep_keys: &[&str]) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
-        .iter()
-        .filter(|c| c.version == version)
-        .max_by_key(|c| c.repo_priority)
-    else {
+    let repo = read_vdb_string(root, category, package, version, "repository");
+    let Some(resolved) = equivalent_ebuild(&repo_candidates, version, &repo) else {
         return false;
     };
     let pf = format!("{package}-{version}");
@@ -342,18 +354,8 @@ pub(crate) fn read_vdb_slot(
     split_slot(&read_vdb_string(root, category, package, version, "SLOT"))
 }
 
-/// `--changed-slot`: whether `version`'s vdb-recorded `SLOT` (main+sub)
-/// differs from the repo's *current* ebuild for that exact version.
-/// Portage: depgraph.py, _changed_slot.
-///
-/// Scope cut: Portage's consumers of `_changed_slot` live in
-/// binary-package/slot-operator-rebuild scheduling portuale has none of;
-/// ported as another independent `PretendOutcome::Reinstall` trigger
-/// instead -- the same "report a reinstall" simplification
-/// `--changed-deps` established. Re-reads the repo's raw `SLOT` value
-/// directly (not `Candidate::slot`, which keeps the main component only).
-/// A repo-side lookup that fails reports "unchanged" (`false`), matching
-/// Portage's `_equiv_ebuild(pkg) is None` -> `False`.
+/// `--changed-slot`: whether the installed `version` has another `SLOT` than
+/// its ebuild has now.
 pub(crate) fn slot_changed(
     gate: CategoryGate<'_>,
     root: &Path,
@@ -361,31 +363,82 @@ pub(crate) fn slot_changed(
     package: &str,
     version: &str,
 ) -> bool {
-    let vdb_slot = read_vdb_slot(root, category, package, version);
+    let recorded = read_vdb_slot(root, category, package, version);
+    let repo = read_vdb_string(root, category, package, version, "repository");
+    ebuild_slot_differs(gate, (category, package, version), &repo, &recorded)
+}
 
+/// Whether the ebuild of a version now has another `(slot, sub-slot)` than
+/// `recorded`, the one a package from `repo` was built with. `false` when that version has
+/// no readable ebuild.
+/// Portage: depgraph.py, _changed_slot
+pub(crate) fn ebuild_slot_differs(
+    gate: CategoryGate<'_>,
+    (category, package, version): (&str, &str, &str),
+    repo: &str,
+    recorded: &(String, String),
+) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
-        .iter()
-        .filter(|c| c.version == version)
-        .max_by_key(|c| c.repo_priority)
-    else {
-        return false;
-    };
-    let pf = format!("{package}-{version}");
-    let Ok(metadata) = repo_aux_metadata(&resolved.repo_location, category, &pf) else {
-        return false;
-    };
-    let repo_slot = split_slot(
-        metadata
-            .get("SLOT")
-            .map(String::as_str)
-            .unwrap_or("")
-            .trim(),
-    );
+    equivalent_ebuild(&repo_candidates, version, repo)
+        .is_some_and(|ebuild| (&ebuild.slot, &ebuild.sub_slot) != (&recorded.0, &recorded.1))
+}
 
-    vdb_slot != repo_slot
+/// Arguments of [`excluded_slot_moves`].
+pub struct ExcludedSlotMovesArgs<'a> {
+    pub root: &'a Path,
+    pub repos: &'a [RepoConfig],
+    pub config: &'a portage_profile::Config,
+    pub excluded: &'a [String],
+}
+
+/// Installed packages kept by `--exclude` whose visible tree ebuild at their
+/// own version moved `(slot, sub-slot)`: `(cpv, slot, sub-slot, tree slot,
+/// tree sub-slot)`, sorted.
+pub fn excluded_slot_moves(
+    args: ExcludedSlotMovesArgs<'_>,
+) -> Vec<(String, String, String, String, String)> {
+    let ExcludedSlotMovesArgs {
+        root,
+        repos,
+        config,
+        excluded,
+    } = args;
+    let mut out = Vec::new();
+    if excluded.is_empty() {
+        return out;
+    }
+    for pkg in all_installed_packages(root).iter() {
+        let cpv = pkg.cpv();
+        if !excluded.iter().any(|ex| matches_cli_option_atom(ex, &cpv)) {
+            continue;
+        }
+        let Ok(candidates) = list_candidates(repos, &pkg.category, &pkg.package) else {
+            continue;
+        };
+        let Some(tree) = candidates
+            .iter()
+            .filter(|c| {
+                c.version == pkg.version && is_visible(c, &pkg.category, &pkg.package, config)
+            })
+            .max_by_key(|c| c.repo_priority)
+        else {
+            continue;
+        };
+        let (slot, sub_slot) = read_vdb_slot(root, &pkg.category, &pkg.package, &pkg.version);
+        if (slot.as_str(), sub_slot.as_str()) != (tree.slot.as_str(), tree.sub_slot.as_str()) {
+            out.push((
+                cpv,
+                slot,
+                sub_slot,
+                tree.slot.clone(),
+                tree.sub_slot.clone(),
+            ));
+        }
+    }
+    out.sort();
+    out
 }
 
 /// `--newrepo`: whether `version`'s vdb-recorded `repository` file differs
@@ -605,6 +658,8 @@ pub(crate) fn candidate_iuse_and_use(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     Some((iuse, use_flags))
 }
@@ -628,8 +683,8 @@ pub(crate) struct ReinstallFlagsForUseChangeArgs<'a> {
 ///
 /// Both branches share one term -- the enablement change of a flag present
 /// in IUSE on both sides -- which alone is the *entire* `--changed-use`
-/// formula. `--newuse` adds IUSE presence changes on top, minus profile-
-/// forced flags (`config.use_force ∪ config.use_mask`).
+/// formula. `--newuse` adds IUSE presence changes on top, minus the flags the
+/// profile forces or masks for this package.
 pub(crate) fn reinstall_flags_for_use_change(
     args: ReinstallFlagsForUseChangeArgs<'_>,
 ) -> Option<Vec<String>> {
@@ -654,18 +709,23 @@ pub(crate) fn reinstall_flags_for_use_change(
         .cloned()
         .collect();
 
-    if newuse {
-        let mut presence_diff: HashSet<String> =
-            orig_iuse.symmetric_difference(&cur_iuse).cloned().collect();
-        let decision = candidate_masked_use_decision(candidate, category, package, config);
-        for forced in config
-            .use_force
-            .union(&config.use_mask)
-            .chain(decision.conditional_usemask.iter())
-        {
-            presence_diff.remove(forced);
-        }
-        flags.extend(presence_diff);
+    if newuse && orig_iuse != cur_iuse {
+        let forced = forced_or_masked_flags_unfiltered(
+            &candidate.keywords,
+            &candidate.match_str(category, package),
+            candidate.build_id.as_deref(),
+            category,
+            package,
+            config,
+        );
+        let masked = candidate_masked_use_decision(candidate, category, package, config);
+        flags.extend(
+            orig_iuse
+                .symmetric_difference(&cur_iuse)
+                .filter(|flag| !forced.contains(*flag))
+                .filter(|flag| !masked.conditional_usemask.contains(*flag))
+                .cloned(),
+        );
     }
 
     if flags.is_empty() {

@@ -504,7 +504,7 @@ pub(crate) fn maybe_bootstrap(
     for (i, e) in pass.entries.iter().enumerate() {
         if i != boot_idx
             && merge_bound_cpv(e).is_some()
-            && graph_view_reaches(&pass.entries, &merge_index, i, boot_idx)
+            && graph_view_reaches(&pass.entries, &merge_index, i, boot_idx, true)
         {
             dependents.insert(i);
         }
@@ -536,18 +536,51 @@ pub(crate) fn maybe_bootstrap(
     let mut definitive = definitive;
     definitive.discovery = definitive_pos;
     rest.insert(definitive_pos, definitive);
-    pass.entries = rest;
+    pass.entries = consumers_after(rest, definitive_pos);
     true
 }
 
-/// Whether entry `i` transitively build-depends on entry `j` over the
-/// current `deps` (which, for the boot slot, is already the reduced
-/// closure): the placement rule's own reachability, not the leaf's.
+/// Move the packages that need `entries[at]`, and that it does not need,
+/// behind it: they are no part of its cycle, so they can wait until it is
+/// complete.
+fn consumers_after(entries: Vec<GraphEntry>, at: usize) -> Vec<GraphEntry> {
+    let index = merge_bound_index(&entries);
+    let waits: Vec<bool> = (0..entries.len())
+        .map(|i| {
+            i < at
+                && entries[i].bootstrap.is_none()
+                && merge_bound_cpv(&entries[i]).is_some()
+                && graph_view_reaches(&entries, &index, i, at, false)
+                && !graph_view_reaches(&entries, &index, at, i, false)
+        })
+        .collect();
+    let mut before = Vec::with_capacity(entries.len());
+    let mut consumers = Vec::new();
+    let mut after = Vec::new();
+    for (i, entry) in entries.into_iter().enumerate() {
+        if waits[i] {
+            consumers.push(entry);
+        } else if i <= at {
+            before.push(entry);
+        } else {
+            after.push(entry);
+        }
+    }
+    before.extend(consumers);
+    before.extend(after);
+    before
+}
+
+/// Whether entry `i` transitively depends on entry `j` over the current
+/// `deps` (which, for the boot slot, is already the reduced closure): the
+/// placement rule's own reachability, not the leaf's. With `build_only`, only
+/// build-time edges count; a `PDEPEND` never does.
 fn graph_view_reaches(
     entries: &[GraphEntry],
     index: &HashMap<(&str, &str), usize>,
     i: usize,
     j: usize,
+    build_only: bool,
 ) -> bool {
     let target = match merge_bound_cpv(&entries[j]) {
         Some(cpv) => cpv,
@@ -557,7 +590,7 @@ fn graph_view_reaches(
     let mut stack = vec![i];
     while let Some(u) = stack.pop() {
         for d in &entries[u].deps {
-            if !d.priority.buildtime {
+            if !d.priority.buildtime && (build_only || !d.priority.runtime) {
                 continue;
             }
             let Some(&di) = index.get(&(d.category.as_str(), d.package.as_str())) else {

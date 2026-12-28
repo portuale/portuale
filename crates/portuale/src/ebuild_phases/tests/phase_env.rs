@@ -25,7 +25,8 @@ fn eapi_path_var_strips_the_trailing_slash_from_eapi_7() {
 }
 
 /// A threaded `PATH` pair is the base behind the helper dir,
-/// deduplicated, and never replaces the helper-prefixed value verbatim.
+/// deduplicated, and never replaces the helper-prefixed value verbatim;
+/// a missing basic tool directory is still appended.
 #[test]
 fn phase_path_prefixes_helpers_onto_the_threaded_path() {
     let helpers = Path::new("/bin/ebuild-helpers");
@@ -38,7 +39,23 @@ fn phase_path_prefixes_helpers_onto_the_threaded_path() {
     ];
     assert_eq!(
         phase_path(helpers, &extra, ""),
-        "/bin/ebuild-helpers:/usr/local/bin:/usr/bin"
+        "/bin/ebuild-helpers:/usr/local/bin:/usr/bin:/bin"
+    );
+}
+
+/// A threaded `PATH` without the basic tool directories keeps them reachable.
+#[test]
+fn phase_path_appends_missing_basic_tool_directories() {
+    let helpers = Path::new("/bin/ebuild-helpers");
+    let extra = [("PATH".to_string(), "/opt/bin".to_string())];
+    assert_eq!(
+        phase_path(helpers, &extra, ""),
+        "/bin/ebuild-helpers:/opt/bin:/usr/bin:/bin"
+    );
+    let extra = [("PATH".to_string(), "/opt/bin:/usr/bin:/bin".to_string())];
+    assert_eq!(
+        phase_path(helpers, &extra, ""),
+        "/bin/ebuild-helpers:/opt/bin:/usr/bin:/bin"
     );
 }
 
@@ -590,4 +607,108 @@ fn phase_env_names_the_user_bashrc_and_hook_dir_under_the_config_root() {
         get("PM_EBUILD_HOOK_DIR"),
         Some("/var/tmp/cfg/etc/portage/env")
     );
+}
+
+/// EAPI 9 keeps the PMS-defined variables as unexported shell variables
+/// (PMS 11.1 `tab:export-vars`, 7.4 and 5.3.2) with the always-exported
+/// exceptions, while EAPI 8 still exports them; an env.d variable from
+/// `<config_root>/etc/profile.env` reaches both phases.
+#[test]
+fn eapi9_unexports_pms_vars_and_env_d_reaches_the_phase() {
+    let tmp = TempDir::new("ebuild-phases-test-eapi9-env");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(repo.join("profiles")).unwrap();
+    std::fs::write(repo.join("profiles/repo_name"), "testrepo\n").unwrap();
+    std::fs::create_dir_all(tmp.join("etc")).unwrap();
+    std::fs::write(
+        tmp.join("etc/profile.env"),
+        "export MYENVD='envd'\nexport USE=\"foo\"\n",
+    )
+    .unwrap();
+    let bin_dir = bin_dir().unwrap().to_path_buf();
+    let write_ebuild = |eapi: &str| {
+        let pkg_dir = repo.join("dev-libs/envd9");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        let path = pkg_dir.join("envd9-1.ebuild");
+        std::fs::write(&path, format!("EAPI={eapi}\nSLOT=\"0\"\n")).unwrap();
+        path
+    };
+    let vars_for = |path: &Path, extra_env: &[(String, String)]| {
+        let portage_tmpdir = tmp.join("pt");
+        let env = compute_environment(path, &portage_tmpdir).expect("synthetic ebuild parses");
+        std::fs::create_dir_all(env.t()).unwrap();
+        phase_env_vars(PhaseEnvVarsArgs {
+            env: &env,
+            root: &tmp,
+            ebuild_phase_value: "setup",
+            debug: false,
+            bin_dir: &bin_dir,
+            helpers_dir: &bin_dir.join("ebuild-helpers"),
+            config_root: &tmp,
+            extra_env,
+            drop_ebuild_phase: false,
+        })
+    };
+    let get = |vars: &[(String, String)], key: &str| {
+        vars.iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+
+    let dynamic = vec![
+        ("USE_EXPAND".to_string(), "VIDEO_CARDS ELIBC".to_string()),
+        ("USE_EXPAND_UNPREFIXED".to_string(), "ARCH".to_string()),
+        ("USE_EXPAND_IMPLICIT".to_string(), "ELIBC".to_string()),
+        ("VIDEO_CARDS".to_string(), "nvidia".to_string()),
+        ("ELIBC".to_string(), "glibc".to_string()),
+        ("ARCH".to_string(), "amd64".to_string()),
+        (
+            "USE_EXPAND_VALUES_ELIBC".to_string(),
+            "glibc musl".to_string(),
+        ),
+    ];
+    let eapi9 = write_ebuild("9");
+    let vars9 = vars_for(&eapi9, &dynamic);
+    assert_eq!(get(&vars9, "MYENVD").as_deref(), Some("envd"));
+    assert_eq!(get(&vars9, "SYSROOT").as_deref(), Some(""));
+    assert_eq!(get(&vars9, "BROOT").as_deref(), Some(""));
+    for key in [
+        "D",
+        "ED",
+        "ROOT",
+        "EROOT",
+        "USE",
+        "P",
+        "PF",
+        "PN",
+        "WORKDIR",
+        "T",
+        "A",
+        "EBUILD_PHASE",
+        "ARCH",
+        "VIDEO_CARDS",
+        "ELIBC",
+        "USE_EXPAND",
+        "USE_EXPAND_VALUES_ELIBC",
+    ] {
+        assert_eq!(get(&vars9, key), None, "{key} must stay unexported");
+    }
+    let extra = get(&vars9, "PORTAGE_EBUILD_EXTRA_SOURCE").expect("extra source is set");
+    let content = std::fs::read_to_string(&extra).unwrap();
+    assert!(content.contains("D='"), "{content}");
+    assert!(content.contains("ARCH='amd64'"), "{content}");
+    let unexported = extra_source_unexported_names(&vars9);
+    assert!(unexported.iter().any(|n| n == "D"));
+    assert!(unexported.iter().any(|n| n == "USE_EXPAND_VALUES_ELIBC"));
+    assert!(!unexported.iter().any(|n| n == "MYENVD"));
+
+    let eapi8 = write_ebuild("8");
+    let vars8 = vars_for(&eapi8, &[]);
+    assert!(get(&vars8, "D").is_some());
+    assert!(get(&vars8, "USE").is_some());
+    assert_eq!(get(&vars8, "MYENVD").as_deref(), Some("envd"));
+    assert_eq!(get(&vars8, "PORTAGE_EBUILD_EXTRA_SOURCE"), None);
+    let _ = std::fs::remove_dir_all(&tmp);
 }

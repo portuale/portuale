@@ -180,9 +180,16 @@ fn flatten_entry_atoms(
 }
 
 /// Whether building `entry` with `new_use` needs a dependency, or a USE
-/// dependency, that its current USE does not.
+/// dependency, that its current USE does not. An installed package satisfies
+/// it, and so does the plan for a package that both builds depend on.
 // Portage: depgraph.py, _adds_deps
-pub(crate) fn cycle_break_adds_deps(entry: &GraphEntry, new_use: &HashSet<String>) -> bool {
+pub(crate) fn cycle_break_adds_deps(
+    entries: &[GraphEntry],
+    entry: &GraphEntry,
+    new_use: &HashSet<String>,
+    roots: &[&Path],
+    config: &Config,
+) -> bool {
     let old_use = entry_current_use(entry);
     let (Ok(old_atoms), Ok(new_atoms)) = (
         flatten_entry_atoms(entry, &old_use),
@@ -190,9 +197,19 @@ pub(crate) fn cycle_break_adds_deps(entry: &GraphEntry, new_use: &HashSet<String
     ) else {
         return true;
     };
-    new_atoms
-        .iter()
-        .any(|new| !old_atoms.iter().any(|old| atom_requires(old, new)))
+    let installed = |atom: &str| {
+        roots
+            .iter()
+            .all(|root| best_installed_matching(root, atom, config).is_some())
+    };
+    let planned = |atom: &str| {
+        let same_package = |old: &String| split_use_deps(old).0 == split_use_deps(atom).0;
+        old_atoms.iter().any(same_package) && entries.iter().any(|e| atom_matches_entry(atom, e))
+    };
+    new_atoms.iter().any(|new| {
+        let known = old_atoms.iter().any(|old| atom_requires(old, new));
+        !known && !installed(new) && !planned(new)
+    })
 }
 
 /// Whether the requirement `old` already includes `new`: the same atom, with
@@ -599,6 +616,9 @@ pub(crate) struct CycleBreakCandidatesArgs<'a> {
     pub(crate) schedule: &'a CycleBreakSchedule,
     pub(crate) bases: Option<&'a BTreeMap<String, CycleUseChanges>>,
     pub(crate) reaching: bool,
+    /// Where a dependency of the transient build must be installed.
+    pub(crate) roots: &'a [&'a Path],
+    pub(crate) config: &'a Config,
 }
 
 /// The `(package, USE change)` pairs that could break `cycle`. With
@@ -615,6 +635,8 @@ pub(crate) fn cycle_break_candidates(
         schedule,
         bases,
         reaching,
+        roots,
+        config,
     } = args;
     let cycle_set: HashSet<String> = cycle.iter().cloned().collect();
     let mut candidates = Vec::new();
@@ -645,8 +667,8 @@ pub(crate) fn cycle_break_candidates(
             }
             let new_use = cycle_break_use(entry, &solution);
             // The transient build only drops dependencies, so whichever way
-            // a flag is turned, it must not need a new one.
-            if cycle_break_adds_deps(entry, &new_use) {
+            // a flag is turned, it must not need one that is still missing.
+            if cycle_break_adds_deps(entries, entry, &new_use, roots, config) {
                 continue;
             }
             let targets: HashSet<String> = cycle_set
@@ -678,6 +700,7 @@ pub(crate) struct CycleBreakFindArgs<'a> {
     pub(crate) bases: Option<&'a BTreeMap<String, CycleUseChanges>>,
     pub(crate) repos: &'a [RepoConfig],
     pub(crate) config: &'a Config,
+    pub(crate) roots: &'a [&'a Path],
     pub(crate) autounmask_use_changes: &'a [AutounmaskChange],
 }
 
@@ -702,6 +725,8 @@ pub(crate) fn cycle_break_find(
         schedule: args.schedule,
         bases: args.bases,
         reaching: false,
+        roots: args.roots,
+        config: args.config,
     });
     if !candidates.is_empty() || depth >= MAX_CYCLE_BREAK_DEPTH {
         return candidates;
@@ -714,6 +739,8 @@ pub(crate) fn cycle_break_find(
         schedule: args.schedule,
         bases: args.bases,
         reaching: true,
+        roots: args.roots,
+        config: args.config,
     });
     let mut reaching = reaching;
     for cpv in args.cycle {
@@ -787,6 +814,7 @@ pub(crate) fn cycle_break_find(
                 bases: Some(&longer_bases),
                 repos: args.repos,
                 config: args.config,
+                roots: args.roots,
                 autounmask_use_changes: args.autounmask_use_changes,
             },
             depth + 1,
@@ -845,6 +873,7 @@ pub(crate) fn schedule_cycle_break(args: ScheduleCycleBreakArgs<'_>) -> bool {
                 bases: None,
                 repos: &ctx.repos,
                 config,
+                roots: &ctx.roots(),
                 autounmask_use_changes: &autounmask_changes,
             },
             0,
@@ -1266,6 +1295,7 @@ pub(crate) fn cycle_break_hints(
     config: &Config,
     autounmask_use_changes: &[AutounmaskChange],
     schedule: &CycleBreakSchedule,
+    roots: &[&Path],
 ) -> Vec<(String, CycleUseChanges)> {
     let solutions = cycle_break_solutions_for_cycle(CycleBreakSolutionsArgs {
         cycle,
@@ -1281,6 +1311,8 @@ pub(crate) fn cycle_break_hints(
         schedule,
         bases: None,
         reaching: false,
+        roots,
+        config,
     });
     candidates.sort_by(cycle_solution_sort_key);
     let mut grouped: Vec<(String, CycleUseChanges)> = Vec::new();

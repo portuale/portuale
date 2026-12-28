@@ -69,8 +69,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return crate::EXIT_ERROR;
     }
     if building {
+        let pkgdir = match binpkgs::pkgdir(common, p.value(&["P", "pkgdir"])) {
+            Ok(dir) => dir,
+            Err(e) => return fail(err, &e),
+        };
         let o = BuildOpts {
-            pkgdir: binpkgs::pkgdir(common, p.value(&["P", "pkgdir"])),
+            pkgdir,
             include_config: false,
             include_unmodified_config: false,
             umask: None,
@@ -99,7 +103,7 @@ fn go(
     let db = ReadDb::open(common)?;
     let installed = Pkg::all(&db)?;
     let io = |e: std::io::Error| e.to_string();
-    let dir = binpkgs::pkgdir(common, p.value(&["P", "pkgdir"]));
+    let dir = binpkgs::pkgdir(common, p.value(&["P", "pkgdir"]))?;
     let mut bins = binpkgs::read(&dir)?;
     if !p.pos.is_empty() {
         bins.retain(|b| p.pos.iter().any(|a| matches(a, &as_pkg(b), false)));
@@ -268,7 +272,11 @@ pub(crate) fn build(
     if made > 0 {
         let _ = writeln!(out, " * Packages can be found in {}", o.pkgdir.display());
     }
-    if failed || made == 0 { 1 } else { 0 }
+    if failed || !unmatched.is_empty() || made == 0 {
+        1
+    } else {
+        0
+    }
 }
 
 /// The installed packages `atoms` select, in atom order; `world` selects all

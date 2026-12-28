@@ -1439,7 +1439,14 @@ fn create_signs_the_top_manifest_with_the_named_key() {
         return;
     }
     let keys = home.join("keys.asc");
-    fs::write(&keys, g(&["--armor", "--export", "gm@example.org"]).stdout).unwrap();
+    let exported = g(&["--armor", "--export", "gm@example.org"]);
+    assert!(
+        exported.status.success(),
+        "gpg export failed: {}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    assert!(!exported.stdout.is_empty(), "gpg export produced no key");
+    fs::write(&keys, exported.stdout).unwrap();
     let run = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_sestante"))
             .env("GNUPGHOME", &home)

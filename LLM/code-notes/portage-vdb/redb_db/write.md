@@ -8,3 +8,6 @@
 
 ## fn RedbTxn::seal_entry
 - Value shaping is lossy, like Portage's consolidation (`errors="replace"`, #309).
+
+## fn RedbTxn::copy_entry_file
+- Stores the bytes with `FILE_MODE` (`0100644`), ignoring the source mode, like Portage's `shutil.copyfile` under its 022 umask (#1395).

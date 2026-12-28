@@ -5,6 +5,9 @@ Multicall binary dispatch (`emerge`, `ebuild`, `mrg`, `vdb`, `portageq`).
 - Proves the emerge/ebuild dispatch mechanism described in LLM/agent-context.md ("emerge/ebuild binary shape"): a single static binary behaving differently depending on how it is invoked, busybox-style. The install creates `emerge` / `ebuild` symlinks (or hardlinks) pointing at it; argv[0] tells it which applet to run.
 - Both applets do live work: `emerge` resolves dependencies and builds / merges / unmerges packages (see pretend.rs and its `emerge_*` siblings), `ebuild` runs live phase chains and the live merge / unmerge / package steps (see ebuild.rs). Both recognize their whole Portage CLI surface by name (see emerge_options.rs / ebuild_options.rs) even where a given flag or action isn't implemented, reporting which one it is rather than a generic error.
 
+## fn dispatch
+- Runs the applet, then flushes any leftover `elog::flush_echo_summary` queue with the process default `Colorizer` as a last-resort end-of-run flush for paths without an explicit one (the merge loops, `execute_unmerge`, `ebuild` and `run_fetchonly` already flush at their ends; fallback #1390).
+
 ## fn select_vdb_for
 - #318: the backend `PORTUALE_VDB_BACKEND` selects (environment, then make.conf), opened and registered before the applet runs, the same rule `mrg` applies without its flags. `None` keeps the run going on the files tree; `Err` is the exit status to stop with.
 

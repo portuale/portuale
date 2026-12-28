@@ -63,6 +63,52 @@ pub(crate) fn phase_hook_files(args: PhaseHookFilesArgs<'_>) -> Vec<PathBuf> {
     files
 }
 
+/// Arguments of [`package_hook_files`].
+#[derive(Clone, Copy)]
+pub(crate) struct PackageHookFilesArgs<'a> {
+    pub(crate) config: Option<&'a portage_profile::Config>,
+    pub(crate) config_root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) full_slot: &'a str,
+}
+
+/// The hook files the configuration gives one package, existing or not. The
+/// profile files come first, `Config::bashrc_files_for` of them.
+pub(crate) fn package_hook_files(args: PackageHookFilesArgs<'_>) -> Vec<PathBuf> {
+    let PackageHookFilesArgs {
+        config,
+        config_root,
+        category,
+        pf,
+        full_slot,
+    } = args;
+    let (pn, version) = portage_repo::split_pf(pf).unwrap_or_else(|| (pf.into(), String::new()));
+    let (pv, _) = crate::remote_bundle::split_pvr(&version);
+    let etc = config_root.join("etc/portage");
+    phase_hook_files(PhaseHookFilesArgs {
+        profile_bashrc: &config
+            .map(|config| config.bashrc_files_for(&format!("{category}/{pf}:{full_slot}")))
+            .unwrap_or_default(),
+        portage_bashrc: Some(&etc.join("bashrc")),
+        hook_dir: Some(&etc.join("env")),
+        category,
+        pn: &pn,
+        pv: &pv,
+        pf,
+        slot: full_slot.split('/').next().unwrap_or(full_slot),
+    })
+}
+
+/// `defined` (a binary package's `DEFINED_PHASES`) plus the install phases
+/// only a hook file of the package mentions: its hook runs all the same.
+pub(crate) fn defined_or_hooked(defined: &str, args: PackageHookFilesArgs<'_>) -> String {
+    let install = ["setup", "preinst", "postinst"];
+    let mut phases = phases_to_run(&[], &install, &package_hook_files(args));
+    phases.extend(defined.split_whitespace().map(String::from));
+    phases.into_iter().collect::<Vec<_>>().join(" ")
+}
+
 /// The subset of `phases` that would run anything if spawned: a phase is
 /// included when the saved environment defines its function or a
 /// `pre_`/`post_` hook, or a hook file mentions it. A hook file sourcing

@@ -163,7 +163,14 @@ pub(crate) fn greedy_slot_atoms(args: GreedySlotsArgs<'_>) -> Vec<String> {
         // the highest package block each other, then drop lower versions of
         // mutually conflicting pairs.
         // Portage: _emerge/depgraph.py, _greedy_slots (blocker_lookahead)
-        for slot in greedy_lookahead(config, &key, top.candidate, slots, &per_slot_best) {
+        for slot in greedy_lookahead_in(GreedyLookaheadArgs {
+            ctx: Some(ctx),
+            config,
+            key: &key,
+            top: top.candidate,
+            slots,
+            per_slot_best: &per_slot_best,
+        }) {
             out.push(format!("{}/{}:{slot}", atom.category, atom.package));
         }
     }
@@ -213,6 +220,8 @@ fn greedy_pool(
             usepkg_exclude: ctx.usepkg_exclude,
             usepkg_include: ctx.usepkg_include,
             gate: ctx.gate(),
+            changed_slot: ctx.changed_slot,
+            asked_use: &asked_use_tokens(atom),
         },
         ebuilds_shared.as_ref(),
     );
@@ -255,18 +264,33 @@ struct GreedyBest<'a> {
     candidate: &'a Candidate,
 }
 
-/// Blocker-lookahead revision over the expanded slots.
+/// The values [`greedy_lookahead_in`] reads from its caller.
+pub(crate) struct GreedyLookaheadArgs<'a, 'b> {
+    /// The resolver context for `||`-aware blocker selection; `None` keeps the
+    /// flat reduce.
+    pub(crate) ctx: Option<&'a ResolveCtx<'a>>,
+    pub(crate) config: &'a portage_profile::Config,
+    pub(crate) key: &'b (String, String),
+    pub(crate) top: &'b Candidate,
+    pub(crate) slots: Vec<String>,
+    pub(crate) per_slot_best: &'b [(String, &'b Candidate)],
+}
+
+/// Blocker-lookahead revision over the expanded slots, selecting each `||`
+/// group's chosen arm when a context is given.
 // Portage: _emerge/depgraph.py, _greedy_slots (blocker_lookahead=True)
-pub(crate) fn greedy_lookahead(
-    config: &portage_profile::Config,
-    key: &(String, String),
-    top: &Candidate,
-    slots: Vec<String>,
-    per_slot_best: &[(String, &Candidate)],
-) -> Vec<String> {
+pub(crate) fn greedy_lookahead_in(args: GreedyLookaheadArgs<'_, '_>) -> Vec<String> {
+    let GreedyLookaheadArgs {
+        ctx,
+        config,
+        key,
+        top,
+        slots,
+        per_slot_best,
+    } = args;
     // Blocker atoms per surviving package; `None` marks an unreadable dep
     // string (Portage `InvalidDependString`).
-    let Some(top_blockers) = blocker_atoms_for(config, key, top) else {
+    let Some(top_blockers) = blocker_atoms_for(ctx, config, key, top) else {
         return Vec::new();
     };
     let mut kept: Vec<(String, &Candidate, Vec<String>)> = Vec::new();
@@ -274,7 +298,7 @@ pub(crate) fn greedy_lookahead(
         let Some((_, cand)) = per_slot_best.iter().find(|(s, _)| s == slot) else {
             continue;
         };
-        let Some(blockers) = blocker_atoms_for(config, key, cand) else {
+        let Some(blockers) = blocker_atoms_for(ctx, config, key, cand) else {
             continue;
         };
         kept.push((slot.clone(), cand, blockers));
@@ -320,6 +344,25 @@ pub(crate) fn greedy_lookahead(
         .collect()
 }
 
+/// Blocker-lookahead revision without a resolver context (flat reduction).
+// Portage: _emerge/depgraph.py, _greedy_slots (blocker_lookahead=True)
+pub(crate) fn greedy_lookahead(
+    config: &portage_profile::Config,
+    key: &(String, String),
+    top: &Candidate,
+    slots: Vec<String>,
+    per_slot_best: &[(String, &Candidate)],
+) -> Vec<String> {
+    greedy_lookahead_in(GreedyLookaheadArgs {
+        ctx: None,
+        config,
+        key,
+        top,
+        slots,
+        per_slot_best,
+    })
+}
+
 /// `cat/pkg-ver:slot/subslot` for blocker matching.
 fn greedy_candidate_str(key: &(String, String), cand: &Candidate) -> String {
     format!(
@@ -358,18 +401,21 @@ fn greedy_use_sets(
         package: &key.1,
         eapi: &cand.eapi,
         masked_use: &cand.masked_use,
+        restrict: &cand.restrict,
+        properties: &cand.properties,
     })
     .as_ref()
     .clone();
     (enabled, iuse)
 }
 
-/// Blocker atoms from one tree candidate's dep keys, reduced against its
-/// effective USE. `None` when the dep string does not parse or the metadata
+/// Blocker atoms from one tree candidate's selected dep atoms, reduced against
+/// its effective USE. `None` when the dep string does not parse or the metadata
 /// is unreadable (Portage `InvalidDependString`: the package drops out of
 /// the lookahead).
 // Portage: _emerge/depgraph.py, _greedy_slots; Package._dep_keys
 fn blocker_atoms_for(
+    ctx: Option<&ResolveCtx<'_>>,
     config: &portage_profile::Config,
     key: &(String, String),
     cand: &Candidate,
@@ -392,8 +438,10 @@ fn blocker_atoms_for(
         package: &key.1,
         eapi: &cand.eapi,
         masked_use: &cand.masked_use,
+        restrict: &cand.restrict,
+        properties: &cand.properties,
     });
-    let flat = flat_dep_atoms(&depstr, &use_flags)?;
+    let flat = selected_dep_atoms(ctx, config, key, &depstr, &use_flags)?;
     Some(
         flat.into_iter()
             .filter(|t| {
@@ -404,6 +452,38 @@ fn blocker_atoms_for(
             })
             .collect(),
     )
+}
+
+/// The atoms selected from `depstr`: plain atoms plus each `||` group's
+/// chosen arm when a resolver context is available, else a flat reduce.
+// Portage: depgraph.py, _select_atoms
+fn selected_dep_atoms(
+    ctx: Option<&ResolveCtx<'_>>,
+    config: &portage_profile::Config,
+    key: &(String, String),
+    depstr: &str,
+    use_flags: &HashSet<String>,
+) -> Option<Vec<String>> {
+    let Some(ctx) = ctx else {
+        return flat_dep_atoms(depstr, use_flags).map(|atoms| atoms.into_iter().collect());
+    };
+    let split = split_or_groups(depstr, use_flags)?;
+    let mut atoms: Vec<String> = split.plain_atoms().iter().cloned().collect();
+    atoms.extend(installed_consumer_or_selection(
+        InstalledConsumerOrSelectionArgs {
+            split: &split,
+            use_flags,
+            consumer: key,
+            config,
+            root: ctx.root,
+            entries: &[],
+            update: false,
+            root_deps_running_root: None,
+            gate: ctx.gate(),
+            view: OrView::Normal,
+        },
+    ));
+    Some(atoms)
 }
 
 /// Whether any blocker in `blockers` hits `other_str`, honouring the

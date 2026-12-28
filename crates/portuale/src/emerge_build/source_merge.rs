@@ -1,6 +1,7 @@
 //! The source-merge loop: build, then merge, one entry at a time.
 
 use crate::emerge_build::*;
+use std::collections::{HashMap, HashSet};
 
 /// Arguments of [`run_source_merge`].
 pub struct RunSourceMergeArgs<'a> {
@@ -28,8 +29,9 @@ pub struct RunSourceMergeArgs<'a> {
 /// phase chain plus the vdb merge. Entries are already in dependency-first
 /// merge order. `AlreadyInstalled` entries are skipped; `Upgrade` /
 /// `Downgrade` / `Reinstall` merge the new version and unmerge the replaced
-/// same-slot version. An `Uninstall` row unmerges its package at its place
-/// in the list (after every build under `--jobs`).
+/// same-slot version. An `Uninstall` row unmerges its package after its
+/// anchors merge: at its place in the serial list, and as soon as they
+/// have landed under `--jobs`.
 ///
 /// A `Binary` entry is a hard error here (the mixed dispatcher routes those
 /// to `merge_binpkg`). Failure handling is `run_merge_loop`'s.
@@ -48,6 +50,11 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
         capture_log,
         mode,
     } = args;
+    verify_source_manifests(VerifySourceManifestsArgs {
+        entries,
+        repos,
+        options,
+    })?;
     // Per-build/install cgroup accounting (silent no-op unless FEATURES=cgroup
     // and cgroupfs is writable).
     let _cgroup = CgroupGuard::start_for_options(options, mode.background, mode.verbose_level);
@@ -129,122 +136,132 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
     };
     // The up-front `pkg_pretend` pass runs even at `-j1`, one entry at a
     // time with each block replayed before the next starts, before any
-    // build -- like the `-jN` scheduler above. A failure aborts before
-    // anything builds, exactly like the scheduler.
+    // build -- like the `-jN` scheduler above. Without `--keep-going` a
+    // failure aborts before anything builds; with it the failed entries
+    // and their dependents are dropped and the rest merges.
     // Portage: _emerge/Scheduler.py, _run_pkg_pretend
-    {
-        let failures = {
-            let stdout = std::io::stdout();
-            let mut replay = stdout.lock();
-            let wrapped: Vec<SourcePretendEntry<'_>> = entries
-                .iter()
-                .map(|entry| SourcePretendEntry {
+    let pretend_failures = {
+        let stdout = std::io::stdout();
+        let mut replay = stdout.lock();
+        let wrapped: Vec<SourcePretendEntry<'_>> = entries
+            .iter()
+            .map(|entry| SourcePretendEntry {
+                entry,
+                repos,
+                root,
+                portage_tmpdir,
+                options,
+            })
+            .collect();
+        run_pretend_pass(RunPretendPassArgs {
+            entries: &wrapped,
+            jobs,
+            replay: &mut replay,
+        })
+    };
+    let loop_failures = if keep_going && !pretend_failures.is_empty() {
+        pretend_failures
+    } else {
+        if finish_failed_pretend(FinishFailedPretendArgs {
+            report: &report,
+            entries,
+            failures: pretend_failures,
+            keep_going,
+        })? {
+            return Ok(MergePassReport::default());
+        }
+        Vec::new()
+    };
+    run_merge_loop_after_pretend(
+        entries,
+        keep_going,
+        &report,
+        &loop_failures,
+        |_, entry, entry_progress| {
+            // An `IDEPEND` dep merges into the running root, like Portage.
+            let entry_root = entry_merge_root(entry, root);
+            let root = entry_root.as_path();
+            if is_uninstall(entry) {
+                return run_uninstall_entry(RunUninstallEntryArgs {
+                    entry,
+                    root,
+                    portage_tmpdir,
+                    options,
+                });
+            }
+            let engine = crate::merge_engines::SourceEngine {
+                repos,
+                root,
+                portage_tmpdir,
+                options,
+                buildpkg,
+                buildpkg_exclude,
+                display: &display,
+                // The up-front pass above already replayed `pretend`.
+                skip_pretend: true,
+            };
+            let bp = buildpkg.filter(|opts| {
+                entry_buildpkg_wanted(entry, repos, buildpkg_exclude, opts.buildpkg_live)
+            });
+            if capture_log && scheduler_needs_build(entry) {
+                // The captured serial split is background by construction, so
+                // these are the serial-background `>>> Jobs:` events around
+                // the same halves the `-jN` scheduler runs.
+                display.job_started();
+                observe_task_started(entry, root, false, true);
+                let build_result = build_one_source_entry(BuildOneSourceEntryArgs {
                     entry,
                     repos,
                     root,
                     portage_tmpdir,
                     options,
-                })
-                .collect();
-            run_pretend_pass(RunPretendPassArgs {
-                entries: &wrapped,
-                jobs,
-                replay: &mut replay,
-            })
-        };
-        if finish_failed_pretend(FinishFailedPretendArgs {
-            report: &report,
-            entries,
-            failures,
-            keep_going,
-        })? {
-            return Ok(MergePassReport::default());
-        }
-    }
-    run_merge_loop(entries, keep_going, &report, |_, entry, entry_progress| {
-        // An `IDEPEND` dep merges into the running root, like Portage.
-        let entry_root = entry_merge_root(entry, root);
-        let root = entry_root.as_path();
-        if is_uninstall(entry) {
-            return run_uninstall_entry(RunUninstallEntryArgs {
-                entry,
-                root,
-                portage_tmpdir,
-                options,
-            });
-        }
-        let engine = crate::merge_engines::SourceEngine {
-            repos,
-            root,
-            portage_tmpdir,
-            options,
-            buildpkg,
-            buildpkg_exclude,
-            display: &display,
-            // The up-front pass above already replayed `pretend`.
-            skip_pretend: true,
-        };
-        let bp = buildpkg.filter(|opts| {
-            entry_buildpkg_wanted(entry, repos, buildpkg_exclude, opts.buildpkg_live)
-        });
-        if capture_log && scheduler_needs_build(entry) {
-            // The captured serial split is background by construction, so
-            // these are the serial-background `>>> Jobs:` events around
-            // the same halves the `-jN` scheduler runs.
-            display.job_started();
-            observe_task_started(entry, root, false, true);
-            let build_result = build_one_source_entry(BuildOneSourceEntryArgs {
-                entry,
-                repos,
-                root,
-                portage_tmpdir,
-                options,
-                buildpkg: bp,
-                capture_log: true,
-                progress: entry_progress,
-                display: &display,
-                // The up-front pass above already replayed `pretend`:
-                // the build starts at `setup`.
-                skip_pretend: true,
-            });
-            if let Some(cpv) = event_cpv(entry) {
-                let log = source_paths_for(options, entry, portage_tmpdir).map(|p| p.log);
-                finish_build(&cpv, log.as_deref(), &display);
-            }
-            let path = match build_result {
-                Ok(path) => {
-                    display.build_finished();
-                    observe_task_built(entry, root);
-                    path
+                    buildpkg: bp,
+                    capture_log: true,
+                    progress: entry_progress,
+                    display: &display,
+                    // The up-front pass above already replayed `pretend`:
+                    // the build starts at `setup`.
+                    skip_pretend: true,
+                });
+                if let Some(cpv) = event_cpv(entry) {
+                    let log = source_paths_for(options, entry, portage_tmpdir).map(|p| p.log);
+                    finish_build(&cpv, log.as_deref(), &display);
                 }
-                Err(e) => {
+                let path = match build_result {
+                    Ok(path) => {
+                        display.build_finished();
+                        observe_task_built(entry, root);
+                        path
+                    }
+                    Err(e) => {
+                        display.job_failed();
+                        display.build_finished();
+                        observe_task_done(entry, root, false, true);
+                        return Err(e);
+                    }
+                };
+                if let Err(e) = merge_one_built_entry(MergeOneBuiltEntryArgs {
+                    entry,
+                    repos,
+                    ebuild_path: &path,
+                    root,
+                    portage_tmpdir,
+                    options,
+                    progress: entry_progress,
+                    display: &display,
+                }) {
                     display.job_failed();
-                    display.build_finished();
                     observe_task_done(entry, root, false, true);
                     return Err(e);
                 }
-            };
-            if let Err(e) = merge_one_built_entry(MergeOneBuiltEntryArgs {
-                entry,
-                repos,
-                ebuild_path: &path,
-                root,
-                portage_tmpdir,
-                options,
-                progress: entry_progress,
-                display: &display,
-            }) {
-                display.job_failed();
-                observe_task_done(entry, root, false, true);
-                return Err(e);
+                display.merge_finished();
+                observe_task_done(entry, root, true, true);
+                Ok(())
+            } else {
+                merge_serial_entry(&engine, entry, entry_progress)
             }
-            display.merge_finished();
-            observe_task_done(entry, root, true, true);
-            Ok(())
-        } else {
-            merge_serial_entry(&engine, entry, entry_progress)
-        }
-    })
+        },
+    )
 }
 
 /// One entry through the director's source engine, with the `pkg_start` /
@@ -286,13 +303,41 @@ pub(crate) fn run_merge_loop<F>(
     entries: &[GraphEntry],
     keep_going: bool,
     report: &FailReport<'_>,
+    merge_one: F,
+) -> Result<MergePassReport, MergePassError>
+where
+    F: FnMut(usize, &GraphEntry, mrg_director::MergeProgress) -> Result<(), String>,
+{
+    run_merge_loop_with_pretend(entries, keep_going, report, &[], merge_one)
+}
+
+/// The merge loop after the up-front `pkg_pretend` pass recorded
+/// `pretend_failures` under `--keep-going`: those rows are reported as
+/// failed once before the loop, their dependents are dropped, and the
+/// rest merges. With no failures it is [`run_merge_loop`] unchanged.
+pub(crate) fn run_merge_loop_after_pretend<F>(
+    entries: &[GraphEntry],
+    keep_going: bool,
+    report: &FailReport<'_>,
+    pretend_failures: &[(usize, String)],
+    merge_one: F,
+) -> Result<MergePassReport, MergePassError>
+where
+    F: FnMut(usize, &GraphEntry, mrg_director::MergeProgress) -> Result<(), String>,
+{
+    run_merge_loop_with_pretend(entries, keep_going, report, pretend_failures, merge_one)
+}
+
+fn run_merge_loop_with_pretend<F>(
+    entries: &[GraphEntry],
+    keep_going: bool,
+    report: &FailReport<'_>,
+    pretend_failures: &[(usize, String)],
     mut merge_one: F,
 ) -> Result<MergePassReport, MergePassError>
 where
     F: FnMut(usize, &GraphEntry, mrg_director::MergeProgress) -> Result<(), String>,
 {
-    use std::collections::{HashMap, HashSet};
-
     // cp -> the cps that depend on it (the union of each entry's own
     // `required_by`: a `--cycle-break` cp has two rows).
     let mut dependents: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
@@ -326,6 +371,37 @@ where
     let mut pending: Vec<usize> = (0..entries.len()).collect();
     let mut progress = merge_progress_map(entries);
     let mut pos = 0;
+    if !pretend_failures.is_empty() {
+        let mut failed_cps = Vec::new();
+        for (idx, e) in pretend_failures {
+            if !ledger.failed(report, &entries[*idx], e) {
+                unreported.push(e.clone());
+            }
+            failed_cps.push(cp_of(&entries[*idx]));
+        }
+        if keep_going {
+            let rest: Vec<usize> = (0..entries.len())
+                .filter(|&i| !failed_cps.contains(&cp_of(&entries[i])))
+                .collect();
+            if rest.is_empty() {
+                pending.clear();
+            } else {
+                pending = replan_after_failures(ReplanAfterFailuresArgs {
+                    entries,
+                    pending: &rest,
+                    failed: &failed_cps,
+                    dependents: &dependents,
+                    merging: &merging,
+                    by_cp: &by_cp,
+                    report,
+                    ledger: &mut ledger,
+                    gone: &mut gone,
+                    progress: &mut progress,
+                    pass_report: &mut pass_report,
+                });
+            }
+        }
+    }
     while pos < pending.len() {
         let idx = pending[pos];
         let entry = &entries[idx];
@@ -369,74 +445,28 @@ where
             pos += 1;
             continue;
         }
-        // Every (transitive) dependent of a failed package can no longer be
-        // merged -- except after a postinst failure, whose merge landed, so
-        // the dependents stay satisfiable and simply continue.
-        let mut dropped_cps: HashSet<(String, String)> = HashSet::new();
-        // The dropped cps that would merge beside a package they block, each
-        // with that package.
-        let mut blocked: HashMap<(String, String), String> = HashMap::new();
-        if !postinst {
-            let mut queue = vec![cp_of(entry)];
-            gone.insert(cp_of(entry));
-            while let Some(x) = queue.pop() {
-                for p in dependents.get(&x).into_iter().flatten() {
-                    let met = by_cp.get(p).is_some_and(|dep| {
-                        met_by_installed_copy(dep, &x, report.root, &report.implicit_iuse)
-                    });
-                    if merging.contains(p) && !met && gone.insert(p.clone()) {
-                        dropped_cps.insert(p.clone());
-                        queue.push(p.clone());
-                    }
-                }
-                if !queue.is_empty() {
-                    continue;
-                }
-                // Nothing left to follow: what the lost packages blocked.
-                for e in pending[pos + 1..].iter().map(|&i| &entries[i]) {
-                    let cp = cp_of(e);
-                    if !merging.contains(&cp) || gone.contains(&cp) {
-                        continue;
-                    }
-                    if let Some(b) = blocker_left_standing(e, entries, |cp| gone.contains(cp)) {
-                        blocked.insert(cp.clone(), blocked_cpv(b));
-                        gone.insert(cp.clone());
-                        dropped_cps.insert(cp.clone());
-                        queue.push(cp);
-                    }
-                }
-            }
-        }
-        let rest: Vec<usize> = pending[pos + 1..].to_vec();
+        let rest = &pending[pos + 1..];
         if rest.is_empty() {
             break;
         }
-        ledger.resuming(report.quiet);
-        pass_report.resumed = true;
-        let mut survivors = Vec::new();
-        for i in rest {
-            let e = &entries[i];
-            if let Some(blocked) = blocked.get(&cp_of(e)) {
-                ledger.blocked(report, e, blocked);
-            } else if dropped_cps.contains(&cp_of(e)) {
-                let atoms: Vec<String> = {
-                    let mut atoms: Vec<String> =
-                        gone.iter().flat_map(|cp| atoms_requiring(e, cp)).collect();
-                    atoms.sort();
-                    atoms.dedup();
-                    atoms
-                };
-                ledger.dropped(report, e, &atoms);
-            } else if !gone.contains(&cp_of(e)) {
-                survivors.push(i);
-            }
-        }
-        // The counter restarts over what is left.
-        let remaining: Vec<GraphEntry> = survivors.iter().map(|&i| entries[i].clone()).collect();
-        for (k, m) in merge_progress_map(&remaining).into_iter().enumerate() {
-            progress[survivors[k]] = m;
-        }
-        resave_resume_list(report.root, &survivors, entries);
+        let failed = if postinst {
+            Vec::new()
+        } else {
+            vec![cp_of(entry)]
+        };
+        let survivors = replan_after_failures(ReplanAfterFailuresArgs {
+            entries,
+            pending: rest,
+            failed: &failed,
+            dependents: &dependents,
+            merging: &merging,
+            by_cp: &by_cp,
+            report,
+            ledger: &mut ledger,
+            gone: &mut gone,
+            progress: &mut progress,
+            pass_report: &mut pass_report,
+        });
         pending = survivors;
         pos = 0;
     }
@@ -450,6 +480,103 @@ where
     };
     pending_rebuilds.warn_pending();
     result
+}
+
+/// Arguments of [`replan_after_failures`].
+struct ReplanAfterFailuresArgs<'a, 'b> {
+    entries: &'a [GraphEntry],
+    pending: &'a [usize],
+    failed: &'a [(String, String)],
+    dependents: &'a HashMap<(String, String), Vec<(String, String)>>,
+    merging: &'a HashSet<(String, String)>,
+    by_cp: &'a HashMap<(String, String), &'a GraphEntry>,
+    report: &'a FailReport<'b>,
+    ledger: &'a mut Ledger,
+    gone: &'a mut HashSet<(String, String)>,
+    progress: &'a mut [mrg_director::MergeProgress],
+    pass_report: &'a mut MergePassReport,
+}
+
+/// Drop every dependent of `failed` (and anything blocked by the loss)
+/// from `pending`, announce the drops, and restart the progress counter
+/// over the survivors.
+// Portage: Scheduler.py, _calc_resume_list
+fn replan_after_failures(args: ReplanAfterFailuresArgs<'_, '_>) -> Vec<usize> {
+    let ReplanAfterFailuresArgs {
+        entries,
+        pending,
+        failed,
+        dependents,
+        merging,
+        by_cp,
+        report,
+        ledger,
+        gone,
+        progress,
+        pass_report,
+    } = args;
+    let cp_of = |e: &GraphEntry| (e.category.clone(), e.package.clone());
+    let mut dropped_cps: HashSet<(String, String)> = HashSet::new();
+    let mut blocked: HashMap<(String, String), String> = HashMap::new();
+    for cp in failed {
+        gone.insert(cp.clone());
+    }
+    let mut queue: Vec<(String, String)> = failed.to_vec();
+    while let Some(x) = queue.pop() {
+        for p in dependents.get(&x).into_iter().flatten() {
+            let met = by_cp.get(p).is_some_and(|dep| {
+                met_by_installed_copy(dep, &x, report.root, &report.implicit_iuse)
+            });
+            if merging.contains(p) && !met && gone.insert(p.clone()) {
+                dropped_cps.insert(p.clone());
+                queue.push(p.clone());
+            }
+        }
+        if !queue.is_empty() {
+            continue;
+        }
+        // Nothing left to follow: what the lost packages blocked.
+        for &i in pending {
+            let e = &entries[i];
+            let cp = cp_of(e);
+            if !merging.contains(&cp) || gone.contains(&cp) {
+                continue;
+            }
+            if let Some(b) = blocker_left_standing(e, entries, |cp| gone.contains(cp)) {
+                blocked.insert(cp.clone(), blocked_cpv(b));
+                gone.insert(cp.clone());
+                dropped_cps.insert(cp.clone());
+                queue.push(cp);
+            }
+        }
+    }
+    ledger.resuming(report.quiet);
+    pass_report.resumed = true;
+    let mut survivors = Vec::new();
+    for &i in pending {
+        let e = &entries[i];
+        if let Some(blocked) = blocked.get(&cp_of(e)) {
+            ledger.blocked(report, e, blocked);
+        } else if dropped_cps.contains(&cp_of(e)) {
+            let atoms: Vec<String> = {
+                let mut atoms: Vec<String> =
+                    gone.iter().flat_map(|cp| atoms_requiring(e, cp)).collect();
+                atoms.sort();
+                atoms.dedup();
+                atoms
+            };
+            ledger.dropped(report, e, &atoms);
+        } else if !gone.contains(&cp_of(e)) {
+            survivors.push(i);
+        }
+    }
+    // The counter restarts over what is left.
+    let remaining: Vec<GraphEntry> = survivors.iter().map(|&i| entries[i].clone()).collect();
+    for (k, m) in merge_progress_map(&remaining).into_iter().enumerate() {
+        progress[survivors[k]] = m;
+    }
+    resave_resume_list(report.root, &survivors, entries);
+    survivors
 }
 
 /// Re-save the resume list for a resumed `--keep-going` pass: the failed
@@ -550,6 +677,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     crate::emerge_build::note_build_started(&cpv_full);
     crate::events::pkg_start(progress.cur, progress.max, &cpv_full, false);
     display.status(&emerging_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_started(progress, &cpv_full, root);
     if buildpkg.is_some() {
         println!(">>> Building package for {cpv_full}...");
     }
@@ -712,6 +840,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
             };
         }
     }
+    let failed_half = if build_done.get() { "merge" } else { "build" };
     if !build_done.get() {
         finish_build_once();
     }
@@ -723,18 +852,23 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         // rule); the error carries the endgame wording.
         // Portage: _emerge/PackageMerge.py, _install_exit; vartree.py
         display.status(&completed_line(entry, &version, progress, root, &color));
+        crate::emerge_build::merge_completed(progress, &cpv_full, root);
         finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
         return Err(postinst_failed_error(&cp, &version, outcome.status));
     }
     if outcome.status != 0 {
         finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
-        return Err(format!("{cp}-{version}: merge failed ({})", outcome.status));
+        return Err(format!(
+            "{cp}-{version}: {failed_half} failed ({})",
+            outcome.status
+        ));
     }
     // The `Completed (N of M) cpv::repo` line.
     for line in &outcome.world_lines {
         display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_completed(progress, &cpv_full, root);
     finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
     Ok(())
 }

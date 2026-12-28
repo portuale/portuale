@@ -147,8 +147,8 @@ The resolver's result and how a run aborts.
 ## field AutounmaskChange::mask_entry
 - Backlog #462: the stacked `package.mask` entry that forced this change (`None` for keyword/license/USE changes). Recorded at resolve time because only the resolve pass knows which stacked entry matched the candidate; the renderer resolves it to Portage's `# <file>:` line and comment lines via `portage_profile::masking_file_comment`. Portage: `depgraph.py`, `_display_autounmask` (`p_mask_change_msg`).
 
-## field ignored_user_patch_binaries
-- Binaries the `--binpkg-respect-user-patches` filter dropped for cps that merge (ebuild or binary): the success-path ignored-binaries block (#509). Empty unless a binary pool was consulted. Portage: `depgraph.py`, `_show_ignored_binaries_user_patches`.
+## field ignored_binaries
+- See `binary_gate.md`. Formerly `ignored_user_patch_binaries` (#509), for user patches only.
 
 ## field blocked_orphans (#844, #852)
 - The `cat/pkg-ver` of each installed package a `--depclean` keeps that an unresolved blocker would leave unmet. Filled by `settle_removal_orphans` in both solvers; it only tells the older-owner retry that the block matters. Until #852 the field held one message per package (`blocked_orphan_hints`) that `failure_gates` printed after the Portage-style block error; the block rows already refuse the plan, so the messages repeated it (ten times for `emerge -p sys-apps/systemd-utils`) and are no longer printed. Empty for every plan without an unsolvable block.

@@ -15,7 +15,8 @@ fn prune_keeps_a_preserved_lib_whose_only_consumer_is_old_owned_in_replacement_m
         exclude_cpvs: &[],
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert_eq!(
         unneeded,
         BTreeMap::from([(
@@ -32,7 +33,8 @@ fn prune_keeps_a_preserved_lib_whose_only_consumer_is_old_owned_in_replacement_m
         exclude_cpvs: &[],
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert!(
         unneeded.is_empty(),
         "replacement mode keeps the old-owned consumer, so the lib is needed: {unneeded:?}"
@@ -93,7 +95,8 @@ fn prune_excludes_the_replaced_instance_linkage_data() {
         exclude_cpvs: &["dev-libs/oldapp-1.0".to_string()],
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert_eq!(
         unneeded,
         BTreeMap::from([(
@@ -110,7 +113,8 @@ fn prune_excludes_the_replaced_instance_linkage_data() {
         exclude_cpvs: &[],
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert!(
         unneeded.is_empty(),
         "without the exclusion the stale consumer keeps it (the corruption real excludes): {unneeded:?}"
@@ -164,7 +168,8 @@ fn prune_sees_just_preserved_files_missing_from_every_needed_elf2() {
         exclude_cpvs: &[],
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert_eq!(
         unneeded,
         BTreeMap::from([(
@@ -185,7 +190,8 @@ fn prune_sees_just_preserved_files_missing_from_every_needed_elf2() {
         exclude_cpvs: &[],
         replacement_preserved: &feed,
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert!(
         unneeded.is_empty(),
         "the just-preserved consumer keeps the lib alive: {unneeded:?}"
@@ -253,7 +259,8 @@ fn prune_keeps_a_lib_whose_only_consumer_was_just_preserved_on_a_same_version_re
         exclude_cpvs: &["dev-libs/newapp-2.0".to_string()],
         replacement_preserved: &feed,
         replacement_needed: &[],
-    });
+    })
+    .expect("a readable database");
     assert!(
         unneeded.is_empty(),
         "the just-preserved consumer keeps the lib alive even when its cpv is excluded: {unneeded:?}"
@@ -478,16 +485,16 @@ fn libs_still_linked_counts_only_consumers_that_stay() {
     let lib = BTreeSet::from(["/usr/lib/libk.so.1".to_string()]);
     let none = BTreeSet::new();
     assert_eq!(
-        libs_still_linked(&root, &[key("libk-1")]),
+        libs_still_linked(&root, &[key("libk-1")]).unwrap(),
         std::slice::from_ref(&lib)
     );
     assert_eq!(
-        libs_still_linked(&root, &[key("app-1"), key("libk-1")]),
+        libs_still_linked(&root, &[key("app-1"), key("libk-1")]).unwrap(),
         [none.clone(), lib],
         "tool still links against it"
     );
     assert_eq!(
-        libs_still_linked(&root, &[key("libk-1"), key("app-1"), key("tool-1")]),
+        libs_still_linked(&root, &[key("libk-1"), key("app-1"), key("tool-1")]).unwrap(),
         [none.clone(), none.clone(), none],
         "every consumer leaves with it"
     );

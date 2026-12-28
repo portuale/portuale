@@ -888,6 +888,7 @@ fn pending_165(args: Pending165Args<'_>) -> PendingBlocker {
         owner_installed,
     } = args;
     PendingBlocker {
+        running: false,
         atom_str: atom.to_string(),
         strong,
         buildtime,
@@ -1348,6 +1349,7 @@ fn file_blocker_conflicts_files_an_owned_row_on_its_entry_and_removal() {
     file_blocker_conflicts(
         &mut entries,
         &root,
+        false,
         vec![filed_165(Filed165Args {
             owner: ("dev-libs", "owner"),
             owner_version: "1.0",
@@ -1389,6 +1391,7 @@ fn file_blocker_conflicts_merges_two_owned_rows_into_one_removal() {
     file_blocker_conflicts(
         &mut entries,
         &root,
+        false,
         vec![
             filed_165(Filed165Args {
                 owner: ("dev-libs", "owner"),
@@ -1435,6 +1438,7 @@ fn file_blocker_conflicts_keeps_different_removals_separate() {
     file_blocker_conflicts(
         &mut entries,
         &root,
+        false,
         vec![
             filed_165(Filed165Args {
                 owner: ("dev-libs", "owner"),
@@ -1478,6 +1482,7 @@ fn file_blocker_conflicts_rides_ownerless_rows_on_their_removals() {
     file_blocker_conflicts(
         &mut entries,
         &root,
+        false,
         vec![
             filed_165(Filed165Args {
                 owner: ("dev-libs", "scanner"),
@@ -1541,6 +1546,7 @@ fn file_blocker_conflicts_orphans_an_unsolvable_ownerless_row() {
     file_blocker_conflicts(
         &mut entries,
         &root,
+        false,
         vec![filed_165(Filed165Args {
             owner: ("dev-libs", "scanner"),
             owner_version: "1.0",
@@ -1652,6 +1658,7 @@ fn collect_unwalked_installed_blockers_dedups_exact_rows_only() {
     );
     let entries = vec![new_165("dev-libs", "victim", "2.0")];
     let seed = PendingBlocker {
+        running: false,
         atom_str: "!!dev-libs/victim".to_string(),
         strong: true,
         buildtime: false,

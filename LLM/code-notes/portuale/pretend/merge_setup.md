@@ -2,10 +2,12 @@
 The options every merge path shares: status mode, package and merge options, PORTAGE_TMPDIR.
 
 ## fn merge_setup
+- `--noconfmem` (Portage `actions.py:3094-3097`, `settings["NOCONFMEM"] = "1"`) is ORed into `MergeOptions::noconfmem` after `from_env`, so both the CLI flag and an exported `NOCONFMEM` force re-protection of remembered config updates.
 - Also rotates the resume list to its backup, as Portage does before a merge.
 - Backlog #185/#197: Portage `Scheduler._status_msg` (`Scheduler.py:2387-2397`) precedes every status line -- the first `>>> Emerging ...` among them -- with a blank line, unless the scheduler is in background mode (Portage `_background_mode`: parallel `--jobs`, `--quiet`, or `--quiet-build=y`, except a one-package mergelist without `--quiet` -- see `emerge_build::scheduler_status_mode`). Backlog #185 ported only the first blank with a `jobs`/`quiet` approximation; backlog #197 generalizes the rule to every status line, and the merge functions own every blank through their `StatusDisplay::status()` -- including the first, so no blank prints here (fix round 1 removed the duplicate that printed a second blank before the first `>>>` line).
 - `build_env`: the deterministic build-var set only, not every scalar (`PATH`/`HOME`/… are handled by `phase_env_vars` itself); `merge_one_source_entry` appends the per-entry `USE` on top.
 - Backlog #333: Portage `dblink` protects `settings["CONFIG_PROTECT"]`, the resolved fold.
+- Backlog #1372: `MergeOptions::apply_distdir` takes `DISTDIR` from the calling env over the resolved config, so the merge's fetch and phase env follow `make.conf`'s `DISTDIR`.
 - The rotation branch is only ever reached for a non-`--resume` action (`--resume` returns early, well above).
 - The compiler / make flags Portage puts in every build phase's environment, from the resolved config (make.conf + profile `make.defaults` + the `env` layer -- all folded into `Config::other_vars`). `merge_one_source_entry` appends the per-entry `USE` on top. Only the deterministic build-var set -- not every scalar (`PATH`/`HOME`/... are handled by `phase_env_vars` itself), and `FEATURES` stays out (portuale models it via its own `feature_enabled`, forcing `""` here).
 - Portage `preinst_mask()`: `INSTALL_MASK` + the `no{man,info,doc}` `FEATURES` fold, from the resolved config (not the process env). Applied to every merged image before `CONTENTS` is recorded -- see `ebuild_merge::apply_install_mask`.
@@ -13,7 +15,7 @@ The options every merge path shares: status mode, package and merge options, POR
 - Portage `actions.py:664-672`: right before a fresh, non-`--resume` merge starts, an existing multi-package `mtimedb["resume"]` (left over from some earlier, abandoned run) is preserved as `resume_backup` rather than just being silently overwritten once this run's own outcome gets recorded -- `emerge --resume` can still recover it later if this run wasn't actually meant to replace it.
 
 ## fn show_nothing_to_merge
-- #1170: on a remote run the deferred arm records on the stand-in `ROOT`; the wrapper then sends the new lines to the client (`remote::ClientWorld`). This path ships no pending package moves (as before #1170).
+- #1170: on a remote run the deferred arm records on the stand-in `ROOT`; the wrapper then sends the new lines to the client (`remote::ClientWorld`). Before recording, it also ships pending package moves via `ClientWorld::ship_pending_moves`, for both the plain and deferred arms.
 - An empty plan: Portage's "Nothing to merge" notices and exit.
 - Deferred arm: Portage `actions.py:526` blank prints on the prompt shape too (`prompt` stays `None`, so `UserQuery` is skipped), then falls through to the `resume_backup` rotation and `saveNomergeFavorites` (`:664-675`).
 - Backlog #232, second half: Portage `depgraph.saveNomergeFavorites` (`depgraph.py:11305-11402`) records the world-candidate favorites that stayed unmerged. Its suppression set (`:11308-11317`) is `--buildpkgonly` / `--fetchonly` / `--fetch-all-uri` / `--oneshot` / `--onlydeps` / `--pretend`: `--pretend` never reaches this branch; `--fetchonly` / `--fetch-all-uri` run their own action and return before this point. Under `--ask` the prompt moves here (`:11376-11386`): a "No" (or EOF, which `ask_yes_no` folds into the same decline) records nothing -- the run still succeeds, the rotation already happened.

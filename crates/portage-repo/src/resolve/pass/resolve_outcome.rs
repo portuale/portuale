@@ -58,6 +58,7 @@ pub(crate) fn resolve_queue_atom(args: ResolveQueueAtomArgs<'_>) -> Result<Prete
                 } else {
                     bp.slot_operator_replace_installed.contains(key)
                 },
+            force_source: bp.rebuild_if_replace_installed.contains(key),
             depth,
             deep: ctx.deep,
             complete_mode: ctx.complete,

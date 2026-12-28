@@ -2015,6 +2015,7 @@ dependencies = [
  "sha2",
  "sha3",
  "tar",
+ "tempfile",
  "whirlpool",
 ]
 
@@ -2051,7 +2052,6 @@ version = "300.84.0"
 dependencies = [
  "portage-dep",
  "portage-util",
- "regex",
  "sha2",
 ]
 
@@ -2072,6 +2072,7 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "regex",
  "tempfile",
 ]
 
@@ -2184,7 +2185,6 @@ dependencies = [
  "ring",
  "rustix",
  "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "tokio",
@@ -2741,11 +2741,13 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "portage-world",
  "portuale",
  "ratatui",
  "regex",
  "serde_json",
  "sha1",
+ "tempfile",
  "toml_edit",
 ]
 

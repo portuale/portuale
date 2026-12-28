@@ -352,6 +352,8 @@ pub(crate) fn refresh_one_entry_display(
             package: &pkg,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         })
         .as_ref()
         .clone()

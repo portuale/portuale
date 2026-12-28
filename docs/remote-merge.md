@@ -200,7 +200,8 @@ lines on a dedicated fd (stderr stays the human log):
 0. **Preflight** (once per invocation, not per unit): `bash --version`
    ≥ 5.3 (`BASH_VERSINFO`, same gate style as `bin/ebuild.sh`'s own
    `__check_bash_version`), the §6 tool floor present, workdir
-   creatable, target ROOT writable, `${ROOT}/var/db/pkg`
+   created (and kept) or found, owned by the login user or root and not
+   writable by everybody, target ROOT writable, `${ROOT}/var/db/pkg`
    reachable per §7 placement. **Client binary** (read-only): the
    server's own binary identity (SHA-256 + ELF machine, from
    `current_exe()` or `--remote-portuale-binary`) is compared against
@@ -294,10 +295,11 @@ real run then ships those files and the client's portuale binary applies them
 run) and the record. This happens after every read-only gate and before the first
 unit, also when no unit ships. A preview, a refused run or a failed resolve
 leaves the client alone. `--package-moves=n` skips it. A client vdb other than
-`<remote-root>/var/db/pkg` with pending moves is refused. The server's own vdb and
-binary packages are not touched. With `--remote-vdb=server:` no moves are applied,
-neither to the server tree nor to the client; keep that tree up to date with a
-local run. `--remote-binpkg` resolves nothing and applies no moves.
+`<remote-root>/var/db/pkg` with pending moves is refused. With
+`--remote-vdb=server:` the moves of the vdb are applied to that tree on the
+server, and the rest on the client; a preview works on a copy. `--remote-binpkg`
+applies pending moves before it merges its package. The server's own vdb and
+binary packages are not touched: a local run on the server moves them.
 
 | Data | Default | Notes |
 |---|---|---|

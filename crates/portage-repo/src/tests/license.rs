@@ -88,34 +88,40 @@ fn parse_license_tree_rejects_a_dangling_double_pipe() {
     assert!(parse_license_tree(&license_tokens("|| GPL-2"), &HashSet::new()).is_err());
 }
 
-#[test]
-fn has_masked_license_empty_string_is_never_masked() {
-    assert!(!has_masked_license("", &HashSet::new(), &HashSet::new()).unwrap());
+fn is_masked(license: &str, accepted: &HashSet<String>) -> bool {
+    let accepted: Vec<String> = accepted.iter().cloned().collect();
+    let missing = unaccepted_licenses(license, &HashSet::new(), &accepted).unwrap();
+    !missing.is_empty()
 }
 
 #[test]
-fn has_masked_license_plain_and_semantics_needs_every_license_accepted() {
+fn license_masking_empty_string_is_never_masked() {
+    assert!(!is_masked("", &HashSet::new()));
+}
+
+#[test]
+fn license_masking_plain_and_semantics_needs_every_license_accepted() {
     let acceptable = HashSet::from(["GPL-2".to_string()]);
-    assert!(has_masked_license("GPL-2 MIT", &HashSet::new(), &acceptable).unwrap());
+    assert!(is_masked("GPL-2 MIT", &acceptable));
     let acceptable_both = HashSet::from(["GPL-2".to_string(), "MIT".to_string()]);
-    assert!(!has_masked_license("GPL-2 MIT", &HashSet::new(), &acceptable_both).unwrap());
+    assert!(!is_masked("GPL-2 MIT", &acceptable_both));
 }
 
 #[test]
-fn has_masked_license_any_of_needs_only_one_alternative_accepted() {
+fn license_masking_any_of_needs_only_one_alternative_accepted() {
     let acceptable = HashSet::from(["BSD".to_string()]);
-    assert!(!has_masked_license("|| ( GPL-2 BSD )", &HashSet::new(), &acceptable).unwrap());
+    assert!(!is_masked("|| ( GPL-2 BSD )", &acceptable));
     let acceptable_neither = HashSet::from(["MIT".to_string()]);
-    assert!(has_masked_license("|| ( GPL-2 BSD )", &HashSet::new(), &acceptable_neither).unwrap());
+    assert!(is_masked("|| ( GPL-2 BSD )", &acceptable_neither));
 }
 
 #[test]
-fn has_masked_license_any_of_alternative_bundle_needs_the_whole_bundle_accepted() {
+fn license_masking_any_of_alternative_bundle_needs_the_whole_bundle_accepted() {
     // Only BSD alone, or GPL-2 and MIT together, satisfies the bundle.
     let only_mit = HashSet::from(["MIT".to_string()]);
-    assert!(has_masked_license("|| ( ( GPL-2 MIT ) BSD )", &HashSet::new(), &only_mit).unwrap());
+    assert!(is_masked("|| ( ( GPL-2 MIT ) BSD )", &only_mit));
     let both = HashSet::from(["GPL-2".to_string(), "MIT".to_string()]);
-    assert!(!has_masked_license("|| ( ( GPL-2 MIT ) BSD )", &HashSet::new(), &both).unwrap());
+    assert!(!is_masked("|| ( ( GPL-2 MIT ) BSD )", &both));
     let bsd_only = HashSet::from(["BSD".to_string()]);
-    assert!(!has_masked_license("|| ( ( GPL-2 MIT ) BSD )", &HashSet::new(), &bsd_only).unwrap());
+    assert!(!is_masked("|| ( ( GPL-2 MIT ) BSD )", &bsd_only));
 }

@@ -140,6 +140,20 @@ pub(crate) fn match_package_env_vars(
         .collect()
 }
 
+/// `cat/pf:slot/sub` for atom matching against `SLOT` text (`""` -> `0/0`;
+/// a missing sub-slot repeats the main slot).
+pub(crate) fn cpv_slot_from_slot(cpv: &str, slot: &str) -> String {
+    let clean = slot.trim();
+    let (main, sub) = match clean.split_once('/') {
+        Some((main, sub)) => (main, sub),
+        None if clean.is_empty() => ("0", "0"),
+        None => (clean, clean),
+    };
+    let main = if main.is_empty() { "0" } else { main };
+    let sub = if sub.is_empty() { main } else { sub };
+    format!("{cpv}:{main}/{sub}")
+}
+
 /// One `package.env` key, raw: scalars replace (last match wins), incrementals
 /// append — matching entries in list order, files of one entry in order. No
 /// acceptance gate, no folding: for per-key recomputes a flat pair would corrupt.

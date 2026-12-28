@@ -84,3 +84,37 @@ fn short_names_expand_only_within_listed_categories() {
         vec!["p571-hidden/p571-hidden".to_string()]
     );
 }
+
+#[test]
+fn binary_path_atoms_enable_binaries_only_for_the_named_atoms() {
+    let mut opts = EmergeOpts {
+        ..Default::default()
+    };
+    enable_binary_path_atoms(&mut opts, &["=dev-libs/bin-1".to_string()]);
+    assert!(opts.usepkg);
+    assert_eq!(opts.usepkg_include, vec!["=dev-libs/bin-1".to_string()]);
+    assert_eq!(opts.binpkg_respect_use, Some(false));
+    assert_eq!(opts.binpkg_respect_user_patches, Some(false));
+    assert_eq!(opts.binpkg_changed_deps_override, Some(false));
+
+    // With --usepkg already given, no include whitelist is added; a user
+    // include list gets the path atom appended so it is not hidden.
+    let mut opts = EmergeOpts {
+        usepkg: true,
+        ..Default::default()
+    };
+    enable_binary_path_atoms(&mut opts, &["=dev-libs/bin-1".to_string()]);
+    assert!(opts.usepkg_include.is_empty());
+    assert_eq!(opts.binpkg_respect_use, None);
+
+    let mut opts = EmergeOpts {
+        usepkg: true,
+        usepkg_include: vec!["dev-libs/other".to_string()],
+        ..Default::default()
+    };
+    enable_binary_path_atoms(&mut opts, &["=dev-libs/bin-1".to_string()]);
+    assert_eq!(
+        opts.usepkg_include,
+        vec!["dev-libs/other".to_string(), "=dev-libs/bin-1".to_string()]
+    );
+}

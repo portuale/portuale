@@ -37,7 +37,8 @@ pub type ResumeCpv = (ResumeEntryKind, String, String, String);
 /// The subset of `mtimedb["resume"]["myopts"]` that changes how `--resume`
 /// replays the mergelist: `--oneshot` and `--onlydeps` govern
 /// world-recording; `--quiet` and `--quiet-build` govern the display;
-/// `--merge-wait-scope` governs the scheduler barriers.
+/// `--merge-wait-scope` governs the scheduler barriers; `--jobs`,
+/// `--keep-going` and `--buildpkg` govern the merge run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ResumeOpts {
     pub oneshot: bool,
@@ -49,6 +50,12 @@ pub struct ResumeOpts {
     pub quiet_build: Option<bool>,
     /// `--merge-wait-scope`, as given; `None` (unset) replays as `deep`.
     pub merge_wait_scope: Option<crate::pretend::MergeWaitScope>,
+    /// `--jobs`: `Some(usize::MAX)` is bare `--jobs`.
+    pub jobs: Option<usize>,
+    /// `--keep-going`.
+    pub keep_going: bool,
+    /// `--buildpkg`: `Some(true)` bare/`=y`, `Some(false)` `=n`.
+    pub buildpkg: Option<bool>,
 }
 
 /// `(favorites, mergelist, myopts)` from `mtimedb["resume"]`.
@@ -379,6 +386,56 @@ fn json_str(s: &str) -> String {
     out
 }
 
+/// The `myopts` object of one section, keys in `json.dumps(sort_keys=True)`
+/// order.
+fn format_myopts(opts: &ResumeOpts) -> String {
+    let mut pairs: Vec<String> = Vec::new();
+    match opts.buildpkg {
+        Some(true) => pairs.push(format!("\t\t\t{}: true", json_str("--buildpkg"))),
+        Some(false) => pairs.push(format!("\t\t\t{}: \"n\"", json_str("--buildpkg"))),
+        None => {}
+    }
+    if let Some(jobs) = opts.jobs {
+        if jobs == usize::MAX {
+            pairs.push(format!("\t\t\t{}: true", json_str("--jobs")));
+        } else {
+            pairs.push(format!("\t\t\t{}: {jobs}", json_str("--jobs")));
+        }
+    }
+    if opts.keep_going {
+        pairs.push(format!("\t\t\t{}: true", json_str("--keep-going")));
+    }
+    if let Some(scope) = opts.merge_wait_scope {
+        pairs.push(format!(
+            "\t\t\t{}: \"{}\"",
+            json_str("--merge-wait-scope"),
+            scope.as_str()
+        ));
+    }
+    if opts.nodeps {
+        pairs.push(format!("\t\t\t{}: true", json_str("--nodeps")));
+    }
+    if opts.oneshot {
+        pairs.push(format!("\t\t\t{}: true", json_str("--oneshot")));
+    }
+    if opts.onlydeps {
+        pairs.push(format!("\t\t\t{}: true", json_str("--onlydeps")));
+    }
+    if opts.quiet {
+        pairs.push(format!("\t\t\t{}: true", json_str("--quiet")));
+    }
+    match opts.quiet_build {
+        Some(true) => pairs.push(format!("\t\t\t{}: \"y\"", json_str("--quiet-build"))),
+        Some(false) => pairs.push(format!("\t\t\t{}: \"n\"", json_str("--quiet-build"))),
+        None => {}
+    }
+    if pairs.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{\n{}\n\t\t}}", pairs.join(",\n"))
+    }
+}
+
 /// One section's body in `json.dumps(sort_keys=True)` shape (no outer key
 /// wrapper; the caller adds that). Shared by every section a write produces.
 fn format_section_body(root: &Path, section: &Section) -> String {
@@ -401,37 +458,7 @@ fn format_section_body(root: &Path, section: &Section) -> String {
             )
         })
         .collect();
-    // `myopts` keys in `json.dumps(sort_keys=True)` order.
-    let mut opt_pairs: Vec<String> = Vec::new();
-    if let Some(scope) = section.opts.merge_wait_scope {
-        opt_pairs.push(format!(
-            "\t\t\t{}: \"{}\"",
-            json_str("--merge-wait-scope"),
-            scope.as_str()
-        ));
-    }
-    if section.opts.nodeps {
-        opt_pairs.push(format!("\t\t\t{}: true", json_str("--nodeps")));
-    }
-    if section.opts.oneshot {
-        opt_pairs.push(format!("\t\t\t{}: true", json_str("--oneshot")));
-    }
-    if section.opts.onlydeps {
-        opt_pairs.push(format!("\t\t\t{}: true", json_str("--onlydeps")));
-    }
-    if section.opts.quiet {
-        opt_pairs.push(format!("\t\t\t{}: true", json_str("--quiet")));
-    }
-    match section.opts.quiet_build {
-        Some(true) => opt_pairs.push(format!("\t\t\t{}: \"y\"", json_str("--quiet-build"))),
-        Some(false) => opt_pairs.push(format!("\t\t\t{}: \"n\"", json_str("--quiet-build"))),
-        None => {}
-    }
-    let myopts = if opt_pairs.is_empty() {
-        "{}".to_string()
-    } else {
-        format!("{{\n{}\n\t\t}}", opt_pairs.join(",\n"))
-    };
+    let myopts = format_myopts(&section.opts);
     let binpkgs = format_binpkgs(&section.binpkgs, &section.mergelist);
     // `bootstrap` sorts before `favorites`; absent when no row is a boot row.
     let bootstrap = if section.bootstrap.is_empty() {
@@ -897,6 +924,9 @@ fn parse_section(object: &str) -> Option<Section> {
         quiet: myopts_block.contains("\"--quiet\""),
         quiet_build: parse_quiet_build(myopts_block),
         merge_wait_scope: parse_merge_wait_scope(myopts_block),
+        jobs: parse_jobs(myopts_block),
+        keep_going: myopts_block.contains("\"--keep-going\""),
+        buildpkg: parse_buildpkg(myopts_block),
     };
 
     let bootstrap = extract_object(object, "bootstrap")
@@ -1004,6 +1034,37 @@ fn parse_quiet_build(myopts_block: &str) -> Option<bool> {
         .take_while(|c| !matches!(c, ',' | '}' | '\n'))
         .collect();
     Some(!matches!(token.trim(), "false" | "\"n\""))
+}
+
+/// `--buildpkg` from a `myopts` block: `true`/`"y"` vs `"n"`/`false`;
+/// absent (or `null`) is `None`.
+fn parse_buildpkg(myopts_block: &str) -> Option<bool> {
+    let after = myopts_block.split("\"--buildpkg\"").nth(1)?;
+    let value = after.trim_start().strip_prefix(':')?.trim_start();
+    let token: String = value
+        .chars()
+        .take_while(|c| !matches!(c, ',' | '}' | '\n'))
+        .collect();
+    match token.trim() {
+        "true" | "\"y\"" | "\"True\"" => Some(true),
+        "false" | "\"n\"" => Some(false),
+        _ => None,
+    }
+}
+
+/// `--jobs` from a `myopts` block: bare `--jobs` is `true` (unlimited),
+/// a numeric value is the job count; absent or `"n"` is `None`.
+fn parse_jobs(myopts_block: &str) -> Option<usize> {
+    let after = myopts_block.split("\"--jobs\"").nth(1)?;
+    let value = after.trim_start().strip_prefix(':')?.trim_start();
+    let token: String = value
+        .chars()
+        .take_while(|c| !matches!(c, ',' | '}' | '\n'))
+        .collect();
+    match token.trim() {
+        "true" | "\"y\"" | "\"True\"" => Some(usize::MAX),
+        token => token.parse::<usize>().ok(),
+    }
 }
 
 /// Reads one top-level section (`"resume"` or `"resume_backup"`) from
@@ -1749,6 +1810,9 @@ mod tests {
                 quiet: true,
                 quiet_build,
                 merge_wait_scope: None,
+                jobs: None,
+                keep_going: false,
+                buildpkg: None,
             };
             write_resume_list(&root, &[], cpv, &opts).unwrap();
             assert_eq!(read_resume_list(&root).unwrap().2, opts);
@@ -1772,6 +1836,47 @@ mod tests {
         let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
         let at = |k: &str| text.find(k).unwrap();
         assert!(at("--oneshot") < at("--onlydeps") && at("--onlydeps") < at("--quiet\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_options_round_trip_and_keys_sort_like_python() {
+        let root = tmproot();
+        let cpv = &[(
+            ResumeEntryKind::Ebuild,
+            "dev-libs".to_string(),
+            "a".to_string(),
+            "1".to_string(),
+        )][..];
+        for jobs in [None, Some(3), Some(usize::MAX)] {
+            let opts = ResumeOpts {
+                jobs,
+                keep_going: true,
+                buildpkg: Some(true),
+                merge_wait_scope: Some(crate::pretend::MergeWaitScope::System),
+                ..ResumeOpts::default()
+            };
+            write_resume_list(&root, &[], cpv, &opts).unwrap();
+            assert_eq!(read_resume_list(&root).unwrap().2, opts);
+        }
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        let at = |k: &str| text.find(k).unwrap();
+        assert!(at("\"--buildpkg\"") < at("\"--jobs\""));
+        assert!(at("\"--jobs\"") < at("\"--keep-going\""));
+        assert!(at("\"--keep-going\"") < at("\"--merge-wait-scope\""));
+        assert!(text.contains("\"--buildpkg\": true"));
+        assert!(text.contains("\"--keep-going\": true"));
+        // A bare `--jobs` and an explicit `=n` `--buildpkg`.
+        let opts = ResumeOpts {
+            jobs: Some(usize::MAX),
+            buildpkg: Some(false),
+            ..ResumeOpts::default()
+        };
+        write_resume_list(&root, &[], cpv, &opts).unwrap();
+        assert_eq!(read_resume_list(&root).unwrap().2, opts);
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        assert!(text.contains("\"--jobs\": true"));
+        assert!(text.contains("\"--buildpkg\": \"n\""));
         let _ = std::fs::remove_dir_all(&root);
     }
 

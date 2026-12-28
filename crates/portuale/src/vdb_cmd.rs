@@ -134,7 +134,7 @@ merges. files:ROOT is a pass-through, for testing.
 
 With --rw (mount it over real Portage's VDB directory) the writes real
 Portage makes are stored: a new <cat>/-MERGING-<pf> directory is staged on
-scratch disk ($TMPDIR/portuale-vdb-rw-*) and stored in one transaction when
+scratch disk (.portuale-vdb-rw-* beside PATH) and stored in one transaction when
 it is renamed to <cat>/<pf> (its metadata stamp kept valid, the counter
 raised to its COUNTER); a rewrite of a file in a live entry is stored at
 close; an entry is deleted in one transaction when real removes its last
@@ -426,14 +426,16 @@ fn mount(args: &[String], out: &mut dyn Write) -> Result<u8, String> {
 
 /// The scratch directory of a `--rw` mount of `db`: named after the
 /// database file, so the next mount of the same database clears what a
-/// daemon that died left behind (`RwView::new` empties it).
+/// daemon that died left behind (`RwView::new` empties it). It is beside the
+/// database, never in a directory where other users can write.
 #[cfg(feature = "vdb-fuse")]
 fn rw_scratch(db: &Path) -> PathBuf {
     use std::hash::{Hash as _, Hasher as _};
     let abs = std::fs::canonicalize(db).unwrap_or_else(|_| db.to_path_buf());
     let mut h = std::collections::hash_map::DefaultHasher::new();
     abs.hash(&mut h);
-    std::env::temp_dir().join(format!("portuale-vdb-rw-{:016x}", h.finish()))
+    let name = format!(".portuale-vdb-rw-{:016x}", h.finish());
+    abs.with_file_name(name)
 }
 
 #[cfg(feature = "vdb-fuse")]

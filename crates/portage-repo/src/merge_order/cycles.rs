@@ -5,7 +5,7 @@ use crate::merge_order::*;
 /// Arguments of [`find_smallest_cycle`].
 pub(crate) struct FindSmallestCycleArgs<'a> {
     pub(crate) g: &'a Digraph,
-    pub(crate) frontier: Option<&'a mut SerializeFrontier>,
+    pub(crate) frontier: &'a mut SerializeFrontier,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) range: &'a PriorityRange,
     pub(crate) asap: &'a [usize],
@@ -154,9 +154,14 @@ fn candidate_order(entries: &[GraphEntry], a: usize, b: usize) -> std::cmp::Orde
 }
 
 /// Harvest one node at a time from the induced subgraph, always taking a leaf
-/// at the lowest `ignore_priority` that produces one, preferring an installed leaf.
+/// at the lowest `ignore_priority` that produces one, preferring an installed
+/// leaf, then a new package.
 /// Portage: depgraph.py, _serialize_tasks
-pub(crate) fn harvest_cycle(g: &Digraph, sub: &HashSet<usize>) -> Vec<usize> {
+pub(crate) fn harvest_cycle(
+    g: &Digraph,
+    entries: &[GraphEntry],
+    sub: &HashSet<usize>,
+) -> Vec<usize> {
     let ladder: Vec<Option<Ignore>> = NORMAL
         .ignore
         .iter()
@@ -197,7 +202,12 @@ pub(crate) fn harvest_cycle(g: &Digraph, sub: &HashSet<usize>) -> Vec<usize> {
         }
         let installed_leaves: Vec<usize> =
             leaves.iter().copied().filter(|&i| g.installed[i]).collect();
-        let pick = *installed_leaves.first().unwrap_or(&leaves[0]);
+        // Then a package nothing installed uses yet: replacing one that is in
+        // use can wait until its new dependencies are there.
+        let new_leaf = leaves
+            .iter()
+            .find(|&&i| matches!(entries[i].outcome, PretendOutcome::New { .. }));
+        let pick = *installed_leaves.first().or(new_leaf).unwrap_or(&leaves[0]);
         remaining.remove(&pick);
         out.push(pick);
     }

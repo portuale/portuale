@@ -17,9 +17,7 @@ pub(crate) fn parse_envd_text(text: &str) -> EnvdParse {
     let mut vars: HashMap<String, String> = HashMap::new();
     let mut incremental_layers: HashMap<String, Vec<String>> = HashMap::new();
     for line in logical_lines(text) {
-        let t = line.trim();
-        let l = t.strip_prefix("export ").unwrap_or(t);
-        if let Some((key, raw_value)) = parse_kv_line(l) {
+        if let Some((key, raw_value)) = parse_kv_line(&line) {
             let value = substitute(&raw_value, &seed);
             seed.insert(key.to_string(), value.clone());
             if TRACKED_INCREMENTALS.contains(&key) {
@@ -54,10 +52,24 @@ pub(crate) fn read_envd_use_tokens(eroot: &Path) -> Vec<String> {
 pub(crate) fn read_envd_use_tokens_text(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| {
-            let line = line.trim();
-            let line = line.strip_prefix("export ").unwrap_or(line);
             let (key, value) = parse_kv_line(line)?;
-            (key == "USE").then(|| value.to_string())
+            (key == "USE").then_some(value)
         })
         .collect()
+}
+
+/// Append the `USE_EXPAND` variables present in an env.d layer after its
+/// `USE` tokens, as Portage's regenerate does for the env.d `USE_ORDER` tier.
+pub(crate) fn append_envd_use_expand_tokens(
+    tokens: &mut Vec<String>,
+    vars: &HashMap<String, String>,
+    use_expand: &HashSet<String>,
+) {
+    let mut names: Vec<&String> = use_expand.iter().collect();
+    names.sort();
+    for var in names {
+        if let Some(value) = vars.get(var) {
+            tokens.extend(use_expand_flag_tokens(var, value, true));
+        }
+    }
 }

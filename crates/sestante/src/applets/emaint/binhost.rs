@@ -1,6 +1,5 @@
 //! `emaint binhost`: the `Packages` index of the binary package directory.
 
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use portage_binpkg::{
@@ -8,25 +7,16 @@ use portage_binpkg::{
 };
 
 use super::{Finding, read_state, replace_file};
-use crate::common::Common;
-
-/// `PKGDIR` below `--root`, default `var/cache/binpkgs`.
-fn pkgdir(common: &Common) -> PathBuf {
-    let cfg = super::super::useflags::profile_config(&common.root);
-    let dir = if cfg.pkgdir.is_empty() {
-        "var/cache/binpkgs"
-    } else {
-        cfg.pkgdir.trim_start_matches('/')
-    };
-    common.root.join(dir)
-}
+use crate::common::{Common, ConfiguredDir, configured_dir};
 
 /// `binhost`: `Packages` is missing or says something other than a fresh scan
-/// of the packages in the directory. `--fix` writes the fresh index. An
-/// unchanged index is never rewritten, and a missing directory is nothing to
-/// do. A `Packages.gz` is left as it is.
+/// of the packages in the directory (`PKGDIR`, default `var/cache/binpkgs`).
+/// `--fix` writes the fresh index. An unchanged index is never rewritten, and
+/// a missing directory is nothing to do. A `Packages.gz` is left as it is.
+/// The directory is a host path under `ROOT` from the environment, joined
+/// below an explicit `--root`.
 pub(super) fn binhost(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
-    let dir = pkgdir(common);
+    let dir = configured_dir(common, ConfiguredDir::Pkg)?;
     if !dir.is_dir() {
         return Ok(Vec::new());
     }

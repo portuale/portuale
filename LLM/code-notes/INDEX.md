@@ -23,7 +23,7 @@
 - [crates/portage-binpkg/src/inner.rs](portage-binpkg/inner.md) — The gpkg inner `metadata.tar`: limits and members.
 - [crates/portage-binpkg/src/lib.rs](portage-binpkg/lib.md) — The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared helpers.
 - [crates/portage-binpkg/src/local_index.rs](portage-binpkg/local_index.md) — The local `$PKGDIR` scan: per-file entries with index fast-path, stale vouching, and orphan re-injection.
-- [crates/portage-binpkg/src/manifest.rs](portage-binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time.
+- [crates/portage-binpkg/src/manifest.rs](portage-binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time and during the `$PKGDIR` scan.
 - [crates/portage-binpkg/src/metadata.rs](portage-binpkg/metadata.md) — Reading gpkg and xpak metadata for the `$PKGDIR` scan.
 - [crates/portage-binpkg/src/outer.rs](portage-binpkg/outer.md) — The gpkg outer-tar reader: member enumeration and single-member streaming.
 - [crates/portage-binpkg/src/tests/digest.rs](portage-binpkg/tests/digest.md) — Binpkg digest-verification tests: structure guards, xattr restore, index checks.
@@ -63,9 +63,11 @@
 - [crates/portage-profile/src/make_conf.rs](portage-profile/make_conf.md) — make.conf-style parsing: logical lines, shell tokens, `${VAR}` substitution, and `source` handling.
 - [crates/portage-profile/src/package_files.rs](portage-profile/package_files.md) — Line readers for `package.mask`/`.unmask`, `package.accept_keywords`, `package.license`/`.properties`/`.accept_restrict`, `package.use`, and `license_groups`.
 - [crates/portage-profile/src/phase_environ.rs](portage-profile/phase_environ.md) — Portage `config.environ()` for build-phase environments: the export set a source build's phases see.
+- [crates/portage-profile/src/pkgindex_header.rs](portage-profile/pkgindex_header.md) — `<pkgdir>/Packages` index header snapshots: the full Portage settings-derived key set for both writers.
 - [crates/portage-profile/src/profile_chain.rs](portage-profile/profile_chain.md) — The profile inheritance chain: `parent` files, per-profile `make.defaults`, cross-repo `reponame:path` expansion.
 - [crates/portage-profile/src/resolve/licenses.rs](portage-profile/resolve/licenses.md) — ACCEPT_LICENSE, ACCEPT_PROPERTIES, ACCEPT_RESTRICT and their `package.*` files.
 - [crates/portage-profile/src/resolve/mod.rs](portage-profile/resolve/mod.md) — `resolve_config`: building the full `Config` from disk and the environment.
+- [crates/portage-profile/src/resolve/package_env.rs](portage-profile/resolve/package_env.md) — `package.env` and the `etc/portage/env` files it names.
 - [crates/portage-profile/src/resolve/package_masks.rs](portage-profile/resolve/package_masks.md) — `package.mask`/`package.unmask` and `package.accept_keywords`.
 - [crates/portage-profile/src/resolve/package_sets.rs](portage-profile/resolve/package_sets.md) — The profile's `packages` (system and @profile sets) and `package.provided`.
 - [crates/portage-profile/src/resolve/package_use.rs](portage-profile/resolve/package_use.md) — `package.use` from repos, profiles and the user, plus the FEATURES=test and env.d USE.
@@ -74,12 +76,14 @@
 - [crates/portage-profile/src/resolve/use_force_mask.rs](portage-profile/resolve/use_force_mask.md) — package.use.force/mask and their stable variants, repo and profile levels.
 - [crates/portage-profile/src/resolve/use_levels.rs](portage-profile/resolve/use_levels.md) — The per-level use.mask/use.force stack the USE-flip suggestions read.
 - [crates/portage-profile/src/resolve/use_masks.rs](portage-profile/resolve/use_masks.md) — Profile `use.mask`, `use.force` and `arch.list`.
+- [crates/portage-profile/src/resolve/validate.rs](portage-profile/resolve/validate.md) — Portage `Settings.validate()` warning-only checks.
 - [crates/portage-profile/src/tests/binrepo.rs](portage-profile/tests/binrepo.md) — `parse_binrepos` pins: frozen defaults and `[DEFAULT]` inheritance.
 - [crates/portage-profile/src/tests/env_layer.rs](portage-profile/tests/env_layer.md) — Context moved out of the code comments.
 - [crates/portage-profile/src/tests/fingerprints.rs](portage-profile/tests/fingerprints.md) — Context moved out of the code comments.
 - [crates/portage-profile/src/tests/incrementals.rs](portage-profile/tests/incrementals.md) — Incremental-variable folding tests (USE token replay, wildcard removal, snapshots).
 - [crates/portage-profile/src/tests/make_conf.rs](portage-profile/tests/make_conf.md) — Context moved out of the code comments.
 - [crates/portage-profile/src/tests/make_globals.rs](portage-profile/tests/make_globals.md) — Context moved out of the code comments.
+- [crates/portage-profile/src/tests/profile_chain.rs](portage-profile/tests/profile_chain.md) — 
 - [crates/portage-profile/src/tests/resolve.rs](portage-profile/tests/resolve.md) — `resolve_config` end-to-end and per-file folding tests over hand-built and fixture trees.
 - [crates/portage-profile/src/tests/user_patches.rs](portage-profile/tests/user_patches.md) — Local user-patch digest pins against the host oracle and the upstream NIST vectors.
 - [crates/portage-profile/src/tests/virtuals.rs](portage-profile/tests/virtuals.md) — Deprecated `virtuals` file pins: the grabdict gate, the chain-order warnings, and the unreadable-file abort.
@@ -87,6 +91,7 @@
 - [crates/portage-profile/src/virtuals.rs](portage-profile/virtuals.md) — Deprecated profile and user `virtuals` files: the grabdict gate and the config-load warnings (backlog #513).
 
 ## portage-repo
+- [crates/portage-repo/src/binary_gate.rs](portage-repo/binary_gate.md) — Why a visible binary is not used, asked in one place (#1221, #1282, #1284).
 - [crates/portage-repo/src/binary_index.rs](portage-repo/binary_index.md) — The binary package index (`Packages`) and binary candidates.
 - [crates/portage-repo/src/binpkg_use.rs](portage-repo/binpkg_use.md) — `--binpkg-respect-use` checks and binary metadata readers.
 - [crates/portage-repo/src/buildpkg_proactive.rs](portage-repo/buildpkg_proactive.md) — 
@@ -107,6 +112,7 @@
 - [crates/portage-repo/src/license.rs](portage-repo/license.md) — LICENSE parsing and ACCEPT_LICENSE acceptance.
 - [crates/portage-repo/src/maintainers.rs](portage-repo/maintainers.md) — Shared `metadata.xml` maintainer reader (#923 S1): one parser for the tree-applet e-mail lists, the `equery meta` lines, and the future `pquery --maintainer-email` filter.
 - [crates/portage-repo/src/manifest_settings.rs](portage-repo/manifest_settings.md) — The `Manifest` keys of a repo's `metadata/layout.conf`.
+- [portage-repo/mask_notices](portage-repo/mask_notices.md) — 
 - [crates/portage-repo/src/masked_deps.rs](portage-repo/masked_deps.md) — Masked-dependency reports.
 - [crates/portage-repo/src/md5_dict.rs](portage-repo/md5_dict.md) — The `md5-dict` aux-cache validator shared by `--regen` and the depend-phase fallback.
 - [crates/portage-repo/src/merge_order/alt_edges.rs](portage-repo/merge_order/alt_edges.md) — Suppression of unchosen `||` branches and the kept/resolved views over it.
@@ -144,6 +150,7 @@
 - [crates/portage-repo/src/resolve/bootstrap.rs](portage-repo/resolve/bootstrap.md) — Charter 2a bootstrap (backlog #753): the resolver-side synthesis.
 - [crates/portage-repo/src/resolve/complete_graph.rs](portage-repo/resolve/complete_graph.md) — Auto-enables complete mode when a first-pass merge changes an installed package.
 - [crates/portage-repo/src/resolve/conflict_use_display.rs](portage-repo/resolve/conflict_use_display.md) — `USE="…"` display pairs shared by the slot-conflict and skipped-update reports.
+- [crates/portage-repo/src/resolve/contested.rs](portage-repo/resolve/contested.md) — 
 - [crates/portage-repo/src/resolve/ctx.rs](portage-repo/resolve/ctx.md) — The per-run resolver context: BFS request fields plus the derived required-set closures.
 - [crates/portage-repo/src/resolve/cycle_break.rs](portage-repo/resolve/cycle_break.md) — `--cycle-break`: a transient reduced-USE build that breaks a circular dependency (Portage 3.0.84).
 - [crates/portage-repo/src/resolve/cycle_report.rs](portage-repo/resolve/cycle_report.md) — What the circular-dependency report says about each cycle edge: the USE flags responsible for it, test dependencies, masked `||` alternatives and the search limit for USE changes. Backlog #506 (plan 02.442 S7), ported from Portage 3.0.83 `lib/_emerge/resolver/circular_dependency.py` (commits `4e1545f8a`, `ab7a4d4fc`, `a952df887`, `599c29020`, `e0689630f`; `git -C 3rdparty/portage log portage-3.0.82.2..portage-3.0.83`). Oracle: host Portage 3.0.83-r1 on the staged fixture repo and the bed `l0-fixture-oracle-506.txt` run, `LLM/evidence/2026-10-23-506/`.
@@ -158,13 +165,16 @@
 - [crates/portage-repo/src/resolve/feedback/autounmask.rs](portage-repo/resolve/feedback/autounmask.md) — Autounmask breakage reporting and grown --autounmask-use config re-runs.
 - [crates/portage-repo/src/resolve/feedback/circular_dead_end.rs](portage-repo/resolve/feedback/circular_dead_end.md) — Fresh-self-loop circular dead-end arm: record the cycle edge and retry so `||` demotion breaks it.
 - [crates/portage-repo/src/resolve/feedback/co_upgrade.rs](portage-repo/resolve/feedback/co_upgrade.md) — Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a route; the route-less ones are named (#703).
+- [crates/portage-repo/src/resolve/feedback/merge_needs.rs](portage-repo/resolve/feedback/merge_needs.md) — 
 - [crates/portage-repo/src/resolve/feedback/missing_dep.rs](portage-repo/resolve/feedback/missing_dep.md) — Missing-dependency feedback: mask the parent of an unsatisfiable dep and re-run.
 - [crates/portage-repo/src/resolve/feedback/missing_dep_similar.rs](portage-repo/resolve/feedback/missing_dep_similar.md) — Other candidates for a slot whose dependencies fail on the same package.
 - [crates/portage-repo/src/resolve/feedback/mod.rs](portage-repo/resolve/feedback/mod.md) — Feedback hub: one pass's problems packaged into the next pass's backtrack input.
 - [crates/portage-repo/src/resolve/feedback/no_leaf_restart.rs](portage-repo/resolve/feedback/no_leaf_restart.md) — General no-leaf restart arm for multi-node hard cycles the merge-order walk strands on.
-- [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: an installed parent's build-time dep merged this run.
+- [crates/portage-repo/src/resolve/feedback/pin_hold.rs](portage-repo/resolve/feedback/pin_hold.md) — 
+- [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: a built parent's build-time dep merged this run.
 - [crates/portage-repo/src/resolve/feedback/removal_orphans.rs](portage-repo/resolve/feedback/removal_orphans.md) — Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - [crates/portage-repo/src/resolve/feedback/reverse_dep_pins.rs](portage-repo/resolve/feedback/reverse_dep_pins.md) — Reverse-dependency pins: an upgrade breaking an installed consumer's recorded dep is pinned or dropped.
+- [crates/portage-repo/src/resolve/feedback/running_plan.rs](portage-repo/resolve/feedback/running_plan.md) — 
 - [crates/portage-repo/src/resolve/feedback/running_root.rs](portage-repo/resolve/feedback/running_root.md) — The installed state of each root, read apart when the running root differs from the target root.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_abi.rs](portage-repo/resolve/feedback/slot_conflict_abi.md) — ABI backtrack arm: rebuild a built parent whose soname/`:=` conflict atom the update probe resolves.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_backtrack.rs](portage-repo/resolve/feedback/slot_conflict_backtrack.md) — Mask-feedback arm for the first conflicting slot's ranked choices.
@@ -236,6 +246,14 @@
 - [crates/portage-repo/src/slot_operator/rebuild_scan.rs](portage-repo/slot_operator/rebuild_scan.md) — Rebuilds triggered by slot-operator dependencies.
 - [crates/portage-repo/src/slot_operator/unsat_probe.rs](portage-repo/slot_operator/unsat_probe.md) — The unsatisfied slot-operator dependency probe.
 - [crates/portage-repo/src/solver_bridge.rs](portage-repo/solver_bridge.md) — Alternate `--solver=` backend: PubGrub over the same repo facts.
+- [crates/portage-repo/src/solver_bridge/deps.rs](portage-repo/solver_bridge/deps.md) — Target slot choice, atom slot pinning, dep-tree arm filtering and bounded-deep reachability.
+- [crates/portage-repo/src/solver_bridge/kept.rs](portage-repo/solver_bridge/kept.md) — Installed keep/rebuild sets (KeptInstalled) and post-solve USE-dep parent reinstalls.
+- [crates/portage-repo/src/solver_bridge/or_overrides.rs](portage-repo/solver_bridge/or_overrides.md) — Post-solve || branch order and drop overrides computed from the simulated Portage walk order.
+- [crates/portage-repo/src/solver_bridge/outcome.rs](portage-repo/solver_bridge/outcome.md) — Mapping of solved picks into GraphResult entries, USE columns, blockers, fetch metadata and notices.
+- [crates/portage-repo/src/solver_bridge/pool.rs](portage-repo/solver_bridge/pool.md) — Lazy repo, vdb and binary fact loading, candidate pool options and the LazyRepo reachability closure.
+- [crates/portage-repo/src/solver_bridge/provider.rs](portage-repo/solver_bridge/provider.md) — PubGrub engine boundary: PubGrubResolver, the BridgeRepo package repository and trace helpers.
+- [crates/portage-repo/src/solver_bridge/solve.rs](portage-repo/solver_bridge/solve.md) — PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-pin holds and round fixpoints.
+- [crates/portage-repo/src/solver_bridge/validation.rs](portage-repo/solver_bridge/validation.md) — Post-solve abort validation (REQUIRED_USE, USE flips, miss disclosure) and filing into GraphResult.
 - [crates/portage-repo/src/stale_pins.rs](portage-repo/stale_pins.md) — Installed packages built before a dependency they are pinned to.
 - [crates/portage-repo/src/tests/abi_probe.rs](portage-repo/tests/abi_probe.md) — ABI conflict probe tests: rebuild-vs-report gates and display continuity.
 - [crates/portage-repo/src/tests/autounmask.rs](portage-repo/tests/autounmask.md) — Autounmask suggestion, abort-path, cascade, and breakage tests.
@@ -313,7 +331,7 @@
 - [crates/portage-repo/src/tests/use_display.rs](portage-repo/tests/use_display.md) — `build_use_expand_display` grouping, diff-marker and force-wrap tests.
 - [crates/portage-repo/src/tests/use_flags.rs](portage-repo/tests/use_flags.md) — Effective-USE layer-precedence, stable-flag and memo tests.
 - [crates/portage-repo/src/tests/use_unsat.rs](portage-repo/tests/use_unsat.md) — USE-unsatisfied candidate-classification tests.
-- [crates/portage-repo/src/tests/user_patches.rs](portage-repo/tests/user_patches.md) — `--binpkg-respect-user-patches` unit pins: the mask reason, the block renderer, and the elimination port.
+- [crates/portage-repo/src/tests/user_patches.rs](portage-repo/tests/user_patches.md) — `--binpkg-respect-user-patches` unit pins: the mask reason  and the notice.
 - [crates/portage-repo/src/tests/visibility.rs](portage-repo/tests/visibility.md) — Visibility license/keyword/mask and memo-key tests.
 - [crates/portage-repo/src/updates.rs](portage-repo/updates.md) — `profiles/updates` package and slot moves, applied at read time.
 - [crates/portage-repo/src/use_display.rs](portage-repo/use_display.md) — USE flag display columns for `emerge --pretend -v`.
@@ -369,6 +387,7 @@
 - [crates/portage-world/src/lib.rs](portage-world/lib.md) — First-pass walk of `@world`: per-slot best ebuilds, dependency atoms, and
 - [crates/portage-world/src/order.rs](portage-world/order.md) — `--sort depend` order of the plan rows: each slot after the slots it needs.
 - [crates/portage-world/src/rebuild.rs](portage-world/rebuild.md) — Installed packages a plan keeps but must build again: slot-operator and USE
+- [crates/portage-world/src/sets.rs](portage-world/sets.md) — Package-set definitions and expansion for `@world`, command-line arguments and `--list-sets`.
 
 ## portuale
 - [crates/portuale/build.rs](portuale/build.md) — Context moved out of the code comments.
@@ -380,7 +399,9 @@
 - [crates/portuale/src/ebuild_digest.rs](portuale/ebuild_digest.md) — `ebuild digest` / `manifest` (#863 S5-S6).
 - [crates/portuale/src/ebuild_direct.rs](portuale/ebuild_direct.md) — The `ebuild` commands that are not phases of the build chain (#863 S2-S4).
 - [crates/portuale/src/ebuild_merge/after_install.rs](portuale/ebuild_merge/after_install.md) — The post-install merge driver and same-slot unmerge.
+- [crates/portuale/src/ebuild_merge/cfg_notice.rs](portuale/ebuild_merge/cfg_notice.md) — The pending `._cfgNNNN_` update notice printed after a merge.
 - [crates/portuale/src/ebuild_merge/collisions.rs](portuale/ebuild_merge/collisions.md) — Blockers against installed packages and file collisions.
+- [crates/portuale/src/ebuild_merge/contents_index.rs](portuale/ebuild_merge/contents_index.md) — One package's `CONTENTS` as an index, for every "does this package own that path?" question of merge and unmerge.
 - [crates/portuale/src/ebuild_merge/from_binpkg.rs](portuale/ebuild_merge/from_binpkg.md) — Merging a binary package.
 - [crates/portuale/src/ebuild_merge/fs_lock.rs](portuale/ebuild_merge/fs_lock.md) — The unmerge filesystem lock and its group form.
 - [crates/portuale/src/ebuild_merge/hardlinks.rs](portuale/ebuild_merge/hardlinks.md) — Keeping the image's hard links on the merged filesystem (#1117).
@@ -415,20 +436,24 @@
 - [crates/portuale/src/ebuild_options.rs](portuale/ebuild_options.md) — Portage's `ebuild` CLI option and command surface, recognized but not executed.
 - [crates/portuale/src/ebuild_package.rs](portuale/ebuild_package.md) — Binary-package building (`ebuild package`, `--buildpkg`, quickpkg).
 - [crates/portuale/src/ebuild_phases/brush_launcher.rs](portuale/ebuild_phases/brush_launcher.md) — The brush `ProcessLauncher` of a phase shell.
+- [crates/portuale/src/ebuild_phases/build_log_qa.rs](portuale/ebuild_phases/build_log_qa.md) — Build-log QA notices emitted after `install`.
 - [crates/portuale/src/ebuild_phases/commands.rs](portuale/ebuild_phases/commands.md) — Runs a phase command list (with logging): fetch once, then each command's phase chain.
 - [crates/portuale/src/ebuild_phases/depend_phase.rs](portuale/ebuild_phases/depend_phase.md) — The `depend` phase and its metadata cache (run + depcachedir rung).
 - [crates/portuale/src/ebuild_phases/environment.rs](portuale/ebuild_phases/environment.md) — One package's build environment: paths, directories, fake DISTDIR.
 - [crates/portuale/src/ebuild_phases/fetch_sources.rs](portuale/ebuild_phases/fetch_sources.md) — Fetching and linking the distfiles a build needs (`A`/`AA`).
+- [crates/portuale/src/ebuild_phases/image_qa.rs](portuale/ebuild_phases/image_qa.md) — Post-`install` fixups and QA checks on `${D}`: `.la` rewriting, `.desktop` validation, symlinks into `${D}`.
+- [crates/portuale/src/ebuild_phases/lafile.rs](portuale/ebuild_phases/lafile.md) — Byte-level port of Portage's `lafilefixer` (`lib/portage/util/lafilefixer.py`).
 - [crates/portuale/src/ebuild_phases/misc_functions.rs](portuale/ebuild_phases/misc_functions.md) — `misc-functions.sh` steps (`install_qa_check ...`, `__dyn_package`).
 - [crates/portuale/src/ebuild_phases/mod.rs](portuale/ebuild_phases/mod.md) — Real ebuild phase execution: module root, helpers, phase-command routing.
 - [crates/portuale/src/ebuild_phases/package_env.rs](portuale/ebuild_phases/package_env.md) — `package.env` matching and its incremental variables.
 - [crates/portuale/src/ebuild_phases/phase_env.rs](portuale/ebuild_phases/phase_env.md) — The environment variables and PATH a phase runs with.
 - [crates/portuale/src/ebuild_phases/phase_hooks.rs](portuale/ebuild_phases/phase_hooks.md) — Hook files `ebuild.sh` sources, and the phases that can run code for a package.
+- [crates/portuale/src/ebuild_phases/phase_notes.rs](portuale/ebuild_phases/phase_notes.md) — 
 - [crates/portuale/src/ebuild_phases/post_install_meta.rs](portuale/ebuild_phases/post_install_meta.md) — VDB metadata written after `src_install` (build-info keys, soname deps, libc dep, SIZE).
 - [crates/portuale/src/ebuild_phases/run_phase.rs](portuale/ebuild_phases/run_phase.md) — Running one phase on brush or bash.
 - [crates/portuale/src/ebuild_phases/runtime_paths.rs](portuale/ebuild_phases/runtime_paths.md) — Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded runtime.
 - [crates/portuale/src/ebuild_phases/sandbox.rs](portuale/ebuild_phases/sandbox.md) — The phase shell backend, the calling-environment filter, and sandbox/isolation.
-- [crates/portuale/src/ebuild_phases/scheduler_registry.rs](portuale/ebuild_phases/scheduler_registry.md) — Child processes registered for the build scheduler to kill.
+- [crates/portuale/src/ebuild_phases/scheduler_registry.rs](portuale/ebuild_phases/scheduler_registry.md) — Subprocess placement and signal-watcher registration for ebuild phases.
 - [crates/portuale/src/ebuild_phases/signal_exit.rs](portuale/ebuild_phases/signal_exit.md) — What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - [crates/portuale/src/ebuild_phases/single_phase.rs](portuale/ebuild_phases/single_phase.md) — Single phases, clean, instprep, and phases run from a saved environment.
 - [crates/portuale/src/ebuild_phases/stamp_skip.rs](portuale/ebuild_phases/stamp_skip.md) — Portage's short-circuit lines around the phase chain (S5, #351 351-STAMP).
@@ -449,9 +474,10 @@
 - [crates/portuale/src/embedded_runtime.rs](portuale/embedded_runtime.md) — The phase runtime and package-set definitions compiled into the binary.
 - [crates/portuale/src/emerge_build/buildpkgonly.rs](portuale/emerge_build/buildpkgonly.md) — `--buildpkgonly`: builds binary packages without merging, serially, with `--keep-going` support.
 - [crates/portuale/src/emerge_build/cgroup.rs](portuale/emerge_build/cgroup.md) — Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
+- [crates/portuale/src/emerge_build/emerge_log.rs](portuale/emerge_build/emerge_log.md) — Appends merge and removal lines to `emerge.log` (backlog #1431).
 - [crates/portuale/src/emerge_build/entry_env.rs](portuale/emerge_build/entry_env.md) — The per-entry build environment: tmpdir, FEATURES, USE, identity and metadata rows.
 - [crates/portuale/src/emerge_build/failure.rs](portuale/emerge_build/failure.md) — The failed-build endgame (backlog #426). Ground truth: `LLM/evidence/2026-10-19-b423/portage.txt`, design `LLM/evidence/2026-10-19-b426-design.md`.
-- [emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — 
+- [crates/portuale/src/emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — `--fetchonly`/`--fetch-all-uri`: download sources of a merge list, or list where they come from.
 - [crates/portuale/src/emerge_build/logs.rs](portuale/emerge_build/logs.md) — Build logs: per-package `build.log` placement, `PORTAGE_LOGDIR` symlinks, and failure tails.
 - [crates/portuale/src/emerge_build/merge_wait.rs](portuale/emerge_build/merge_wait.md) — Merge-wait barriers and cycle-aware build readiness for the `-j` scheduler (backlog #512).
 - [crates/portuale/src/emerge_build/mod.rs](portuale/emerge_build/mod.md) — `--buildpkgonly` execution without `--pretend`: builds a binary package per entry the pretend gate proved safe.
@@ -470,11 +496,12 @@
 - [crates/portuale/src/emerge_build/tests/merge_wait.rs](portuale/emerge_build/tests/merge_wait.md) — Merge-wait scope and cycle-edge pins.
 - [crates/portuale/src/emerge_build/tests/resume.rs](portuale/emerge_build/tests/resume.md) — Resume-list unit tests.
 - [crates/portuale/src/emerge_build/tests/scheduler.rs](portuale/emerge_build/tests/scheduler.md) — Scheduler pins: merge-wait scope shapes, the cycle unblock, and the pretend replay order (#512).
-- [crates/portuale/src/emerge_build/tests/source_merge.rs](portuale/emerge_build/tests/source_merge.md) — Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
+- [crates/portuale/src/emerge_build/tests/source_merge.rs](portuale/emerge_build/tests/source_merge.md) — Source-merge loop tests (serial, parallel, keep-going, and failure behavior).
 - [crates/portuale/src/emerge_build/tests/status.rs](portuale/emerge_build/tests/status.md) — Progress-line and scheduler-display unit tests.
 - [crates/portuale/src/emerge_build/uninstall.rs](portuale/emerge_build/uninstall.md) — The `[uninstall]` rows of a merge plan, executed (backlog #1073).
 - [crates/portuale/src/emerge_getbinpkg.rs](portuale/emerge_getbinpkg.md) — `emerge --getbinpkg` / `--getbinpkgonly` execution: binhost index refresh, resolve, per-entry merge.
-- [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
+- [crates/portuale/src/env_d.rs](portuale/env_d.md) — The single `/etc/env.d` parser and collator, shared by portuale's merge-time `env_update` and sestante's `env-update` (`portuale::env_d`).
+- [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge or removal.
 - [crates/portuale/src/events.rs](portuale/events.md) — The structured events the emerge flow emits beside its text output; `merge_start`/`merge_done` bracket a package's file and VDB writes.
 - [crates/portuale/src/fetch.rs](portuale/fetch.md) — Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, digest verification).
 - [future_options.rs](portuale/future_options.md) — 
@@ -515,6 +542,7 @@
 - [crates/portuale/src/pretend/args.rs](portuale/pretend/args.md) — Parsing `emerge` arguments into `EmergeOpts`.
 - [crates/portuale/src/pretend/atoms.rs](portuale/pretend/atoms.md) — Expanding command-line tokens to atoms (`dep_expand`), plus the unmerge path-arg handling.
 - [crates/portuale/src/pretend/autounmask_report.rs](portuale/pretend/autounmask_report.md) — The autounmask suggestion blocks and the `--autounmask-only` / `--autounmask-continue` exits.
+- [crates/portuale/src/pretend/blocker_parents.rs](portuale/pretend/blocker_parents.md) — 
 - [crates/portuale/src/pretend/cli_atoms.rs](portuale/pretend/cli_atoms.md) — Command-line atom validation: package arguments and the --exclude-style option families (backlog #341 S7).
 - [crates/portuale/src/pretend/config_action.rs](portuale/pretend/config_action.md) — `emerge --config` and the misspell-suggestion block.
 - [crates/portuale/src/pretend/conflicts.rs](portuale/pretend/conflicts.md) — Slot-conflict text helpers.
@@ -529,6 +557,7 @@
 - [crates/portuale/src/pretend/early_actions.rs](portuale/pretend/early_actions.md) — Option checks that end the run early, and the actions that need no resolve.
 - [crates/portuale/src/pretend/env_config.rs](portuale/pretend/env_config.md) — Config and repo loading, EMERGE_DEFAULT_OPTS, scheduling policy.
 - [crates/portuale/src/pretend/expand_targets.rs](portuale/pretend/expand_targets.md) — Expanding the command-line arguments (sets, package moves, bare names) into the atoms to resolve.
+- [crates/portuale/src/pretend/fetch_instructions.rs](portuale/pretend/fetch_instructions.md) — 
 - [crates/portuale/src/pretend/final_gates.rs](portuale/pretend/final_gates.md) — The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly deps, circular dependencies.
 - [crates/portuale/src/pretend/gates.rs](portuale/pretend/gates.md) — Pure predicates for what a run shows: merge-list gating, the empty-plan arms, and resolution-phase display.
 - [crates/portuale/src/pretend/global_updates.rs](portuale/pretend/global_updates.md) — The applied-updates AUTOCLEAN force (backlog #562, full port under backlog #576): Portage's `_global_updates` over the target root, then the running root when different, before the resolve. An applied target run reloads the config so the rest of the run sees the moved state.
@@ -589,8 +618,10 @@
 - [crates/portuale/src/remote/binpkg_flow.rs](portuale/remote/binpkg_flow.md) — Checking the binary plan and running the binpkg flow: bundle, stream, unpack, phases, merge, postinst.
 - [crates/portuale/src/remote/client_binary.rs](portuale/remote/client_binary.md) — Finding, checking and installing portuale on the client.
 - [crates/portuale/src/remote/config_place.rs](portuale/remote/config_place.md) — Placing the client's config root on the server for resolve runs.
+- [crates/portuale/src/remote/hooks.rs](portuale/remote/hooks.md) — 
 - [crates/portuale/src/remote/host_keys.rs](portuale/remote/host_keys.md) — Known-hosts lookups and host-key fingerprints for the ssh transport.
 - [crates/portuale/src/remote/ledger.rs](portuale/remote/ledger.md) — The server/client merge ledger: per-host provenance lines on both sides.
+- [portuale/remote/merge_flow](portuale/remote/merge_flow.md) — 
 - [crates/portuale/src/remote/merge_flow.sh](portuale/remote/merge_flow.sh.md) — The client-side merge driver for one remote unit (backlog #382: one unmerge path).
 - [crates/portuale/src/remote/merge_script.rs](portuale/remote/merge_script.md) — The phase and merge shell scripts sent to the client.
 - [crates/portuale/src/remote/mod.rs](portuale/remote/mod.md) — Remote binary-package merge over SSH (`mrg --remote-*`): option validation and shared context.
@@ -632,6 +663,7 @@
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.
 - [crates/portuale-agent/src/runner.rs](portuale-agent/runner.md) — The FIFO job runner: one job at a time, each in its own PTY.
 - [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
+- [portuale-agent/tests/runner](portuale-agent/tests/runner.md) — 
 - [crates/portuale-agent/tests/socket.rs](portuale-agent/tests/socket.md) — Context for the socket server tests.
 - [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
 - [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.
@@ -669,7 +701,7 @@
 - [crates/sestante/src/applets/emergelog.rs](sestante/applets/emergelog.md) — Reads `emerge.log` into the merge, unmerge and sync operations the log applets use (#857, slice S4).
 - [crates/sestante/src/applets/emirrordist/mod.rs](sestante/applets/emirrordist.md) — Files: `mod.rs` (dispatch, repo selection, layout math, fetch/deletion orchestration), `opts.rs` (option table, env defaults, validations), `check.rs` (Manifest scan, per-file check, unused walk, deletion), `logs.rs` (rows, summary, log files), `db.rs` (line-oriented database), `fetch.rs` (network and filesystem fetch), `content.rs` (content-hash database).
 - [crates/sestante/src/applets/enalyze.rs](sestante/applets/enalyze.md) — gentoolkit's `enalyze` (#858), read only by owner decision. Parts: `enalyze/data.rs` (installed packages, system settings, flag and keyword analysis), `enalyze/print.rs` (text wrapping). Compared on the host (`NO_COLOR=1`, `--root /`, gentoolkit 0.8.2): `analyze keywords` (plain and `-v`) and `rebuild keywords -p` are byte identical; `analyze use` / `analyze packages` are identical except for the differences below. The host's `rebuild use -p` crashes, so that report is built from the source only.
-- [crates/sestante/src/applets/env_update.rs](sestante/applets/env_update.md) — `env-update`, sestante's own implementation (owner decision 2026-11-30: sestante must have it). Written from the behaviour of Gentoo's `env-update`/`env_update()` and from what portuale decided; `crates/portuale/src/env_update.rs` was read, not copied, and sestante does not depend on it.
+- [crates/sestante/src/applets/env_update.rs](sestante/applets/env_update.md) — `env-update`, sestante's own implementation (owner decision 2026-11-30: sestante must have it). Written from the behaviour of Gentoo's `env-update`/`env_update()` and from what portuale decided; the generated-file and CLI logic is sestante's own, while env.d parsing and collation are now shared through `portuale::env_d` (backlog #1325, #1326, #1387).
 - [crates/sestante/src/applets/epkginfo.rs](sestante/applets/epkginfo.md) — `epkginfo` is gentoolkit's `equery meta` (#858). Compared with the host on four packages and every option: identical except the points below.
 - [crates/sestante/src/applets/equery/belongs.rs](sestante/applets/equery/belongs.md) — gentoolkit 0.8.2 `equery belongs`: which installed packages own a file, with regex and early-out forms.
 - [crates/sestante/src/applets/equery/check.rs](sestante/applets/equery/check.md) — gentoolkit 0.8.2 `equery check`: compare installed files with the package's `CONTENTS` and report missing or changed entries.
@@ -712,6 +744,7 @@
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
 - [crates/sestante/src/applets/qtbz2.rs](sestante/applets/qtbz2.md) — portage-utils `qtbz2`: split a `.tbz2` into `tar.bz2` and xpak, or join them (`-j`).
 - [crates/sestante/src/applets/qtegrity.rs](sestante/applets/qtegrity.md) — `qtegrity` check side (#859). The original is about the kernel's IMA, not the VDB: it reads `/sys/kernel/security/ima/ascii_runtime_measurements` (lines `10 <template hash> ima-ng <algo>:<digest> <path>`) and compares each recorded digest of an executable with a store of known-good digests, `/var/db/QTEGRITY_custom` first, then `/var/db/QTEGRITY` (lines `algo:digest file:/path`, the form `-a` writes).
+- [crates/sestante/src/applets/quickpkg.rs](sestante/applets/quickpkg.md) — 
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich`: where a package's files are kept. `-I` (#857, S1) reads the installed
 - [crates/sestante/src/applets/qxpak.rs](sestante/applets/qxpak.md) — portage-utils `qxpak`: list or extract xpak members (also from a gpkg's metadata), or create a bare xpak (`-c`).
@@ -724,7 +757,7 @@
 - [crates/sestante/src/host.rs](sestante/host.md) — `--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
 - [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
 - [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).
-- [sestante test scratch discipline](sestante/test-scratch.md) — Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
+- [sestante test scratch discipline](sestante/test-scratch.md) — Scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
 - [crates/sestante/tests/genlop.rs](sestante/tests/genlop.md) — Context for the sestante genlop tests.
 - [crates/sestante/tests/support/mod.rs](sestante/tests/support/mod.md) — Context for the shared test helpers.
 - [crates/sestante/src/tree.rs](sestante/tree.md) — The package repositories, shared by the applets that look at the tree.

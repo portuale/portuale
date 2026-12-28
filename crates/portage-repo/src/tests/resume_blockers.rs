@@ -13,6 +13,7 @@ fn install(root: &Path, package: &str) {
 
 fn blocker(owner: &str, target: &str) -> PendingBlocker {
     PendingBlocker {
+        running: false,
         atom_str: format!("!dev-libs/{target}"),
         strong: false,
         buildtime: false,

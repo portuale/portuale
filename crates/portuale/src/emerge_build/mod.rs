@@ -7,6 +7,7 @@ use crate::ebuild_merge;
 
 mod buildpkgonly;
 mod cgroup;
+mod emerge_log;
 mod entry_env;
 mod failure;
 mod fetchonly;
@@ -27,6 +28,7 @@ mod tests;
 
 pub use buildpkgonly::*;
 pub(crate) use cgroup::*;
+pub(crate) use emerge_log::*;
 pub(crate) use entry_env::*;
 pub(crate) use failure::*;
 pub use fetchonly::*;
@@ -66,7 +68,7 @@ pub(crate) fn entry_version(entry: &GraphEntry) -> Option<&str> {
 /// Re-finds the winning candidate for `category/package` at exactly
 /// `version`. When more than one repo carries it, prefers the
 /// highest-priority repo, the same tie-break resolving uses.
-fn locate_candidate(
+pub(crate) fn locate_candidate(
     repos: &[RepoConfig],
     category: &str,
     package: &str,
@@ -82,12 +84,74 @@ fn locate_candidate(
 
 /// Portage's `<repo>/<category>/<package>/<package>-<version>.ebuild`
 /// path convention.
-fn ebuild_path(candidate: &Candidate, category: &str, package: &str, version: &str) -> PathBuf {
+pub(crate) fn ebuild_path(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> PathBuf {
     candidate
         .repo_location
         .join(category)
         .join(package)
         .join(format!("{package}-{version}.ebuild"))
+}
+
+/// Arguments of [`verify_source_manifests`].
+pub(crate) struct VerifySourceManifestsArgs<'a> {
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) repos: &'a [RepoConfig],
+    pub(crate) options: &'a ebuild_merge::MergeOptions,
+}
+
+/// GLEP 74 tree verification for every source entry in the plan, run
+/// before the first merge so a bad Manifest stops the run with nothing
+/// installed. Thin repositories, entries with `digest` in `FEATURES`,
+/// and unlisted package-directory files are left to the build's own
+/// check.
+pub(crate) fn verify_source_manifests(args: VerifySourceManifestsArgs<'_>) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for entry in args.entries {
+        if entry.source != CandidateSource::Ebuild {
+            continue;
+        }
+        let Some(version) = entry_version(entry) else {
+            continue;
+        };
+        let Some(candidate) =
+            locate_candidate(args.repos, &entry.category, &entry.package, version)
+        else {
+            continue;
+        };
+        let path = ebuild_path(&candidate, &entry.category, &entry.package, version);
+        let build_env = entry_build_env(args.options, entry, args.repos);
+        if crate::manifest_check::features_has_digest(entry_features(&build_env, args.options)) {
+            continue;
+        }
+        let Some(pkg_dir) = path.parent() else {
+            continue;
+        };
+        if let Err(tree) =
+            crate::manifest_check::check_tree_digests(pkg_dir, &pkg_dir.join("Manifest"))
+        {
+            let cp = format!("{}/{}-{version}", entry.category, entry.package);
+            errors.extend(
+                tree.into_iter()
+                    .filter(|error| {
+                        !matches!(
+                            error,
+                            crate::manifest_check::TreeDigestError::Unlisted { .. }
+                        )
+                    })
+                    .map(|error| format!("{cp}: {error}")),
+            );
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
 }
 
 /// A merge-list entry's match string, `cat/pkg-version:slot/sub-slot`

@@ -28,6 +28,7 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) unordered_display: bool,
     pub(crate) columns: bool,
     pub(crate) alphabetical: bool,
+    pub(crate) noconfmem: bool,
     pub(crate) color_opt: Option<bool>,
     pub(crate) lib_check: bool,
     pub(crate) update: bool,
@@ -104,9 +105,12 @@ pub(crate) struct EmergeOpts<'a> {
     /// `--quiet-fail[=y|n]`: no whole-log dump when the only build in a background run fails.
     pub(crate) quiet_fail: bool,
     pub(crate) buildpkg_exclude: Vec<String>,
-    pub(crate) keep_going: bool,
+    pub(crate) keep_going: Option<bool>,
     pub(crate) debug: bool,
     pub(crate) jobs: usize,
+    /// Whether `--jobs`/`-j` was given (any value), so a resume can tell an
+    /// explicit serial `--jobs=1` from the untouched default.
+    pub(crate) jobs_given: bool,
     pub(crate) load_average: Option<f64>,
     pub(crate) root_deps: bool,
     pub(crate) with_test_deps: bool,
@@ -151,6 +155,14 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) shell: ebuild_phases::ShellBackend,
 }
 
+impl EmergeOpts<'_> {
+    /// Whether `--keep-going` is on. The field also tells an explicit `=n`,
+    /// which `--resume` needs to override the saved option.
+    pub(crate) fn keeps_going(&self) -> bool {
+        self.keep_going.unwrap_or(false)
+    }
+}
+
 impl<'a> Default for EmergeOpts<'a> {
     fn default() -> Self {
         Self {
@@ -190,6 +202,8 @@ impl<'a> Default for EmergeOpts<'a> {
             columns: false,
             // --alphabetical: display-only USE ordering (see `use_suffix`).
             alphabetical: false,
+            // --noconfmem: ignore config memory and re-offer protected updates.
+            noconfmem: false,
             // --color y|n: a REQUIRED value, not an optional-value flag. `None` =
             // not given (fall through to the NO_COLOR/NOCOLOR/isatty gate).
             color_opt: None,
@@ -323,23 +337,25 @@ impl<'a> Default for EmergeOpts<'a> {
             quiet_fail: false,
             // --buildpkg-exclude: matching source entries are merged but not binpkg'd.
             buildpkg_exclude: Vec::new(),
-            // --keep-going: bare/`y` form only; only meaningful alongside
-            // `--buildpkgonly` (without `--pretend`).
-            keep_going: false,
+            // --keep-going[=y|n]: only meaningful alongside `--buildpkgonly`
+            // (without `--pretend`).
+            keep_going: None,
             // --debug/-d: `PORTAGE_DEBUG=1` in the phase env for a build; a no-op
             // for `--pretend`. Threaded into the build/merge/config/unmerge paths.
             debug: false,
-            // --jobs[=N] / -j[N]: max concurrent package builds. Default 1 (serial);
-            // bare `--jobs`/`-j` means unlimited; explicit `0` means the CPU count.
+            // --jobs[=N|y|n] / -j[N]: max concurrent package builds. Default 1
+            // (serial); bare/`y` means unlimited; `n` means serial; explicit `0`
+            // means the CPU count.
             // The vdb merge step stays serialized; only `--regen` and plain source
             // `emerge <atom>` consult this.
             jobs: 1,
+            jobs_given: false,
             // --load-average[=LA] / -l[LA]: don't start an *additional* build while
             // the 1-minute load average is above `LA`. `None` = no throttle.
             // Only meaningful together with `--jobs` > 1.
             load_average: None,
-            // --root-deps (+ bare form): running-root satisfiability for
-            // DEPEND/BDEPEND/IDEPEND atoms. `=rdeps` is a no-op at EAPI 7+.
+            // --root-deps (+ bare/`rdeps` form): running-root satisfiability for
+            // DEPEND/BDEPEND/IDEPEND atoms. `rdeps` is a no-op at EAPI 7+.
             // Portage: main.py; see `root_deps_satisfied_atoms`.
             root_deps: false,
             with_test_deps: false,
@@ -931,6 +947,7 @@ fn apply_build_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some(_) => return Err(report_option(a.word)),
         },
         "--newrepo" => a.opts.newrepo = true,
+        "--noconfmem" => a.opts.noconfmem = true,
         "--emptytree" => a.opts.emptytree = true,
         "--buildpkgonly" => a.opts.buildpkgonly = true,
         "--fetchonly" => a.opts.fetchonly = true,
@@ -953,7 +970,11 @@ fn apply_build_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some("n") => a.opts.quiet_build = Some(false),
             Some(_) => return Err(report_option(a.word)),
         },
-        "--keep-going" => a.opts.keep_going = true,
+        "--keep-going" => match a.value {
+            None | Some("y" | "True") => a.opts.keep_going = Some(true),
+            Some("n") => a.opts.keep_going = Some(false),
+            Some(_) => return Err(report_option(a.word)),
+        },
         "--debug" => a.opts.debug = true,
         "--resume" => a.opts.resume = true,
         _ => return Ok(false),
@@ -1010,25 +1031,26 @@ fn apply_query_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
 /// Parallelism and test-dep flags.
 fn apply_jobs_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
     match a.spec.long {
-        "--jobs" => match (a.value, a.value_index) {
-            (None, _) => a.opts.jobs = usize::MAX,
-            (Some(value), Some(_)) => match value.parse::<usize>() {
-                Ok(n) => a.opts.jobs = jobs_count(n),
-                Err(_) => {
-                    // The older parser kept the word as a positional.
-                    a.opts.jobs = usize::MAX;
-                    a.opts.atom_args.push(value);
-                }
-            },
-            (Some(value), None) => match value.parse::<usize>() {
-                Ok(n) => a.opts.jobs = jobs_count(n),
-                Err(_) => {
-                    return Err(parser_error(&format!(
-                        "Invalid --jobs parameter: '{value}'\n"
-                    )));
-                }
-            },
-        },
+        "--jobs" => {
+            a.opts.jobs_given = true;
+            a.opts.jobs = match a.value {
+                None | Some("y" | "True") => usize::MAX,
+                Some("n") => 1,
+                Some(value) => match value.parse::<usize>() {
+                    Ok(n) => jobs_count(n),
+                    Err(_) if a.value_index.is_none() => {
+                        return Err(parser_error(&format!(
+                            "Invalid --jobs parameter: '{value}'\n"
+                        )));
+                    }
+                    Err(_) => {
+                        // The older parser kept the word as a positional.
+                        a.opts.atom_args.push(value);
+                        usize::MAX
+                    }
+                },
+            };
+        }
         "--load-average" => {
             if let Some(value) = a.value {
                 match value.parse::<f64>() {

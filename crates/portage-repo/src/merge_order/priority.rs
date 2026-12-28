@@ -47,6 +47,13 @@ pub struct DepEdge {
     pub walk_chosen: bool,
 }
 
+impl DepEdge {
+    /// Whether the plan relies on this atom: not a `||` branch left aside.
+    pub fn is_followed(&self) -> bool {
+        self.alt.is_none() || self.walk_chosen
+    }
+}
+
 /// Run over one USE-reduced dep key: returns `(inline, disjunctive)` atom lists.
 /// A `||` group goes wholesale into the deferred bundle; a bare `virtual/*`
 /// atom is deferred too, with `u32::MAX` markers so it never groups with a

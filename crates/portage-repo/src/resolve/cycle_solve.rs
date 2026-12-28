@@ -92,6 +92,8 @@ pub(crate) fn solve_cycle_with_use_changes(
             schedule: &grown.cycle_break,
             bases: None,
             reaching: false,
+            roots: &ctx.roots(),
+            config,
         })
     } else {
         Vec::new()
@@ -125,6 +127,8 @@ pub(crate) fn solve_cycle_with_use_changes(
             masked_use: &cand.masked_use,
             category: &cat,
             package: &pkg,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         });
         let mut new_use = old_use.as_ref().clone();
         let declared: HashSet<String> = cand
@@ -295,32 +299,10 @@ pub(crate) fn solve_cycle_with_older_version(
         let slot_atom = format!("{}/{}:{pkg_slot}", pkg.category, pkg.package);
         let parent_atoms = parent_atoms_for(ctx, pass, &pkg.category, &pkg.package);
 
-        let mut candidates: Vec<(Candidate, bool)> = Vec::new();
-        if let Ok(ebuilds) = ctx.repo_candidates(&pkg.category, &pkg.package) {
-            candidates.extend(
-                ebuilds
-                    .iter()
-                    .filter(|c| c.source == CandidateSource::Ebuild)
-                    .cloned()
-                    .map(|c| (c, false)),
-            );
-        }
-        if ctx.usepkg || ctx.usepkgonly || ctx.getbinpkg {
-            let mut bins = list_binary_candidates(&ctx.local_binpkg, &pkg.category, &pkg.package);
-            if ctx.getbinpkg {
-                bins.extend(list_remote_binary_candidates(
-                    &config.binrepos,
-                    ctx.root,
-                    &ctx.local_binpkg,
-                    &pkg.category,
-                    &pkg.package,
-                ));
-            }
-            candidates.extend(bins.into_iter().map(|c| (c, true)));
-        }
+        let candidates = ctx.usable_candidates(&pkg.category, &pkg.package, config);
 
         let mut usable = false;
-        for (candidate, _binary) in &candidates {
+        for candidate in &candidates {
             if candidate.slot != pkg_slot {
                 continue;
             }
@@ -331,9 +313,6 @@ pub(crate) fn solve_cycle_with_older_version(
                 continue;
             }
             if vercmp_ordering(&candidate.version, &pkg_ver) != std::cmp::Ordering::Less {
-                continue;
-            }
-            if !is_visible(candidate, &pkg.category, &pkg.package, config) {
                 continue;
             }
             if let Some(installed) = &installed_max
@@ -517,6 +496,8 @@ fn candidate_use_flags(
         masked_use: &candidate.masked_use,
         category,
         package,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     })
     .as_ref()
     .clone()

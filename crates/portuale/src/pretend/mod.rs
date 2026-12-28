@@ -26,6 +26,7 @@ use std::borrow::Cow;
 mod args;
 mod atoms;
 mod autounmask_report;
+mod blocker_parents;
 mod cli_atoms;
 mod config_action;
 mod conflicts;
@@ -34,6 +35,7 @@ mod display;
 mod early_actions;
 mod env_config;
 mod expand_targets;
+mod fetch_instructions;
 mod final_gates;
 mod gates;
 mod global_updates;
@@ -63,6 +65,7 @@ mod tests;
 pub(crate) use args::*;
 pub(crate) use atoms::*;
 pub(crate) use autounmask_report::*;
+pub(crate) use blocker_parents::*;
 pub(crate) use cli_atoms::*;
 pub(crate) use config_action::*;
 pub(crate) use conflicts::*;
@@ -72,6 +75,7 @@ pub(crate) use early_actions::*;
 pub use env_config::package_options_from_env;
 pub(crate) use env_config::*;
 pub(crate) use expand_targets::*;
+pub(crate) use fetch_instructions::*;
 pub(crate) use final_gates::*;
 pub(crate) use gates::*;
 pub(crate) use global_updates::*;
@@ -210,6 +214,23 @@ pub(crate) fn parser_error(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Whether every category of the installed-package databases can be listed.
+/// The lookups of a run read a failed listing as "nothing installed", which
+/// would plan a needless install or remove a library in use.
+///
+/// # Errors
+/// A database cannot be listed; the message names the directory.
+fn check_installed_db_lists(roots: [&Path; 2]) -> Result<(), String> {
+    for root in roots {
+        portage_vdb::for_root(root).entries().map_err(|e| {
+            format!(
+                "!!! The installed-package database cannot be read: {e}\n!!! Nothing was changed."
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// The `--backtrack` budget when the flag is absent: Portage's own default
 /// (`0` only under `--nodeps`). Single source for the initializer and `--help`.
 // Portage: _emerge/depgraph.py, _backtrack_depgraph
@@ -236,34 +257,10 @@ pub fn run(args: &[String]) -> ExitCode {
     let config_root = config_root_from_env();
 
     // The repos + resolved config for the resolve below (and `@system` expansion).
-    let (repos, mut config) = match load_repos_and_config(&config_root, &root) {
+    let (repos, mut config) = match load_run_config(&config_root, &root) {
         Ok(loaded) => loaded,
-        Err(message) => {
-            // Profile-layer errors already carry their Portage `!!!`
-            // framing (see `portage_profile::Error`); print those verbatim.
-            if message.starts_with("!!!") {
-                eprintln!("{message}");
-            } else if message.starts_with("Permission denied: ") {
-                // Portage's `bin/emerge` `PermissionDenied` arm prints the
-                // line verbatim and exits with the errno (always `EACCES`,
-                // 13, via the exception's class attribute).
-                // Portage: bin/emerge:63-65
-                eprintln!("{message}");
-                return ExitCode::from(13);
-            } else {
-                eprintln!("emerge: {message}");
-            }
-            return ExitCode::from(1);
-        }
+        Err(code) => return code,
     };
-    // Build logs and elog follow what this config chose.
-    crate::elog::set_configured(&root, &config);
-    // Config-load warnings (`--- Invalid atom …`): stderr, once each, at
-    // config-load position, i.e. before `Calculating dependencies`.
-    // Portage: writemsg(…, noiselevel=-1) during config load (owner Q2+Q3).
-    for warning in &config.config_warnings {
-        eprintln!("{warning}");
-    }
 
     // `EMERGE_DEFAULT_OPTS` prepends to argv so argv wins for last-wins options.
     // Portage: _emerge/main.py
@@ -344,6 +341,13 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if !(opts.info_action || opts.search_action || opts.check_news)
+        && let Err(message) = check_installed_db_lists([&root, &running_root])
+    {
+        eprintln!("{message}");
+        return ExitCode::FAILURE;
+    }
+
     // Portage's `settings.categories`, built once for the whole run and
     // shared by every lookup below (expand, resolve walks, display): one
     // allow-list, one unlisted-category `!!!` record.
@@ -356,7 +360,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
     // Renice / ionice this process so every build subprocess inherits the policy.
     // Portage: _emerge/actions.py, apply_priorities
-    apply_portage_scheduling_policy();
+    apply_portage_scheduling_policy(&config);
 
     if let Some(code) = dispatch_standalone_actions(DispatchStandaloneActionsArgs {
         opts: &opts,
@@ -369,147 +373,35 @@ pub fn run(args: &[String]) -> ExitCode {
     }) {
         return code;
     }
-    // The resolve reads every installed package's metadata; start now, while
-    // the targets are expanded and the binhost indexes are fetched.
-    if opts.pretend {
-        portage_repo::prewarm_installed(&root, &repos);
-    }
-    let _expand_span = portage_util::profile::span("expand_targets");
-    let ExpandTargetsOut {
+    let ResolvedPlan {
+        plan,
+        result,
         expanded_atoms,
         selected_set_args,
-        set_args,
         argument_sets,
         set_validation_errors,
-    } = match expand_targets(ExpandTargetsArgs {
-        opts: &opts,
-        color: &color,
-        config: &config,
+    } = match resolve_and_plan(ResolveAndPlanArgs {
+        opts: &mut opts,
+        config: &mut config,
         root: &root,
         config_root: &config_root,
         repos: &repos,
         categories: &categories,
-    }) {
-        Ok(out) => out,
-        Err(code) => return code,
-    };
-
-    drop(_expand_span);
-    let _plan_span = portage_util::profile::span("plan_resolve");
-    let plan = match plan_resolve(PlanResolveArgs {
-        opts: &mut opts,
-        config: &mut config,
-        root: &root,
-        repos: &repos,
-        config_root: &config_root,
         color: &color,
     }) {
         Ok(out) => out,
         Err(code) => return code,
     };
-    drop(_plan_span);
-    let _resolve_span = portage_util::profile::span("run_resolve_phases");
-    // The counters and timer exist for the event sink or for the resolved
-    // `observability` feature; a run with neither allocates nothing and
-    // starts no thread. The resolver sets the phases itself (index while it
-    // builds its context, resolve for the walk, order once the merge order is
-    // sorted).
-    let observability = config
-        .resolved_incremental("FEATURES")
-        .map(|tokens| tokens.join(" "))
-        .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default())
-        .split_whitespace()
-        .any(|token| token == "observability");
-    // The resolve monitor publishes the timer's ticks until resolution ends;
-    // the merge's own monitor starts later under the same pid-qualified names.
-    let resolve_monitor = crate::portageq::ResolveMonitor::start(&config);
-    let progress = crate::progress::counters(opts.backtrack_max, observability);
-    let emitter = progress.as_ref().and_then(|counters| {
-        crate::progress::start(std::sync::Arc::clone(counters), observability)
-    });
-    let resolved = run_resolve_phases(RunResolvePhasesArgs {
-        plan: &plan,
-        opts: &opts,
-        config: &config,
-        config_root: &config_root,
-        root: &root,
-        expanded_atoms: &expanded_atoms,
-        set_args: &set_args,
-        argument_sets: &argument_sets,
-        repos: &repos,
-        color: &color,
-        categories: std::rc::Rc::clone(&categories),
-        progress: progress.clone(),
-    });
-    // The merge order is built when `run_resolve_phases` returns: stop the
-    // timer and flush the final line, then close the resolve monitor before
-    // any merge monitor binds the same names, whatever the outcome.
-    if let Some(emitter) = emitter {
-        emitter.finish();
-    }
-    if let Some(monitor) = resolve_monitor {
-        monitor.close();
-    }
-    let result = match resolved {
-        Ok(out) => out,
-        Err(code) => return code,
-    };
-    drop(_resolve_span);
     let _display_span = portage_util::profile::span("display_and_post");
     let entries = &result.entries;
-    // An aborted resolve renders the outcome's partial list instead of the full
-    // entries (masked/unsat shapes show no list; the cycle shape shows the stuck
-    // remainder). Everything else keeps the full graph; with the gate off the
-    // legacy full list renders.
-    // Portage: _emerge/actions.py, action_build
-    let gated_abort_partial: Option<&Vec<portage_repo::GraphEntry>> = match &result.outcome {
-        portage_repo::ResolveOutcome::Aborted { partial, .. } => Some(partial),
-        portage_repo::ResolveOutcome::Complete => None,
-    };
-    let display_entries: &[portage_repo::GraphEntry] =
-        gated_abort_partial.map_or(entries.as_slice(), Vec::as_slice);
-    // `Total:` prints only when the merge list is displayed at all.
-    // `--circular-deps-report=json` replaces the cycle's merge list with the
-    // JSON document, so no list is shown at all.
-    // Portage: _emerge/depgraph.py, _show_circular_deps
-    let circular_json = opts.circular_deps_report == Some(CircularDepsReport::Json)
-        && circular_report_shown(&result);
-    let display_list_suppressed =
-        (gated_abort_partial.is_some() && display_entries.is_empty()) || circular_json;
-
-    // `--autounmask-only` skips the normal merge list and exits 0 after the
-    // problem blocks -- but re-shows the list when it has changes to report
-    // (see `autounmask_only_reshows_merge_list`). Also forces the dry-run path.
-    // A non-`--pretend` merge shows the list only with `--ask`/`--tree`/`--verbose`
-    // (see `merge_list_shown`); an aborted non-`--pretend` resolve shows no list.
-    // Portage: _emerge/actions.py, action_build; depgraph.py, _display_autounmask
-    let has_autounmask_changes = !result.autounmask_keyword_changes.is_empty()
-        || !result.autounmask_mask_changes.is_empty()
-        || !result.autounmask_use_changes.is_empty()
-        || !result.autounmask_license_changes.is_empty();
-    let show_merge_list = (!opts.autounmask_only
-        && merge_list_shown(MergeListShownArgs {
-            pretend: opts.pretend,
-            ask: opts.ask,
-            tree: opts.tree,
-            verbose: opts.verbose > 0,
-            quiet: opts.quiet,
-            fetching: opts.fetchonly,
-        })
-        && (opts.pretend || gated_abort_partial.is_none()))
-        || autounmask_only_reshows_merge_list(AutounmaskOnlyReshowsMergeListArgs {
-            pretend: opts.pretend,
-            autounmask_only: opts.autounmask_only,
-            has_changes: has_autounmask_changes,
-        });
-    // A run refused for a blocker prints its list even without the display
-    // flags, so the rows name the packages.
-    // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
-    let refused_unlisted = !opts.pretend
-        && !opts.autounmask_only
-        && gated_abort_partial.is_none()
-        && has_unsolvable_blockers(&result);
-    let show_merge_list = (show_merge_list || refused_unlisted) && !circular_json;
+    let DisplayShape {
+        gated_abort_partial,
+        display_entries,
+        circular_json,
+        display_list_suppressed,
+        has_autounmask_changes,
+        show_merge_list,
+    } = display_shape(&result, &opts);
     show_resolution_header(
         &opts,
         &result,
@@ -522,7 +414,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }) || (opts.pretend && circular_json),
     );
 
-    show_pprovided_notice(&result, &color);
+    show_pprovided_notice(&result, &argument_sets, &color);
 
     // Directly-requested (category, package) pairs: a top-level AlreadyInstalled
     // gets its own "nothing to do" line, unlike a dependency-level one.
@@ -555,27 +447,7 @@ pub fn run(args: &[String]) -> ExitCode {
         .map(|a| portage_repo::apply_updates_to_atom(a))
         .collect();
     let system_atoms = &config.system_packages;
-    // The red `r` bracket column: the merge-bound consumer side of an
-    // ABI-rebuild edge, and only when the edge caused its rebuild (an
-    // already-merging upgrade consumer is untagged unless the replace set
-    // names it). The provider side is never tagged through this edge:
-    // Portage has no provider-side `force_reinstall` rule.
-    // Portage: resolver/output.py, PkgAttrDisplay
-    let mut force_reinstall_cps = abi_rebuild_force_reinstall_cps(AbiRebuildForceReinstallArgs {
-        abi_rebuilds: &result.abi_rebuilds,
-        entries: &result.entries,
-        root: &root,
-    });
-    // The `--rebuild-if-*` restart parents: tagged `force_reinstall` by the
-    // `__auto_rebuild__` set arg, while the merged dep stays untagged (so
-    // unlike the ABI pair above this is consumer-only, and there is no
-    // "causing rebuilds" block).
-    // Portage: _gen_reinstall_sets; output.py, PkgAttrDisplay.force_reinstall
-    force_reinstall_cps.extend(result.rebuild_if_reinstalls.iter().cloned());
-    // The slot-operator replace set tags its members the same way, upgrades
-    // included: the row reads `r U` when the search filed the package there.
-    // Portage: depgraph.py, _iter_atoms_for_pkg (`__auto_slot_operator_replace_installed__`)
-    force_reinstall_cps.extend(result.slot_operator_replaced.iter().cloned());
+    let force_reinstall_cps = force_reinstall_cps_for_result(&result, &root);
     show_resolution_report(ShowResolutionReportArgs {
         gated_abort_partial,
         result: &result,
@@ -617,7 +489,267 @@ pub fn run(args: &[String]) -> ExitCode {
         updates_force,
         categories: &categories,
         top_level_pkgs: &top_level_pkgs,
+        expanded_atoms: &expanded_atoms,
+        argument_sets: &argument_sets,
     })
+}
+
+/// What the resolved result's display needs: the shown entries and flags.
+struct DisplayShape<'a> {
+    gated_abort_partial: Option<&'a Vec<GraphEntry>>,
+    display_entries: &'a [GraphEntry],
+    circular_json: bool,
+    display_list_suppressed: bool,
+    has_autounmask_changes: bool,
+    show_merge_list: bool,
+}
+
+/// Computes the display entries and flags for a resolved result.
+fn display_shape<'a>(result: &'a GraphResult, opts: &EmergeOpts<'_>) -> DisplayShape<'a> {
+    let entries = &result.entries;
+    // An aborted resolve renders the outcome's partial list instead of the full
+    // entries (masked/unsat shapes show no list; the cycle shape shows the stuck
+    // remainder). Everything else keeps the full graph; with the gate off the
+    // legacy full list renders.
+    // Portage: _emerge/actions.py, action_build
+    let gated_abort_partial: Option<&Vec<portage_repo::GraphEntry>> = match &result.outcome {
+        portage_repo::ResolveOutcome::Aborted { partial, .. } => Some(partial),
+        portage_repo::ResolveOutcome::Complete => None,
+    };
+    let display_entries: &[portage_repo::GraphEntry] =
+        gated_abort_partial.map_or(entries.as_slice(), Vec::as_slice);
+    // `Total:` prints only when the merge list is displayed at all.
+    // `--circular-deps-report=json` replaces the cycle's merge list with the
+    // JSON document, so no list is shown at all.
+    // Portage: _emerge/depgraph.py, _show_circular_deps
+    let circular_json = opts.circular_deps_report == Some(CircularDepsReport::Json)
+        && circular_report_shown(result);
+    let display_list_suppressed =
+        (gated_abort_partial.is_some() && display_entries.is_empty()) || circular_json;
+
+    // `--autounmask-only` skips the normal merge list and exits 0 after the
+    // problem blocks -- but re-shows the list when it has changes to report
+    // (see `autounmask_only_reshows_merge_list`). Also forces the dry-run path.
+    // A non-`--pretend` merge shows the list only with `--ask`/`--tree`/`--verbose`
+    // (see `merge_list_shown`); an aborted non-`--pretend` resolve shows no list.
+    // Portage: _emerge/actions.py, action_build; depgraph.py, _display_autounmask
+    let has_autounmask_changes = !result.autounmask_keyword_changes.is_empty()
+        || !result.autounmask_mask_changes.is_empty()
+        || !result.autounmask_use_changes.is_empty()
+        || !result.autounmask_license_changes.is_empty();
+    let show_merge_list = (!opts.autounmask_only
+        && merge_list_shown(MergeListShownArgs {
+            pretend: opts.pretend,
+            ask: opts.ask,
+            tree: opts.tree,
+            verbose: opts.verbose > 0,
+            quiet: opts.quiet,
+            fetching: opts.fetchonly,
+        })
+        && (opts.pretend || gated_abort_partial.is_none()))
+        || autounmask_only_reshows_merge_list(AutounmaskOnlyReshowsMergeListArgs {
+            pretend: opts.pretend,
+            autounmask_only: opts.autounmask_only,
+            has_changes: has_autounmask_changes,
+        });
+    // A run refused for a blocker prints its list even without the display
+    // flags, so the rows name the packages; so does a list of files to fetch.
+    // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
+    let refused_unlisted = (!opts.pretend || opts.fetchonly)
+        && !opts.autounmask_only
+        && gated_abort_partial.is_none()
+        && has_unsolvable_blockers(result);
+    let show_merge_list = (show_merge_list || refused_unlisted) && !circular_json;
+    DisplayShape {
+        gated_abort_partial,
+        display_entries,
+        circular_json,
+        display_list_suppressed,
+        has_autounmask_changes,
+        show_merge_list,
+    }
+}
+
+/// Loads the repos and resolved config, printing config-load diagnostics.
+fn load_run_config(config_root: &Path, root: &Path) -> Result<(Vec<RepoConfig>, Config), ExitCode> {
+    // The repos + resolved config for the resolve below (and `@system` expansion).
+    let (repos, config) = match load_repos_and_config(config_root, root) {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            // Profile-layer errors already carry their Portage `!!!`
+            // framing (see `portage_profile::Error`); print those verbatim.
+            if message.starts_with("!!!") {
+                eprintln!("{message}");
+            } else if message.starts_with("Permission denied: ") {
+                // Portage's `bin/emerge` `PermissionDenied` arm prints the
+                // line verbatim and exits with the errno (always `EACCES`,
+                // 13, via the exception's class attribute).
+                // Portage: bin/emerge:63-65
+                eprintln!("{message}");
+                return Err(ExitCode::from(13));
+            } else {
+                eprintln!("emerge: {message}");
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+    // Build logs and elog follow what this config chose.
+    crate::elog::set_configured(root, &config);
+    crate::emerge_build::configure_emerge_log(&config);
+    // Config-load warnings (`--- Invalid atom …`): stderr, once each, at
+    // config-load position, i.e. before `Calculating dependencies`.
+    // Portage: writemsg(…, noiselevel=-1) during config load (owner Q2+Q3).
+    for warning in &config.config_warnings {
+        eprintln!("{warning}");
+    }
+    Ok((repos, config))
+}
+
+/// Arguments of [`resolve_and_plan`].
+struct ResolveAndPlanArgs<'a, 'b> {
+    opts: &'a mut EmergeOpts<'b>,
+    config: &'a mut Config,
+    root: &'a Path,
+    config_root: &'a Path,
+    repos: &'a [RepoConfig],
+    categories: &'a std::rc::Rc<portage_repo::Categories>,
+    color: &'a Colorizer,
+}
+
+/// The plan and result of one resolve, with the expanded targets they used.
+struct ResolvedPlan {
+    plan: ResolvePlan,
+    result: GraphResult,
+    expanded_atoms: Vec<String>,
+    selected_set_args: Vec<String>,
+    argument_sets: HashMap<String, String>,
+    set_validation_errors: Vec<String>,
+}
+
+/// Expands the targets, plans the resolve and runs the resolver phases.
+fn resolve_and_plan(args: ResolveAndPlanArgs<'_, '_>) -> Result<ResolvedPlan, ExitCode> {
+    let ResolveAndPlanArgs {
+        opts,
+        config,
+        root,
+        config_root,
+        repos,
+        categories,
+        color,
+    } = args;
+    // The resolve reads every installed package's metadata; start now, while
+    // the targets are expanded and the binhost indexes are fetched.
+    if opts.pretend {
+        portage_repo::prewarm_installed(root, repos);
+    }
+    let _expand_span = portage_util::profile::span("expand_targets");
+    let ExpandTargetsOut {
+        expanded_atoms,
+        selected_set_args,
+        set_args,
+        argument_sets,
+        set_validation_errors,
+        binary_path_atoms,
+    } = expand_targets(ExpandTargetsArgs {
+        opts: &*opts,
+        color,
+        config: &*config,
+        root,
+        config_root,
+        repos,
+        categories: categories.as_ref(),
+    })?;
+    enable_binary_path_atoms(opts, &binary_path_atoms);
+
+    drop(_expand_span);
+    let _plan_span = portage_util::profile::span("plan_resolve");
+    let plan = plan_resolve(PlanResolveArgs {
+        opts,
+        config,
+        root,
+        repos,
+        config_root,
+        color,
+    })?;
+    drop(_plan_span);
+    let _resolve_span = portage_util::profile::span("run_resolve_phases");
+    // The counters and timer exist for the event sink or for the resolved
+    // `observability` feature; a run with neither allocates nothing and
+    // starts no thread. The resolver sets the phases itself (index while it
+    // builds its context, resolve for the walk, order once the merge order is
+    // sorted).
+    let observability = config
+        .resolved_incremental("FEATURES")
+        .map(|tokens| tokens.join(" "))
+        .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default())
+        .split_whitespace()
+        .any(|token| token == "observability");
+    // The resolve monitor publishes the timer's ticks until resolution ends;
+    // the merge's own monitor starts later under the same pid-qualified names.
+    let resolve_monitor = crate::portageq::ResolveMonitor::start(config);
+    let progress = crate::progress::counters(opts.backtrack_max, observability);
+    let emitter = progress.as_ref().and_then(|counters| {
+        crate::progress::start(std::sync::Arc::clone(counters), observability)
+    });
+    let resolved = run_resolve_phases(RunResolvePhasesArgs {
+        plan: &plan,
+        opts: &*opts,
+        config: &*config,
+        config_root,
+        root,
+        expanded_atoms: &expanded_atoms,
+        set_args: &set_args,
+        argument_sets: &argument_sets,
+        repos,
+        color,
+        categories: std::rc::Rc::clone(categories),
+        progress: progress.clone(),
+    });
+    // The merge order is built when `run_resolve_phases` returns: stop the
+    // timer and flush the final line, then close the resolve monitor before
+    // any merge monitor binds the same names, whatever the outcome.
+    if let Some(emitter) = emitter {
+        emitter.finish();
+    }
+    if let Some(monitor) = resolve_monitor {
+        monitor.close();
+    }
+    let result = resolved?;
+    drop(_resolve_span);
+    Ok(ResolvedPlan {
+        plan,
+        result,
+        expanded_atoms,
+        selected_set_args,
+        argument_sets,
+        set_validation_errors,
+    })
+}
+
+/// The `force_reinstall` set for the red `r` bracket column.
+fn force_reinstall_cps_for_result(result: &GraphResult, root: &Path) -> HashSet<(String, String)> {
+    // The red `r` bracket column: the merge-bound consumer side of an
+    // ABI-rebuild edge, and only when the edge caused its rebuild (an
+    // already-merging upgrade consumer is untagged unless the replace set
+    // names it). The provider side is never tagged through this edge:
+    // Portage has no provider-side `force_reinstall` rule.
+    // Portage: resolver/output.py, PkgAttrDisplay
+    let mut force_reinstall_cps = abi_rebuild_force_reinstall_cps(AbiRebuildForceReinstallArgs {
+        abi_rebuilds: &result.abi_rebuilds,
+        entries: &result.entries,
+        root,
+    });
+    // The `--rebuild-if-*` restart parents: tagged `force_reinstall` by the
+    // `__auto_rebuild__` set arg, while the merged dep stays untagged (so
+    // unlike the ABI pair above this is consumer-only, and there is no
+    // "causing rebuilds" block).
+    // Portage: _gen_reinstall_sets; output.py, PkgAttrDisplay.force_reinstall
+    force_reinstall_cps.extend(result.rebuild_if_reinstalls.iter().cloned());
+    // The slot-operator replace set tags its members the same way, upgrades
+    // included: the row reads `r U` when the search filed the package there.
+    // Portage: depgraph.py, _iter_atoms_for_pkg (`__auto_slot_operator_replace_installed__`)
+    force_reinstall_cps.extend(result.slot_operator_replaced.iter().cloned());
+    force_reinstall_cps
 }
 
 /// The rows of `entries` a run executes: all of them, or under `--onlydeps`
@@ -663,6 +795,10 @@ pub(crate) struct FinishRunArgs<'a> {
     pub(crate) categories: &'a portage_repo::Categories,
     /// The requested `(category, package)` pairs.
     pub(crate) top_level_pkgs: &'a HashSet<(String, String)>,
+    /// The requested atoms, sets expanded.
+    pub(crate) expanded_atoms: &'a [String],
+    /// The sets each requested atom came from.
+    pub(crate) argument_sets: &'a HashMap<String, String>,
 }
 
 /// After the report: the skipped-update notices, the failure gates and the merge.
@@ -686,6 +822,8 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         updates_force,
         categories,
         top_level_pkgs,
+        expanded_atoms,
+        argument_sets,
     } = args;
     // A failed backtracking search names the packages whose conflicts
     // caused its restarts, before the missed-update notices.
@@ -732,7 +870,7 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         for error in set_validation_errors {
             eprintln!("{error}");
         }
-        show_installed_masked(result, config, &color);
+        show_mask_notices(result, &color);
         return code;
     }
     for error in set_validation_errors {
@@ -747,6 +885,12 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         repos,
         root,
         config,
+        blocker_parents: BlockerParents {
+            result,
+            root,
+            requested: expanded_atoms,
+            argument_sets,
+        },
     }) {
         return code;
     }
@@ -943,6 +1087,16 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
         result,
         disp_tree,
     });
+    if show_merge_list && !display_list_suppressed && !opts.fetchonly {
+        show_fetch_instructions(&FetchInstructionsArgs {
+            entries: display_entries,
+            top_level_pkgs,
+            opts,
+            repos,
+            root,
+            config_root,
+        });
+    }
 
     // The cycle-only re-display between the merge list and the error block:
     // `result.cycle_display` as flat merge lines (no tree nesting or `[nomerge]`
@@ -1163,7 +1317,7 @@ fn run_fetchonly_action(args: FetchonlyActionArgs<'_>) -> u8 {
         debug: opts.debug,
         pretend: opts.pretend,
         all_uri: opts.fetch_all_uri,
-        keep_going: opts.keep_going,
+        keep_going: opts.keeps_going(),
     });
     u8::try_from(code).unwrap_or(1)
 }
@@ -1259,7 +1413,7 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             selective: plan.selective,
             oneshot_or_onlydeps: opts.oneshot || opts.onlydeps,
             has_world_candidates: opts.atom_args.iter().any(|a| !a.starts_with('@'))
-                || (usersets_world_candidate(config_root) && !selected_set_args.is_empty()),
+                || !selected_set_args.is_empty(),
         });
         if let Some(code) = show_nothing_to_merge(ShowNothingToMergeArgs {
             opts,
@@ -1267,7 +1421,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             mergecount,
             deferred,
             root,
-            config_root,
             selected_set_args,
             entries,
             system_atoms,
@@ -1331,7 +1484,7 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                 root,
                 portage_tmpdir: &portage_tmpdir,
                 options: &package_options,
-                keep_going: opts.keep_going,
+                keep_going: opts.keeps_going(),
                 jobs,
                 mode: status_mode,
             }) {
@@ -1358,7 +1511,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                     system_atoms,
                     repos,
                     config,
-                    config_root,
                     selected_set_args,
                     color,
                 }));
@@ -1381,7 +1533,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                 system_atoms,
                 repos,
                 config,
-                config_root,
                 selected_set_args,
                 color,
             }));
@@ -1393,7 +1544,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             entries,
             system_atoms,
             repos,
-            config_root,
             selected_set_args,
         }) {
             return Some(code);

@@ -48,6 +48,14 @@ pub(crate) fn show_post_merge_notices(args: ShowPostMergeNoticesArgs<'_>) -> Opt
         // at `emerge @preserved-rebuild`, once the merge changed the vdb.
         // Portage: post_emerge.py, post_emerge
         crate::preserved_libs::show_preserved_libs_notice(root, &color, quiet, verbose > 0);
+        // Warn about pending `._cfgNNNN_` config updates the merge left.
+        // Portage: post_emerge.py, post_emerge; chk_updated_cfg_files.py
+        let reloaded = crate::emerge_build::env_d_reloaded(config);
+        let protect_config = reloaded.as_ref().unwrap_or(config);
+        let protect = protect_config
+            .resolved_incremental("CONFIG_PROTECT")
+            .unwrap_or_default();
+        crate::ebuild_merge::show_updated_cfg_files_notice(root, &protect, &color);
         // Print the GLEP 42 count notice a second time once the merge
         // changed the vdb. A merge failure prints it too when the vdb
         // changed; see `merge_failure_news_notice` on the failure arms.
@@ -130,7 +138,6 @@ pub(crate) struct RecordWorldAfterMergeArgs<'a> {
     pub(crate) entries: &'a Vec<GraphEntry>,
     pub(crate) system_atoms: &'a Vec<String>,
     pub(crate) repos: &'a [RepoConfig],
-    pub(crate) config_root: &'a Path,
     pub(crate) selected_set_args: &'a [String],
 }
 
@@ -142,7 +149,6 @@ pub(crate) fn record_world_after_merge(args: RecordWorldAfterMergeArgs<'_>) -> O
         entries,
         system_atoms,
         repos,
-        config_root,
         selected_set_args,
     } = args;
     let &EmergeOpts {
@@ -171,16 +177,10 @@ pub(crate) fn record_world_after_merge(args: RecordWorldAfterMergeArgs<'_>) -> O
             return Some(ExitCode::from(1));
         }
         // A directly-given `@name` set arg is recorded in `world_sets`
-        // (same suppression set as the world file). Non-candidate sets
-        // are skipped through the same `usersets_world_candidate` filter
-        // as the deferral arm.
+        // (same suppression set as the world file); only world candidates
+        // reach this list.
         // Portage: saveNomergeFavorites
-        let record_sets: &[String] = if usersets_world_candidate(config_root) {
-            selected_set_args
-        } else {
-            &[]
-        };
-        if let Err(e) = update_world_sets_file(root, record_sets, oneshot, onlydeps) {
+        if let Err(e) = update_world_sets_file(root, selected_set_args, oneshot, onlydeps) {
             eprintln!("emerge: {e}");
             return Some(ExitCode::from(1));
         }
@@ -196,7 +196,6 @@ pub(crate) struct FinishFailedMergeArgs<'a> {
     pub(crate) system_atoms: &'a Vec<String>,
     pub(crate) repos: &'a [RepoConfig],
     pub(crate) config: &'a Config,
-    pub(crate) config_root: &'a Path,
     pub(crate) selected_set_args: &'a [String],
     pub(crate) color: Colorizer,
 }
@@ -217,7 +216,6 @@ pub(crate) fn finish_failed_merge(args: FinishFailedMergeArgs<'_>) -> ExitCode {
         system_atoms,
         repos,
         config,
-        config_root,
         selected_set_args,
         color,
     } = args;
@@ -231,7 +229,6 @@ pub(crate) fn finish_failed_merge(args: FinishFailedMergeArgs<'_>) -> ExitCode {
                 entries: &failed.merged,
                 system_atoms,
                 repos,
-                config_root,
                 selected_set_args,
             })
         {
@@ -253,7 +250,6 @@ pub(crate) fn finish_failed_merge(args: FinishFailedMergeArgs<'_>) -> ExitCode {
             entries: &failed.merged,
             system_atoms,
             repos,
-            config_root,
             selected_set_args,
         })
     {

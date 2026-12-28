@@ -99,16 +99,7 @@ pub(crate) fn find_bad_atoms(atoms: &[String], less_strict: bool) -> Vec<&str> {
 /// off, `allow_repo` on, `allow_build_id` off (its default), `eapi=None`
 /// — so no wildcard, no blocker, no build-id; repo and use deps allowed.
 pub(crate) fn is_valid_set_atom(x: &str) -> bool {
-    let opts = AtomOptions {
-        eapi: AtomEapi::None,
-        allow_wildcard: false,
-        allow_repo: Some(true),
-        allow_build_id: Some(false),
-    };
-    match parse_atom_with(x, &opts, "") {
-        Ok(atom) => atom.blocker == Blocker::None,
-        Err(_) => false,
-    }
+    portage_world::is_valid_set_atom(x)
 }
 /// Portage `_emerge/main.py:839-845,885-906` (option post-pass):
 /// `--buildpkg-exclude` first (its own message, no "(only …)" suffix),

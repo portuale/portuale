@@ -4,6 +4,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -375,6 +376,7 @@ fn dispatch_list_writes_nothing() {
 #[test]
 fn dispatch_auto_merges_trivial_and_archives() {
     let root = dtree("dc-auto");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert!(!root.join("etc/._cfg0000_hosts").exists());
@@ -397,7 +399,7 @@ fn dispatch_config_file_is_read() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "archive-dir=/var/arch\nreplace-unmodified=yes\nauto-merge=no\nuse-rcs=no\n",
+        "archive-dir=/var/arch\nreplace-unmodified=yes\nreplace-wscomments=no\nuse-rcs=no\n",
     );
     // first a run that records the old file as .dist
     w(&root, "var/arch/etc/real.dist", "old\n");
@@ -406,7 +408,7 @@ fn dispatch_config_file_is_read() {
     // unmodified: replaced although it is a real change
     assert_eq!(r(&root, "etc/real"), "new\n");
     assert_eq!(r(&root, "var/arch/etc/real"), "old\n");
-    // auto-merge is off: the comment-only change is not applied
+    // replace-wscomments is off: the comment-only change is not applied
     assert_eq!(r(&root, "etc/conf"), "a=1\n");
     assert!(root.join("etc/._cfg0000_conf").exists());
     assert!(!root.join("etc/config-archive").exists());
@@ -534,13 +536,14 @@ fn dispatch_ask_cvs_only_update_needs_no_answer() {
 }
 
 /// A trivial (comment/whitespace-only) update is replaced before the prompt
-/// (`f()`'s `replace-wscomments` / `auto-merge`, lines 291-311).
+/// (`f()`'s `replace-wscomments`, lines 291-311).
 // Portage: dispatch-conf, f
 #[test]
 fn dispatch_ask_trivial_update_needs_no_answer() {
     let root = support::scratch("dc-ask-trivial");
     w(&root, "etc/triv", "a=1\n");
     w(&root, "etc/._cfg0000_triv", "a=1\n# note\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, _) = answers(&root, "q");
     assert_eq!(rc, 0, "{out}");
     assert!(!out.contains("+++ /etc/"), "{out}");
@@ -718,8 +721,8 @@ fn ctree(name: &str, conf: &str) -> PathBuf {
 #[test]
 fn dispatch_auto_merges_cvs_keyword_changes() {
     // Behaviour source: dispatch-conf.conf "replace-cvs ... yes" (the
-    // default); auto-merge=no isolates the CVS rule from the whitespace one.
-    let root = ctree("dc-cvs", "auto-merge=no\n");
+    // default); replace-wscomments=no isolates the CVS rule from the whitespace one.
+    let root = ctree("dc-cvs", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n# $Id: bar $\n");
@@ -730,7 +733,7 @@ fn dispatch_auto_merges_cvs_keyword_changes() {
 #[test]
 fn dispatch_auto_keeps_cvs_changes_when_refused() {
     // Behaviour source: dispatch-conf.conf, replace-cvs=no.
-    let root = ctree("dc-nocvs", "auto-merge=no\nreplace-cvs=no\n");
+    let root = ctree("dc-nocvs", "replace-wscomments=no\nreplace-cvs=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -754,7 +757,7 @@ fn dispatch_auto_requires_the_cvs_comment_prefix() {
         "etc/._cfg0000_pkg",
         "key=$Header: bar $\nother=1 # $Header: bar $\n",
     );
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -765,12 +768,12 @@ fn dispatch_auto_requires_the_cvs_comment_prefix() {
 #[test]
 fn dispatch_auto_merges_a_header_comment() {
     // Behaviour source: Portage 3.0.83 dispatch-conf, `f` lines 275-280:
-    // the `# $Header:` comment form is the CVS rule. auto-merge=no isolates
+    // the `# $Header:` comment form is the CVS rule. replace-wscomments=no isolates
     // it from the whitespace one.
     let root = support::scratch("dc-cvs-header");
     w(&root, "etc/pkg", "a=1\n# $Header: foo $\n");
     w(&root, "etc/._cfg0000_pkg", "a=1\n# $Header: bar $\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n");
@@ -786,7 +789,7 @@ fn dispatch_auto_merges_an_id_comment() {
     let root = support::scratch("dc-cvs-id");
     w(&root, "etc/pkg", "a=1\n# $Id: foo $\n");
     w(&root, "etc/._cfg0000_pkg", "a=1\n# $Id: bar $\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Id: bar $\n");
@@ -803,7 +806,7 @@ fn dispatch_auto_does_not_read_header_like_lines_as_cvs() {
     let root = support::scratch("dc-cvs-headerlike");
     w(&root, "etc/pkg", "# $Header: foo $\n-- keep\n");
     w(&root, "etc/._cfg0000_pkg", "# $Header: bar $\n++ keep\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -881,7 +884,7 @@ fn dispatch_auto_refuses_log_symlink_escape() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 2, "{err}");
@@ -911,7 +914,7 @@ fn dispatch_log_refusal_precedes_the_archive() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 2, "{err}");
@@ -932,7 +935,7 @@ fn dispatch_auto_log_file_is_private() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -979,9 +982,10 @@ fn dispatch_auto_appends_to_the_log_across_sessions() {
     assert!(log.contains("+two"), "{log}");
     assert!(!root.join("var/log/dc.log.old").exists());
 
-    // Nothing pending: the log is not opened, so it is not truncated either.
+    // Nothing pending: exits 0 and the log is not opened, so it is not
+    // truncated either.
     let (rc, _, _) = on(&root, &["dispatch-conf", "--auto"]);
-    assert_eq!(rc, 1);
+    assert_eq!(rc, 0);
     assert_eq!(r(&root, "var/log/dc.log"), log);
     assert!(!root.join("var/log/dc.log.old").exists());
 }
@@ -1087,7 +1091,7 @@ fn dispatch_frozen_report_is_silent_when_nothing_was_zapped() {
     assert!(!out.contains("'/etc/pinned'"), "{out}");
 
     // The frozen path alone, with no update anywhere: nothing is zapped and
-    // stdout stays empty (exit 1 for "nothing pending").
+    // stdout stays empty (exit 0 with nothing pending).
     let empty = support::scratch("dc-frozen-silent-empty");
     w(&empty, "etc/pinned", "old\n");
     w(
@@ -1096,7 +1100,7 @@ fn dispatch_frozen_report_is_silent_when_nothing_was_zapped() {
         "frozen-files=/etc/pinned\n",
     );
     let (rc, out, _) = on(&empty, &["dispatch-conf", "--auto"]);
-    assert_eq!((rc, out.as_str()), (1, ""));
+    assert_eq!((rc, out.as_str()), (0, ""));
 }
 
 /// `--json` keeps the frozen report out of stdout: the zaps still appear as
@@ -1312,6 +1316,36 @@ fn dispatch_ask_zap_removes_a_stale_merge_scratch() {
     assert!(!root.join("etc/._cfg0000_f").exists());
 }
 
+/// A scratch root removed as root when the guard drops, so files the
+/// `sudo` child leaves behind do not survive a failed test.
+struct SudoScratch(portage_util::TempDir);
+
+impl SudoScratch {
+    fn new(name: &str) -> Self {
+        let root = portage_util::TempDir::new(name);
+        fs::create_dir_all(&root).unwrap();
+        mtree_at(&root, "");
+        Self(root)
+    }
+}
+
+impl Deref for SudoScratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for SudoScratch {
+    fn drop(&mut self) {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf"])
+            .arg(self.0.path())
+            .status();
+    }
+}
+
 /// The original copies the current file's `security.selinux` label onto the
 /// merged file when `selinux` is in `FEATURES`, and the later rename carries
 /// it to the installed file. This port copies it whenever the current file
@@ -1361,40 +1395,20 @@ fn dispatch_ask_merge_copies_the_security_label() {
     let label = "system_u:object_r:etc_t:s0";
     // The target directory's filesystem (ZFS here) may refuse a
     // `security.selinux` label; the system temporary directory can hold it.
-    let tree = |name: &str| {
-        let root = std::env::temp_dir().join(format!("sestante-{name}-{}", std::process::id()));
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(&root)
-            .status();
-        fs::create_dir_all(&root).unwrap();
-        mtree_at(&root, "");
-        root
-    };
-    let merge_root = tree("dispatch-label-m");
+    let merge_root = SudoScratch::new("sestante-dispatch-label-m");
     if !set_label(&merge_root.join("etc/f"), label) {
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(&merge_root)
-            .status();
         eprintln!("skipped: this filesystem cannot set security.selinux");
         return;
     }
     let merged = run(&merge_root, "mq");
     let merged_label = label_of(&merge_root.join("etc/._mrg0000_f"));
 
-    let install_root = tree("dispatch-label-u");
+    let install_root = SudoScratch::new("sestante-dispatch-label-u");
     if set_label(&install_root.join("etc/f"), label) {
         let _ = run(&install_root, "mu");
     }
     let installed_label = label_of(&install_root.join("etc/f"));
 
-    for root in [&merge_root, &install_root] {
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(root)
-            .status();
-    }
     assert!(
         merged.status.success(),
         "{}{}",
@@ -1618,7 +1632,7 @@ fn hidden_dirs_are_not_entered() {
     assert_eq!((rc, out.as_str()), (1, ""));
     // dispatch-conf shares cfgprotect::scan, so it prunes the same way.
     let (rc, out, _) = on(&root, &["dispatch-conf", "--list"]);
-    assert_eq!((rc, out.as_str()), (1, ""));
+    assert_eq!((rc, out.as_str()), (0, ""));
     // An explicitly named hidden directory is scanned.
     let (rc, out, _) = on(&root, &["etc-update", "/etc/.git"]);
     assert_eq!(rc, 0, "{out}");
@@ -1626,4 +1640,164 @@ fn hidden_dirs_are_not_entered() {
     let (rc, _, _) = on(&root, &["etc-update", "--automode", "-3"]);
     assert_eq!(rc, 1);
     assert_eq!(snapshot(&root), before);
+}
+
+/// A comment-only update stays pending unless `replace-wscomments=yes`, both
+/// without a config file and with one that does not name the option.
+// Portage: cnf/dispatch-conf.conf, replace-wscomments=no
+#[test]
+fn dispatch_auto_keeps_a_comment_change_pending_by_default() {
+    for (name, conf) in [
+        ("dc-wsc-none", None),
+        ("dc-wsc-other", Some("replace-cvs=yes\n")),
+    ] {
+        let root = support::scratch(name);
+        w(&root, "etc/conf", "a=1\n");
+        w(&root, "etc/._cfg0000_conf", "a=1\n# note\n");
+        if let Some(conf) = conf {
+            w(&root, "etc/dispatch-conf.conf", conf);
+        }
+        let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+        assert_eq!(rc, 0, "{out}{err}");
+        assert_eq!(r(&root, "etc/conf"), "a=1\n");
+        assert!(root.join("etc/._cfg0000_conf").exists());
+        assert!(out.contains("pending: /etc/conf"), "{out}");
+    }
+}
+
+/// An indentation-only change of a file is a real change: `replace-wscomments`
+/// ignores blank and comment lines only. Portage 327efffc9 `bin/dispatch-conf`
+/// `f()` (`wsc_lines` matches `^[-+]\s*#` and `^[-+]\s*$` only), observed in
+/// `../portage-atlas` `g28_dispatch` (indentation-only case, 2026-12-25).
+#[test]
+fn dispatch_auto_keeps_an_indentation_change_pending() {
+    let root = support::scratch("dc-indent");
+    w(&root, "etc/y.yaml", "a:\n  b: 1\n  c: 2\n");
+    w(&root, "etc/._cfg0000_y.yaml", "a:\n  b: 1\nc: 2\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/y.yaml"), "a:\n  b: 1\n  c: 2\n");
+    assert!(root.join("etc/._cfg0000_y.yaml").exists());
+    assert!(out.contains("pending: /etc/y.yaml"), "{out}");
+}
+
+/// Opposite control: a comment and a blank line are still trivial, so
+/// `--auto` merges them when `replace-wscomments=yes`.
+#[test]
+fn dispatch_auto_still_merges_a_comment_and_blank_change() {
+    let root = support::scratch("dc-indent-control");
+    w(&root, "etc/y.yaml", "# a\nb: 1\n");
+    w(&root, "etc/._cfg0000_y.yaml", "# z\n\nb: 1\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/y.yaml"), "# z\n\nb: 1\n");
+    assert!(!root.join("etc/._cfg0000_y.yaml").exists());
+    assert!(out.contains("merged: /etc/y.yaml"), "{out}");
+}
+
+/// The archive directories are created mode 0700, like Portage's archive-dir
+/// (`lib/portage/dispatch_conf.py` `read_config` chmod 0700). Observed in
+/// `../portage-atlas` `g28_dispatch` (0700 config directory case, 2026-12-25).
+#[test]
+fn dispatch_archive_directories_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::scratch("dc-arch-mode");
+    w(&root, "etc/private/key", "# a\nsecret=1\n");
+    w(&root, "etc/private/._cfg0000_key", "# z\nsecret=1\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let base = root.join("etc/config-archive");
+    let private = base.join("etc/private");
+    assert_eq!(
+        fs::metadata(&base).unwrap().permissions().mode() & 0o777,
+        0o700,
+        "archive base"
+    );
+    assert_eq!(
+        fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+        0o700,
+        "archive subdirectory"
+    );
+    assert_eq!(
+        r(&root, "etc/config-archive/etc/private/key"),
+        "# a\nsecret=1\n"
+    );
+}
+
+/// `CONFIG_PROTECT` and `CONFIG_PROTECT_MASK` from `make.conf` drive the scan
+/// (`dispatch-conf` reads Portage's settings stack: `make.globals`, profile,
+/// `make.conf` and the environment). Portage 327efffc9 `bin/dispatch-conf`
+/// `grind`/`f`, observed in `../portage-atlas` `g28_dispatch` (2026-12-25).
+#[test]
+fn dispatch_auto_reads_config_protect_from_make_conf() {
+    let root = support::scratch("dc-make-conf-protect");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/usr/share/conf\"\n",
+    );
+    w(&root, "usr/share/conf/a", "same\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "same\n");
+    let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!root.join("usr/share/conf/._cfg0000_a").exists());
+    assert_eq!(r(&root, "etc/config-archive/usr/share/conf/a"), "same\n");
+}
+
+#[test]
+fn dispatch_auto_reads_config_protect_mask_from_make_conf() {
+    let root = support::scratch("dc-make-conf-mask");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT_MASK=\"/etc/masked\"\n",
+    );
+    w(&root, "etc/masked/m", "one=1\n");
+    w(&root, "etc/masked/._cfg0000_m", "one=2\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/masked/m"), "one=2\n");
+    assert!(!root.join("etc/masked/._cfg0000_m").exists());
+}
+
+/// Opposite control: a directory `make.conf` does not protect is not scanned,
+/// so its update stays pending.
+#[test]
+fn dispatch_auto_leaves_dirs_outside_make_conf_protect_alone() {
+    let root = support::scratch("dc-make-conf-outside");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/opt/other\"\n",
+    );
+    w(&root, "usr/share/conf/a", "same\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "same\n");
+    let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!((rc, out.as_str()), (0, ""), "{out}{err}");
+    assert!(root.join("usr/share/conf/._cfg0000_a").exists());
+}
+
+/// `etc-update` shares the settings reader: `make.conf`'s `CONFIG_PROTECT`
+/// names the scan directory and its mask shows in `-v`.
+#[test]
+fn etc_update_reads_config_protect_from_make_conf() {
+    let root = support::scratch("eu-make-conf-protect");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/usr/share/conf\"\nCONFIG_PROTECT_MASK=\"/etc/masked\"\n",
+    );
+    w(&root, "usr/share/conf/a", "one=1\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "one=2\n");
+    w(&root, "etc/masked/m", "one=1\n");
+    w(&root, "etc/masked/._cfg0000_m", "one=2\n");
+    let (rc, out, err) = support::on(&root, &["etc-update"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("pending: /usr/share/conf/a"), "{out}");
+    assert!(out.contains("masked: /etc/masked/m"), "{out}");
+    let (rc, _, err) = support::on(&root, &["etc-update", "-v"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(err.contains("/etc/masked"), "{err}");
 }

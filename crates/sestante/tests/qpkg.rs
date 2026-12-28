@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::Once;
 
 use md5::{Digest, Md5};
-use support::{ebuild, entry, on, repo, scratch};
+use support::{ebuild, entry, on, repo, scratch, scratch_process};
 
 /// A `$PKGDIR` with an index and a file of `size` bytes for each `cat/pf`.
 fn pkgdir(dir: &Path, pkgs: &[(&str, &str, usize)]) {
@@ -175,7 +175,7 @@ fn prepare_runtime() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
-        let dir = scratch("qpkg-runtime-bin");
+        let dir = scratch_process("qpkg-runtime-bin");
         for entry in fs::read_dir(&source).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name() == "portuale-python" {
@@ -373,10 +373,11 @@ fn config_protect_file_is_excluded() {
     assert!(packages.contains("CPV: app-misc/a-1"), "{packages}");
 }
 
-/// A `CONTENTS` entry whose file is gone is reported for that package and
-/// skipped; the other requested package still builds. Review Focus 5. The
-/// host `qpkg` probe (2026-12-03) silently writes an empty archive and exits
-/// 0, so this is a deliberate, safer difference: the archive is not written.
+/// A `CONTENTS` entry whose file is gone is reported and skipped, the rest
+/// of the package is written, and the other requested package still builds,
+/// like Portage's quickpkg (backlog #1345, #1347). The missing-file notice
+/// goes straight to process stderr, so this in-process check reads the
+/// archives.
 #[test]
 fn missing_file_is_reported_and_skipped() {
     let root = build_root("qpkg-missing", "/pk");
@@ -394,13 +395,19 @@ fn missing_file_is_reported_and_skipped() {
     let dir = root.join("pk");
     let d = dir.to_str().unwrap();
     let (rc, out, err) = on(&root, &["qpkg", "-P", d, "app-misc/a", "app-misc/b"]);
-    assert_eq!(rc, 1, "{out}{err}");
-    assert!(err.contains("app-misc/a-1:"), "{err}");
-    assert!(err.contains("gone"), "{err}");
-    assert!(!dir.join("app-misc/a-1.tbz2").exists());
+    assert_eq!(rc, 0, "{out}{err}");
+    let a_members = archive_members(&dir.join("app-misc/a-1.tbz2"));
+    assert!(
+        a_members.contains(&"usr/bin/hello".to_string()),
+        "{a_members:?}"
+    );
+    assert!(
+        !a_members.contains(&"usr/bin/gone".to_string()),
+        "{a_members:?}"
+    );
     assert!(dir.join("app-misc/b-1.tbz2").is_file());
     let packages = fs::read_to_string(dir.join("Packages")).unwrap();
-    assert!(!packages.contains("CPV: app-misc/a-1"), "{packages}");
+    assert!(packages.contains("CPV: app-misc/a-1"), "{packages}");
     assert!(packages.contains("CPV: app-misc/b-1"), "{packages}");
 }
 

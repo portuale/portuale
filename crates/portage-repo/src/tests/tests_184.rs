@@ -159,7 +159,12 @@ fn direct_solve_atom_matches_184_shadowed_rejects_disabled_flag() {
         &input,
         &conflict,
         0,
-        "dev-libs/iupkg[fb(+)]",
+        &SlotConflictParent {
+            parent_cpv: String::new(),
+            atom: "dev-libs/iupkg[fb(+)]".to_string(),
+            use_display: Vec::new(),
+            installed: false,
+        },
         false
     ));
     let _ = std::fs::remove_dir_all(&root);

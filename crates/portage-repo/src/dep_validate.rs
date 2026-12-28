@@ -121,8 +121,8 @@ pub(crate) fn validate_masked_use(
         })
 }
 
-/// Portage `Package._validate_deps` + `_metadata_exception` for a repo/binary
-/// candidate, rendered `invalid: <KEY>: <text>`, grouped by category in
+/// Why the metadata of a candidate cannot be used (dependencies, `SLOT`,
+/// `REQUIRED_USE`, `MASKED_USE`), rendered `invalid: <KEY>: <text>`, grouped by category in
 /// first-insertion order. `category`/`package` name the owner for the metadata
 /// re-read (ebuilds) and the messages.
 pub(crate) fn invalid_dep_reasons(
@@ -183,6 +183,24 @@ pub(crate) fn invalid_dep_reasons(
                     }
                 }
             }
+        }
+    }
+    if candidate.source != CandidateSource::Binary {
+        let slot = deps.get("SLOT").map(String::as_str).unwrap_or_default();
+        if !slot.splitn(2, '/').all(valid_slot_name) {
+            push(
+                DepErrorCategory::Syntax,
+                format!("invalid: SLOT: invalid value: '{slot}'"),
+            );
+        }
+        if let Some(required_use) = deps.get("REQUIRED_USE")
+            && let Err(e) =
+                portage_required_use::check_required_use(required_use, &HashSet::new(), &valid)
+        {
+            push(
+                DepErrorCategory::Syntax,
+                format!("invalid: REQUIRED_USE: {e}"),
+            );
         }
     }
     // Portage validates MASKED_USE only for unbuilt packages (`not self.built`).
