@@ -85,6 +85,9 @@ pub struct ResolveRequest {
     pub newrepo: bool,
     pub buildpkgonly: bool,
     pub root_deps_running_root: Option<PathBuf>,
+    /// The configuration of a running root that is not `root`; without it
+    /// `config` serves for both.
+    pub running_config: Option<portage_profile::Config>,
     pub distdir: PathBuf,
     /// `--emptytree`/`-e`: forces `deep` on and every atom resolves to a bare
     /// `Reinstall` instead of `AlreadyInstalled`, so the whole deep tree merges.
@@ -241,6 +244,7 @@ impl ResolveRequest {
             newrepo: false,
             buildpkgonly: false,
             root_deps_running_root: None,
+            running_config: None,
             distdir: distdir.to_path_buf(),
             empty: false,
             getbinpkg: false,

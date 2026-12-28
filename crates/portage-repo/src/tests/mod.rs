@@ -708,6 +708,7 @@ fn graph_onlydeps(
         newrepo: false,
         buildpkgonly: false,
         root_deps_running_root: None,
+        running_config: None,
         distdir: root.join("distfiles"),
         empty: false,
         getbinpkg: false,
@@ -885,6 +886,7 @@ fn resolve_deep_consumer(atom: &str, root_deps: bool) -> Vec<(String, String, bo
     let running_root = root.clone();
     ResolveRequest {
         deep: Deep::Unlimited,
+        running_config: None,
         root_deps_running_root: (if root_deps {
             Some(running_root.as_path())
         } else {
@@ -957,6 +959,7 @@ fn graph_root_deps(
     ResolveRequest {
         deep: Deep::Unlimited,
         root_deps_running_root: root_deps_running_root.map(std::path::Path::to_path_buf),
+        running_config: None,
         ..ResolveRequest::new(
             &root,
             &root,

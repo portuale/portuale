@@ -350,6 +350,8 @@ impl<'a> ResolveCtx<'a> {
         &self,
         entries: &[GraphEntry],
     ) -> HashSet<(String, String)> {
+        // The other root's rows replace nothing here.
+        let entries = &*entries_of_root(self, entries, false);
         if !self.slot_op_reachable.is_empty() {
             let live = self.live_slot_op_reachable(entries);
             return self.slot_op_reachable.difference(&live).cloned().collect();

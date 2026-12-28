@@ -116,6 +116,7 @@ fn fixture_request(atoms: &[&str]) -> super::super::ResolveRequest {
         newrepo: false,
         buildpkgonly: false,
         root_deps_running_root: None,
+        running_config: None,
         distdir: PathBuf::from("/tmp"),
         empty: false,
         getbinpkg: false,

@@ -8,31 +8,46 @@ use super::*;
 ///
 /// A build dependency must hold when the turn of the package comes, a runtime
 /// dependency at the end. An `||` group with an arm on another package counts
-/// as met. With a separate running root there is no check (its packages are
-/// another set), and none for a request that leaves dependencies out. A package
-/// with a temporary build that breaks a cycle may miss a flag until its final
+/// as met. What a package needs to be built or installed must be in the running
+/// root, the rest in its own. There is no check for `--root-deps` on one root,
+/// and none for a request that leaves dependencies out. A package with a temporary build that breaks a cycle may miss a flag until its final
 /// build, so what asks for it is not checked.
 pub(crate) fn unmet_merge(ctx: &ResolveCtx<'_>, result: &GraphResult) -> Option<String> {
     let partial = ctx.nodeps || ctx.onlydeps || ctx.fetchonly || ctx.buildpkgonly;
-    if partial || ctx.root_deps_running_root.is_some() {
+    let two_roots = ctx.cross_root().is_some();
+    if partial || (ctx.root_deps_running_root.is_some() && !two_roots) {
         return None;
     }
-    let check = InstalledCheck::new(ctx, &result.entries);
-    check.entries.iter().enumerate().find_map(|(turn, e)| {
+    let entries = &result.entries;
+    let target = InstalledCheck::new(ctx, entries, false);
+    let running = two_roots.then(|| InstalledCheck::new(ctx, entries, true));
+    let host = running.as_ref().unwrap_or(&target);
+    entries.iter().enumerate().find_map(|(turn, e)| {
+        let own = if e.targets_running_root {
+            host
+        } else {
+            &target
+        };
+        let before: Vec<&GraphEntry> = entries[..turn]
+            .iter()
+            .filter(|row| row.targets_running_root == two_roots)
+            .collect();
         let cpv = merge_bound_cpv(e)?;
         let input = e.dep_input.as_deref()?;
-        let unmet = |keys: &[&str], done: &[&GraphEntry]| {
+        let unmet = |check: &InstalledCheck<'_>, keys: &[&str], done: &[&GraphEntry]| {
             let text = |key: &&str| input.metadata.get(*key).cloned();
             let texts: Vec<String> = keys.iter().filter_map(text).collect();
-            unmet(&check, &texts, &input.use_flags, done)
+            unmet(check, &texts, &input.use_flags, done)
         };
         let build: &[&str] = match e.source {
             CandidateSource::Ebuild => &["BDEPEND", "DEPEND"],
             CandidateSource::Binary => &[],
         };
-        let (atom, instances) = unmet(build, &check.entries[..turn])
-            .or_else(|| unmet(&["RDEPEND", "PDEPEND", "IDEPEND"], &check.entries))?;
-        Some(refusal(&cpv, &atom, &instances))
+        let found = |purpose, unmet: Option<_>| unmet.map(|(atom, i)| (purpose, atom, i));
+        let (purpose, atom, instances) = found("to be built", unmet(host, build, &before))
+            .or_else(|| found("to be installed", unmet(host, &["IDEPEND"], &host.entries)))
+            .or_else(|| found("to run", unmet(own, &["RDEPEND", "PDEPEND"], &own.entries)))?;
+        Some(refusal(&cpv, purpose, &atom, &instances))
     })
 }
 
@@ -81,7 +96,7 @@ fn collect_atoms(tree: &[DepTree], out: &mut Vec<(String, (String, String))>) {
     }
 }
 
-fn refusal(cpv: &str, atom: &str, instances: &[Instance]) -> String {
+fn refusal(cpv: &str, purpose: &str, atom: &str, instances: &[Instance]) -> String {
     let versions: Vec<String> = instances.iter().map(Instance::describe).collect();
     let has = if versions.is_empty() {
         "nothing that provides it".to_string()
@@ -89,8 +104,8 @@ fn refusal(cpv: &str, atom: &str, instances: &[Instance]) -> String {
         versions.join(" and ")
     };
     format!(
-        "!!! No plan found that gives {cpv} all it needs: it asks for\n\
-         !!! {atom}, and the best plan has {has}.\n\
+        "!!! No plan found that gives {cpv} all it needs {purpose}: it asks for\n\
+         !!! {atom}, and the best plan has {has} by then.\n\
          !!! Change the USE flags or the accepted versions of these packages, or\n\
          !!! leave {cpv} out of the request."
     )

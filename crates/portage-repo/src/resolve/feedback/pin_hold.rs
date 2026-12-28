@@ -14,7 +14,7 @@ type ProviderMove = ((String, String), String);
 type Broken = (InstalledPackage, Vec<ProviderMove>);
 
 /// The installed packages a plan leaves without what they need.
-struct BrokenPackages {
+pub(super) struct BrokenPackages {
     /// The plan must keep these working.
     protected: Vec<Broken>,
     /// Only packages the plan replaces needed these. They do not hold an
@@ -23,19 +23,9 @@ struct BrokenPackages {
 }
 
 impl BrokenPackages {
+    /// Those of the target root.
     fn of(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Self {
-        let check = InstalledCheck::new(ctx, entries);
-        let mut installed = all_installed_packages(ctx.root).to_vec();
-        installed.sort_by_key(InstalledPackage::cpv);
-        let broken: Vec<Broken> = installed
-            .into_iter()
-            .filter(|_| !check.providers.is_empty())
-            .filter(|i| stays(&check.entries, i))
-            .filter_map(|consumer| {
-                let moves = check.breaking_moves(&consumer);
-                (!moves.is_empty()).then_some((consumer, moves))
-            })
-            .collect();
+        let broken = InstalledCheck::new(ctx, entries, false).broken();
         let dropped = if broken.is_empty() {
             HashSet::new()
         } else {
@@ -48,6 +38,29 @@ impl BrokenPackages {
             protected,
             orphaned,
         }
+    }
+
+    /// Those of a separate running root: all protected, unless it has no sets.
+    pub(super) fn of_running_root(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Option<Self> {
+        ctx.cross_root()?;
+        (!ctx.config.running_seed_atoms.is_empty()).then(|| Self {
+            protected: InstalledCheck::new(ctx, entries, true).broken(),
+            orphaned: Vec::new(),
+        })
+    }
+
+    /// The message that refuses the plan for its first broken package; `place`
+    /// names its root when there are two.
+    pub(super) fn refusal(&self, place: &str) -> Option<String> {
+        let (consumer, moves) = self.protected.first()?;
+        let ((category, package), new) = moves.first()?;
+        let new = new.split(':').next().unwrap_or(new);
+        let consumer = consumer.cpv();
+        Some(format!(
+            "!!! No plan found that keeps {consumer} working{place}: it needs the installed\n\
+             !!! {category}/{package}, which the update would replace with {new}.\n\
+             !!! Unmerge {consumer}, or leave the package alone with --exclude {category}/{package}."
+        ))
     }
 }
 
@@ -84,37 +97,56 @@ pub(crate) fn note_orphaned(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
     }
 }
 
-/// Reads the installed packages of the target root against a plan.
+/// Reads the installed packages of one root against a plan.
 pub(super) struct InstalledCheck<'a> {
     root: &'a Path,
     gate: CategoryGate<'a>,
     pub(super) config: &'a portage_profile::Config,
     /// Whether the sub-slot of a `:=` binding counts.
     bindings: bool,
-    /// The rows of the target root.
+    /// The rows of that root.
     pub(super) entries: Vec<&'a GraphEntry>,
     /// What those rows merge.
     providers: Vec<ProviderMove>,
 }
 
 impl<'a> InstalledCheck<'a> {
-    pub(super) fn new(ctx: &'a ResolveCtx<'_>, entries: &'a [GraphEntry]) -> Self {
-        let left_out = |i| ctx.onlydeps && onlydeps_leaves_out(entries, i, &ctx.top_level_cps);
+    /// For the target root, or with `running` for the running root.
+    pub(super) fn new(ctx: &'a ResolveCtx<'_>, entries: &'a [GraphEntry], running: bool) -> Self {
+        let left_out =
+            |i| ctx.onlydeps && !running && onlydeps_leaves_out(entries, i, &ctx.top_level_cps);
         let entries: Vec<&GraphEntry> = (0..entries.len())
-            .filter(|&i| !entries[i].targets_running_root && !left_out(i))
+            .filter(|&i| entries[i].targets_running_root == running && !left_out(i))
             .map(|i| &entries[i])
             .collect();
         let mut providers: Vec<ProviderMove> =
             entries.iter().filter_map(|e| moved_provider(e)).collect();
         providers.sort();
         Self {
-            root: ctx.root,
+            root: ctx.node_root(running),
             gate: ctx.gate(),
             config: ctx.config,
             bindings: ctx.rebuild_if_new_slot && !ctx.ignore_built_slot_operator_deps,
             entries,
             providers,
         }
+    }
+
+    /// The installed packages the plan leaves alone and breaks, by name.
+    fn broken(&self) -> Vec<Broken> {
+        if self.providers.is_empty() {
+            return Vec::new();
+        }
+        let mut installed = all_installed_packages(self.root).to_vec();
+        installed.sort_by_key(InstalledPackage::cpv);
+        installed
+            .into_iter()
+            .filter(|i| stays(&self.entries, i))
+            .filter_map(|consumer| {
+                let moves = self.breaking_moves(&consumer);
+                (!moves.is_empty()).then_some((consumer, moves))
+            })
+            .collect()
     }
 
     /// The moves away from what the consumer's record needs: the installed
@@ -460,16 +492,7 @@ fn seed_consumer(request: &mut ResolveRequest, consumer: &InstalledPackage) {
 
 /// The refusal when no walk found a plan that keeps every installed package working.
 pub(crate) fn no_sound_plan(ctx: &ResolveCtx<'_>, result: &GraphResult) -> Option<String> {
-    let broken = BrokenPackages::of(ctx, &result.entries).protected;
-    let (consumer, moves) = broken.first()?;
-    let ((category, package), new) = moves.first()?;
-    let new = new.split(':').next().unwrap_or(new);
-    let consumer = consumer.cpv();
-    Some(format!(
-        "!!! No plan found that keeps {consumer} working: it needs the installed\n\
-         !!! {category}/{package}, which the update would replace with {new}.\n\
-         !!! Unmerge {consumer}, or leave the package alone with --exclude {category}/{package}."
-    ))
+    BrokenPackages::of(ctx, &result.entries).refusal("")
 }
 
 /// The refusal text when the held walk had to drop a package the user wants

@@ -15,6 +15,7 @@ mod pin_hold;
 mod rebuild_if_restart;
 mod removal_orphans;
 mod reverse_dep_pins;
+mod running_plan;
 mod running_root;
 mod slot_conflict_abi;
 pub(super) mod slot_conflict_backtrack;
@@ -47,6 +48,7 @@ pub(crate) use removal_orphans::{
     removal_orphans, removal_owners,
 };
 pub(crate) use reverse_dep_pins::*;
+pub(crate) use running_plan::{mend_running_root, running_refusal};
 pub(crate) use running_root::*;
 pub(crate) use slot_conflict_abi::*;
 pub(crate) use slot_conflict_backtrack::*;

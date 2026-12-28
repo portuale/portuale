@@ -2029,6 +2029,11 @@ fn cross_root_bdepend_self_branch_merges_in_both_roots() {
 fn cross_root_same_atom_text_is_resolved_once_per_root() {
     let root = fixtures_root();
     let running = TempDir::new("portuale-xr-empty-running-root");
+    // The compiler the library is built with; nothing else is there.
+    let compiler = running.join("var/db/pkg/dev-lang/xrcc-1.0");
+    fs::create_dir_all(&compiler).unwrap();
+    fs::write(compiler.join("SLOT"), "0\n").unwrap();
+    fs::write(compiler.join("EAPI"), "8\n").unwrap();
     let config = portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
         config_root: &root,
         main_repo_location: &root.join("repo"),
@@ -4575,6 +4580,7 @@ fn exact_version_update_keeps_arg_pinned_provider() {
             newrepo: false,
             buildpkgonly: false,
             root_deps_running_root: None,
+            running_config: None,
             distdir: base.join("distfiles"),
             empty: false,
             getbinpkg: false,

@@ -70,7 +70,8 @@ fn settle_plan(
     if !result_failed(&result) {
         note_orphaned(ctx, &mut result);
         if !has_autounmask_changes(&result)
-            && let Some(message) = unmet_merge(ctx, &result)
+            && let Some(message) =
+                unmet_merge(ctx, &result).or_else(|| running_refusal(ctx, &result))
         {
             return Err(Error::Detail(message));
         }
@@ -232,7 +233,7 @@ fn resolve_and_co_upgrade(
             .any(|r| (&r.category, &r.package, &r.slot) == (&n.category, &n.package, &n.slot))
     });
     result.held_back_no_route = no_route;
-    Ok(result)
+    Ok(mend_running_root(ctx, req, result, resolve_once))
 }
 
 /// Names the upgrade each follower follows as its parent.
@@ -325,7 +326,7 @@ pub(crate) fn result_failed(result: &GraphResult) -> bool {
 
 /// Whether the result carries a config-change suggestion, which stops
 /// Portage's loop before `need_restart` and suppresses the cause display.
-fn has_autounmask_changes(result: &GraphResult) -> bool {
+pub(crate) fn has_autounmask_changes(result: &GraphResult) -> bool {
     !result.autounmask_keyword_changes.is_empty()
         || !result.autounmask_use_changes.is_empty()
         || !result.autounmask_license_changes.is_empty()

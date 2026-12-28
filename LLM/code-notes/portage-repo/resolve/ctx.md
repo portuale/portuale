@@ -95,3 +95,6 @@ The per-run resolver context: BFS request fields plus the derived required-set c
 
 ## fn ResolveCtx::usable_candidates
 - The visible ebuilds plus the binaries `BinaryGate` lets through; moved out of the cycle solver, which looked at binaries this run would refuse.
+
+## fn dropped_slot_op_consumers (#1159)
+Reads the target root's rows only: a `c` new in the running root made the `c` of the target root look replaced, so its breakage was only noted.
