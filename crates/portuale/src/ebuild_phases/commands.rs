@@ -336,9 +336,15 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                     PhaseLog::Tee(path) | PhaseLog::Capture(path) => Some(path),
                     PhaseLog::Inherit | PhaseLog::Foreground => None,
                 };
+                let notes = PhaseNotes {
+                    t_dir: &env.t(),
+                    phase,
+                    log: log_file,
+                };
                 report_build_log_qa(ReportBuildLogQaArgs {
                     log_path: build_log,
                     build_info: &env.build_info(),
+                    notes,
                 })?;
                 // Portage: EbuildPhase.py, _ebuild_exit_unlocked — metadata and the
                 // uid fix run before the QA sequence, so `SIZE` describes the
@@ -347,6 +353,7 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                     env: &env,
                     build_env,
                     root,
+                    notes,
                 })?;
                 write_post_install_metadata(&env, root, build_env)?;
                 let qa_status = run_misc_functions(RunMiscFunctionsArgs {
@@ -374,7 +381,7 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                 // Portage: EbuildPhase.py, _commands_exit — soname symlinks,
                 // `PROVIDES`/`REQUIRES` and the implicit libc dep run right
                 // after the QA sequence above.
-                write_post_install_soname_deps(&env, root)?;
+                write_post_install_soname_deps(&env, root, notes)?;
             }
         }
     }

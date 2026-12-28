@@ -27,6 +27,7 @@ pub(crate) struct PostInstallImageChecksArgs<'a> {
     pub(crate) env: &'a Environment,
     pub(crate) build_env: &'a [(String, String)],
     pub(crate) root: &'a Path,
+    pub(crate) notes: PhaseNotes<'a>,
 }
 
 /// Runs the image work Portage does right after `src_install`, before the
@@ -41,14 +42,15 @@ pub(crate) fn run_post_install_image_checks(
         env,
         build_env,
         root,
+        notes,
     } = args;
     let d = env.d();
     let features = features_string(build_env);
     if feature_token_present(&features, "fixlafiles") {
-        rewrite_lafiles(&d)?;
+        rewrite_lafiles(&d, notes)?;
     }
-    validate_desktop_files(&d, env, build_env)?;
-    shorten_image_symlinks(&d, root, &env.eapi)
+    validate_desktop_files(&d, env, build_env, notes)?;
+    shorten_image_symlinks(&d, root, &env.eapi, notes)
 }
 
 /// Visits every non-directory entry under `dir`.
@@ -73,7 +75,7 @@ fn visit_image(
 
 /// Rewrites every regular `.la` file in `d` (`Fixing .la files` once).
 /// Portage: doebuild.py, _post_src_install_uid_fix
-fn rewrite_lafiles(d: &Path) -> Result<(), String> {
+fn rewrite_lafiles(d: &Path, notes: PhaseNotes<'_>) -> Result<(), String> {
     let mut announced = false;
     visit_image(d, &mut |path, meta| {
         if !meta.file_type().is_file() || path.extension().and_then(|e| e.to_str()) != Some("la") {
@@ -103,7 +105,9 @@ fn rewrite_lafiles(d: &Path) -> Result<(), String> {
                         println!("Fixing .la files");
                     }
                     println!("   {relative} is not a valid libtool archive, skipping");
-                    eprintln!("QA Notice: invalid .la file found: {relative}, {e}");
+                    notes.qa(&[format!(
+                        "QA Notice: invalid .la file found: {relative}, {e}"
+                    )]);
                 }
             }
         }
@@ -166,6 +170,7 @@ fn validate_desktop_files(
     d: &Path,
     env: &Environment,
     build_env: &[(String, String)],
+    notes: PhaseNotes<'_>,
 ) -> Result<(), String> {
     let Some(validator) = find_binary_in_path("desktop-file-validate") else {
         return Ok(());
@@ -205,14 +210,18 @@ fn validate_desktop_files(
     }
     errors.sort();
     let ed_prefix = format!("{}/", d.to_string_lossy().trim_end_matches('/'));
-    eprintln!(
+    let mut text = vec![
         "QA Notice: This package installs one or more .desktop files that do not pass validation."
+            .to_string(),
+        String::new(),
+    ];
+    text.extend(
+        errors
+            .iter()
+            .map(|line| format!("\t{}", line.replace(&ed_prefix, "/"))),
     );
-    eprintln!();
-    for line in errors {
-        eprintln!("\t{}", line.replace(&ed_prefix, "/"));
-    }
-    eprintln!();
+    text.push(String::new());
+    notes.qa(&text);
     Ok(())
 }
 
@@ -266,7 +275,12 @@ fn find_binary_in_path(name: &str) -> Option<PathBuf> {
 /// Shortens absolute symlinks whose target starts with `${D}`, so the
 /// installed link points at the `${ROOT}` path with a QA notice.
 /// Portage: vartree.py, mergeme; util/movefile.py, movefile
-fn shorten_image_symlinks(d: &Path, root: &Path, eapi: &str) -> Result<(), String> {
+fn shorten_image_symlinks(
+    d: &Path,
+    root: &Path,
+    eapi: &str,
+    notes: PhaseNotes<'_>,
+) -> Result<(), String> {
     let attrs = portage_dep::eapi::eapi_attrs(Some(eapi))
         .or_else(|_| portage_dep::eapi::eapi_attrs(None))
         .expect("None always yields the permissive set");
@@ -290,12 +304,14 @@ fn shorten_image_symlinks(d: &Path, root: &Path, eapi: &str) -> Result<(), Strin
         let new_target = Path::new("/").join(rest);
         let relative = path.strip_prefix(d).unwrap_or(path);
         let dest = root.join(relative);
-        eprintln!(
-            "QA Notice: Absolute symlink {} points to {} inside the image directory.",
-            dest.display(),
-            target.display()
-        );
-        eprintln!("Removing the leading {} from its path.", d.display());
+        notes.qa(&[
+            format!(
+                "QA Notice: Absolute symlink {} points to {} inside the image directory.",
+                dest.display(),
+                target.display()
+            ),
+            format!("Removing the leading {} from its path.", d.display()),
+        ]);
         replace_symlink(path, &new_target, meta)
     })
 }
@@ -367,7 +383,14 @@ mod tests {
         std::os::unix::fs::symlink(d.join("usr/share/t"), &into).unwrap();
         let outside = d.join("usr/share/l2");
         std::os::unix::fs::symlink("/usr/share/t", &outside).unwrap();
-        shorten_image_symlinks(&d, &root, "7").unwrap();
+        let notes = PhaseNotes {
+            t_dir: &tmp.join("temp"),
+            phase: "install",
+            log: PhaseLog::Inherit,
+        };
+        shorten_image_symlinks(&d, &root, "7", notes).unwrap();
+        let kept = std::fs::read_to_string(tmp.join("temp/logging/install")).unwrap();
+        assert!(kept.starts_with("QA QA Notice: Absolute symlink"), "{kept}");
         assert_eq!(
             std::fs::read_link(&into).unwrap(),
             PathBuf::from("/usr/share/t")

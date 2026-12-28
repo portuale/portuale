@@ -110,7 +110,11 @@ pub(crate) async fn run_one_phase(args: RunOnePhaseArgs<'_>) -> Result<i32, Stri
     // Portage: AbstractEbuildProcess.py, _async_wait
     let result = match result {
         Ok(_) if exit_marker.as_ref().is_some_and(|m| !m.exists()) => {
-            report_unexpected_phase_exit(phase, log_file);
+            report_unexpected_phase_exit(PhaseNotes {
+                t_dir: &env.t(),
+                phase,
+                log: log_file,
+            });
             Ok(1)
         }
         other => other,
@@ -179,7 +183,8 @@ fn arm_phase_exit_marker(
 /// Reports a phase that exited without reaching its end marker, like Portage's
 /// `_unexpected_exit` (wrapped to 72 columns, `eerror` star prefix).
 // Portage: AbstractEbuildProcess.py, _unexpected_exit
-fn report_unexpected_phase_exit(phase: &str, log_file: PhaseLog<'_>) {
+fn report_unexpected_phase_exit(notes: PhaseNotes<'_>) {
+    let phase = notes.phase;
     let msg = format!(
         "The ebuild phase '{phase}' has exited unexpectedly. This type of behavior is known to be \
          triggered by things such as failed variable assignments (bug #190128) or bad substitution \
@@ -193,11 +198,7 @@ fn report_unexpected_phase_exit(phase: &str, log_file: PhaseLog<'_>) {
          it is consistently reproducible and you are sure that your bash binary and hardware are \
          functioning properly."
     );
-    let color = crate::color::Colorizer::new(crate::color::resolve_havecolor(None));
-    let star = color.c("BAD", " * ");
-    for line in crate::emerge_build::wrap_words(&msg, 72) {
-        emit_phase_line(&format!("{star}{line}"), log_file);
-    }
+    notes.error(&crate::emerge_build::wrap_words(&msg, 72));
 }
 
 /// The host `bash` binary, as a phase's `$BASH` (brush never sets it, which broke

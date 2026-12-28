@@ -59,15 +59,21 @@ pub(crate) fn merge_after_install(
     let check_built = |var: &str, actual: &str| {
         let expected = settings(var);
         if expected.is_empty() || actual == expected {
-            return Ok(());
+            return;
         }
-        record_preinst_qa_notice(
-            &env.t(),
-            options.log_file.as_deref(),
-            &format!("QA Notice: Expected {var}='{expected}', got '{actual}'"),
-        )
+        crate::ebuild_phases::PhaseNotes {
+            t_dir: &env.t(),
+            phase: "preinst",
+            log: match options.log_file.as_deref() {
+                Some(path) => crate::ebuild_phases::PhaseLog::Capture(path),
+                None => crate::ebuild_phases::PhaseLog::Inherit,
+            },
+        }
+        .qa(&[format!(
+            "QA Notice: Expected {var}='{expected}', got '{actual}'"
+        )]);
     };
-    check_built("CHOST", &built("CHOST"))?;
+    check_built("CHOST", &built("CHOST"));
     let info_root_slot = built("SLOT");
     let full_slot = if info_root_slot.is_empty() {
         let settings_slot = settings("SLOT").to_string();
@@ -82,7 +88,7 @@ pub(crate) fn merge_after_install(
         let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
         settings_slot
     } else {
-        check_built("SLOT", &info_root_slot)?;
+        check_built("SLOT", &info_root_slot);
         info_root_slot
     };
     let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
@@ -521,38 +527,6 @@ pub(crate) fn merge_after_install_finish(
     })
 }
 
-/// Logs a QA notice of the merge itself: into `${T}/logging/preinst`, where
-/// elog reads it, and into the build log, or onto the terminal without one.
-// Portage: vartree.py, dblink._eqawarn
-fn record_preinst_qa_notice(
-    t_dir: &Path,
-    log_file: Option<&Path>,
-    line: &str,
-) -> Result<(), String> {
-    use std::io::Write;
-    let append = |path: &Path, text: &str| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut f| writeln!(f, "{text}"))
-            .map_err(|e| format!("{}: {e}", path.display()))
-    };
-    let logging = t_dir.join("logging");
-    std::fs::create_dir_all(&logging).map_err(|e| format!("{}: {e}", logging.display()))?;
-    append(&logging.join("preinst"), &format!("QA {line}"))?;
-    // Coloured like the shell's own `eqawarn`.
-    let rendered = format!(
-        "{}{line}",
-        crate::color::Colorizer::new(true).c("QAWARN", " * ")
-    );
-    match log_file {
-        Some(path) => append(path, &rendered)?,
-        None => println!("{rendered}"),
-    }
-    Ok(())
-}
-
 /// The `FAILED postinst` elog of the merge finish: appends
 /// `ERROR FAILED postinst: <status>` to `${T}/logging/postinst` (the saved
 /// elog the end-of-run `Messages` summary reads) and to the build log, and
@@ -591,7 +565,7 @@ pub(crate) fn record_postinst_failure(
     // Portage: output.py, EOutput.eerror; _emerge/EbuildPhase.py, _elog
     let rendered = format!(
         "{}{line}",
-        crate::color::Colorizer::new(true).c("ERR", " * ")
+        crate::color::Colorizer::new(crate::color::wanted_by_env()).c("ERR", " * ")
     );
     if let Some(path) = log_file {
         let mut log = std::fs::OpenOptions::new()
