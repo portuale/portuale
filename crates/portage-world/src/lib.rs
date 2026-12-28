@@ -1820,15 +1820,15 @@ mod tests {
                 &["dev-libs/w741user", "dev-libs/w741pull"],
             ),
             (
-                "outside the walk the tree is not read for the hold-back",
+                "a pin the tree lets go is rebuilt outside the walk too",
                 &[
                     ("dev-libs/w741core-2", "0/2", ""),
                     ("dev-libs/w741user-1", "0", "dev-libs/w741core"),
                 ],
                 &[("dev-libs/w741core-1", "0/1"), ("dev-libs/w741user-1", "0")],
                 ("w741user-1", "=dev-libs/w741core-1* dev-libs/w741core:0/1="),
-                &[],
-                Some(("=dev-libs/w741core-1*", Some("dev-libs/w741core-2"))),
+                &["dev-libs/w741user:0"],
+                None,
                 &["dev-libs/w741core"],
             ),
             (
@@ -2140,12 +2140,17 @@ mod tests {
     }
 
     /// A consumer whose tree accepts the new provider has a route, so its
-    /// recorded pin holds nothing: the refusal stays as it was.
+    /// recorded pin holds nothing: it is built again.
     #[test]
     fn a_consumer_with_a_route_does_not_hold_the_provider() {
         let world = pinned_outside_world(&["dev-libs/w827prov"], "dev-libs/w827prov", &[]);
         assert!(world.holds.is_empty(), "{:?}", world.holds);
-        assert_eq!(world.refused.len(), 1, "{:?}", world.refused);
+        assert!(world.refused.is_empty(), "{:?}", world.refused);
+        assert!(
+            world.rebuilds.contains("dev-libs/w827user:0"),
+            "{:?}",
+            world.rebuilds
+        );
     }
 
     /// Charter property 1 (PMS `dependencies.tex`, `sec:slot-dep`): a stale
