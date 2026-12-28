@@ -511,6 +511,97 @@ pub(crate) fn parent_use_reinstalls(
             .or_default()
             .push(inst);
     }
+    let wanted = collect_parent_use_wanted(lazy, kept, plan, &by_cp);
+    let out = collect_parent_use_out(req, lazy, kept, &by_cp, &wanted);
+    let mut out: Vec<ParentUseReinstall> = out
+        .into_iter()
+        .map(|(cpv, (flags, flips))| (cpv, flags, flips))
+        .collect();
+    for (_, flags, flips) in &mut out {
+        flags.sort();
+        flips.sort();
+    }
+    out
+}
+
+/// USE-dep atoms grouped by target cp: dep, parent USE, and flippable flag.
+type WantedUseDeps = HashMap<String, Vec<(portage_solver::Dep, HashSet<String>, bool)>>;
+
+/// Arguments for walking one dependency entry list.
+struct PushParentUseEntriesArgs<'a> {
+    wanted: &'a mut WantedUseDeps,
+    plan: &'a SolvedPlan,
+    entries: &'a [portage_solver::DepEntry],
+    parent_use: &'a HashSet<String>,
+    parent_cp: &'a str,
+    flippable: bool,
+}
+
+/// Push one dependency entry tree's USE-dep atoms into the wanted map.
+fn push_parent_use_entries(args: PushParentUseEntriesArgs<'_>) {
+    let PushParentUseEntriesArgs {
+        wanted,
+        plan,
+        entries,
+        parent_use,
+        parent_cp,
+        flippable,
+    } = args;
+    let mut stack: Vec<(&portage_solver::DepEntry, bool)> =
+        entries.iter().map(|entry| (entry, false)).collect();
+    while let Some((entry, in_choice)) = stack.pop() {
+        match entry {
+            portage_solver::DepEntry::Atom(dep) => {
+                if dep.blocker.is_none() && dep.use_deps.as_ref().is_some_and(|uds| !uds.is_empty())
+                {
+                    wanted.entry(format!("{}", dep.cpn)).or_default().push((
+                        dep.clone(),
+                        parent_use.clone(),
+                        flippable && !in_choice,
+                    ));
+                }
+            }
+            portage_solver::DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => {
+                if parent_use.contains(flag.as_str()) != *negate {
+                    stack.extend(children.iter().map(|child| (child, in_choice)));
+                }
+            }
+            portage_solver::DepEntry::AllOf(children) => {
+                stack.extend(children.iter().map(|child| (child, in_choice)));
+            }
+            // Choice groups resolve to the taken branch: an
+            // alternative the solve edged from this parent counts (a
+            // USE atom there is really evaluated), an untaken one
+            // stays out (triage G5). See the fn doc.
+            portage_solver::DepEntry::AnyOf(children)
+            | portage_solver::DepEntry::ExactlyOneOf(children)
+            | portage_solver::DepEntry::AtMostOneOf(children) => {
+                for child in children {
+                    let mut refs = Vec::new();
+                    referenced_cpns(std::slice::from_ref(child), &mut refs);
+                    if refs
+                        .iter()
+                        .any(|cp| plan.taken.contains(&(parent_cp.to_string(), cp.clone())))
+                    {
+                        stack.push((child, true));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Collect USE-dep atoms from the solved plan's expanded members.
+fn collect_parent_use_wanted(
+    lazy: &LazyRepo,
+    kept: &KeptInstalled,
+    plan: &SolvedPlan,
+    by_cp: &HashMap<String, Vec<&super::InstalledPackage>>,
+) -> WantedUseDeps {
     // USE-dep atoms grouped by target cp, with the requiring parent's
     // effective USE (for the `?`/`=` kinds, which read the parent's flags).
     // `flippable`: the atom is a plain edge of a built parent (new or rebuilt),
@@ -518,58 +609,6 @@ pub(crate) fn parent_use_reinstalls(
     // walk leaves those unsatisfied, so no flip is planned for them.
     let mut wanted: HashMap<String, Vec<(portage_solver::Dep, HashSet<String>, bool)>> =
         HashMap::new();
-    let mut push_entries = |entries: &[portage_solver::DepEntry],
-                            parent_use: &HashSet<String>,
-                            parent_cp: &str,
-                            flippable: bool| {
-        let mut stack: Vec<(&portage_solver::DepEntry, bool)> =
-            entries.iter().map(|entry| (entry, false)).collect();
-        while let Some((entry, in_choice)) = stack.pop() {
-            match entry {
-                portage_solver::DepEntry::Atom(dep) => {
-                    if dep.blocker.is_none()
-                        && dep.use_deps.as_ref().is_some_and(|uds| !uds.is_empty())
-                    {
-                        wanted.entry(format!("{}", dep.cpn)).or_default().push((
-                            dep.clone(),
-                            parent_use.clone(),
-                            flippable && !in_choice,
-                        ));
-                    }
-                }
-                portage_solver::DepEntry::UseConditional {
-                    flag,
-                    negate,
-                    children,
-                } => {
-                    if parent_use.contains(flag.as_str()) != *negate {
-                        stack.extend(children.iter().map(|child| (child, in_choice)));
-                    }
-                }
-                portage_solver::DepEntry::AllOf(children) => {
-                    stack.extend(children.iter().map(|child| (child, in_choice)));
-                }
-                // Choice groups resolve to the taken branch: an
-                // alternative the solve edged from this parent counts (a
-                // USE atom there is really evaluated), an untaken one
-                // stays out (triage G5). See the fn doc.
-                portage_solver::DepEntry::AnyOf(children)
-                | portage_solver::DepEntry::ExactlyOneOf(children)
-                | portage_solver::DepEntry::AtMostOneOf(children) => {
-                    for child in children {
-                        let mut refs = Vec::new();
-                        referenced_cpns(std::slice::from_ref(child), &mut refs);
-                        if refs
-                            .iter()
-                            .any(|cp| plan.taken.contains(&(parent_cp.to_string(), cp.clone())))
-                        {
-                            stack.push((child, true));
-                        }
-                    }
-                }
-            }
-        }
-    };
     // Member-driven parent scan: only solution members whose deps
     // expand contribute USE-dep atoms. Sorted for a stable visit order
     // (`wanted`/`out` downstream are order-insensitive).
@@ -633,22 +672,26 @@ pub(crate) fn parent_use_reinstalls(
                     std::rc::Rc::new(vdb_use)
                 };
                 for classes in &parsed {
-                    push_entries(
-                        classes,
-                        &parent_use,
-                        &format!("{}/{}", inst.category, inst.package),
-                        is_rebuild,
-                    );
+                    push_parent_use_entries(PushParentUseEntriesArgs {
+                        wanted: &mut wanted,
+                        plan,
+                        entries: classes,
+                        parent_use: &parent_use,
+                        parent_cp: &format!("{}/{}", inst.category, inst.package),
+                        flippable: is_rebuild,
+                    });
                 }
             } else if let Some(record) = repo_record {
                 let parent_use = lazy.use_of(record);
                 for classes in &record.deps {
-                    push_entries(
-                        classes,
-                        &parent_use,
-                        &format!("{}/{}", inst.category, inst.package),
-                        is_rebuild,
-                    );
+                    push_parent_use_entries(PushParentUseEntriesArgs {
+                        wanted: &mut wanted,
+                        plan,
+                        entries: classes,
+                        parent_use: &parent_use,
+                        parent_cp: &format!("{}/{}", inst.category, inst.package),
+                        flippable: is_rebuild,
+                    });
                 }
             }
             continue;
@@ -674,12 +717,30 @@ pub(crate) fn parent_use_reinstalls(
         }
         let parent_use = lazy.use_of(record);
         for classes in &record.deps {
-            push_entries(classes, &parent_use, cp, true);
+            push_parent_use_entries(PushParentUseEntriesArgs {
+                wanted: &mut wanted,
+                plan,
+                entries: classes,
+                parent_use: &parent_use,
+                parent_cp: cp,
+                flippable: true,
+            });
         }
     }
+    wanted
+}
+
+/// Check wanted USE-dep atoms against installed children and collect reinstalls.
+fn collect_parent_use_out(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    kept: &KeptInstalled,
+    by_cp: &HashMap<String, Vec<&super::InstalledPackage>>,
+    wanted: &WantedUseDeps,
+) -> HashMap<String, (Vec<String>, UseFlips)> {
     // One load per target cp; union the changed flags across parents.
     let mut out: HashMap<String, (Vec<String>, UseFlips)> = HashMap::new();
-    for (cp, atoms) in &wanted {
+    for (cp, atoms) in wanted {
         let Some(cands) = by_cp.get(cp) else {
             continue;
         };
@@ -781,14 +842,6 @@ pub(crate) fn parent_use_reinstalls(
                 }
             }
         }
-    }
-    let mut out: Vec<ParentUseReinstall> = out
-        .into_iter()
-        .map(|(cpv, (flags, flips))| (cpv, flags, flips))
-        .collect();
-    for (_, flags, flips) in &mut out {
-        flags.sort();
-        flips.sort();
     }
     out
 }
