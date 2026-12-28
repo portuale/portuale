@@ -156,6 +156,47 @@ pub struct GraphEntry {
 }
 
 impl GraphEntry {
+    /// A row with nothing known but its package and outcome: an ebuild for the
+    /// target root, with no slot, dependencies or display state. Callers fill
+    /// in the rest.
+    pub fn bare(category: String, package: String, outcome: PretendOutcome) -> GraphEntry {
+        GraphEntry {
+            category,
+            package,
+            outcome,
+            bootstrap: None,
+            discovery: 0,
+            dep_input: None,
+            blockers: Vec::new(),
+            slot: None,
+            sub_slot: None,
+            repo_name: None,
+            oldbest: Vec::new(),
+            use_flags_display: Vec::new(),
+            use_expand_display: Vec::new(),
+            use_expand_display_p: Vec::new(),
+            keyword_mask: None,
+            new_slot: false,
+            interactive: false,
+            fetch_restrict: false,
+            fetch_restrict_satisfied: false,
+            download_files: Vec::new(),
+            required_by: Vec::new(),
+            source: CandidateSource::Ebuild,
+            provenance: VisibilityProvenance::default(),
+            keyword_suggestion: None,
+            use_suggestion: None,
+            parent_use_suggestion: None,
+            targets_running_root: false,
+            remote_binary: false,
+            build_id: None,
+            build_time: None,
+            deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
+        }
+    }
+
     /// A bare source-rebuild row for an installed package: the same version
     /// built again, with no dependencies and no display state. For a rebuild
     /// the plan never listed.
@@ -167,20 +208,18 @@ impl GraphEntry {
     ) -> GraphEntry {
         GraphEntry {
             slot: Some(slot),
-            outcome: PretendOutcome::Reinstall {
-                version,
-                changed_flags: Vec::new(),
-                deps_changed: false,
-                slot_changed: false,
-                rebuilt_binary: false,
-                new_repo: false,
-                slot_operator_rebuild: false,
-            },
-            ..crate::merge_order::synthetic_installed_entry(
+            ..GraphEntry::bare(
                 category,
                 package,
-                String::new(),
-                Vec::new(),
+                PretendOutcome::Reinstall {
+                    version,
+                    changed_flags: Vec::new(),
+                    deps_changed: false,
+                    slot_changed: false,
+                    rebuilt_binary: false,
+                    new_repo: false,
+                    slot_operator_rebuild: false,
+                },
             )
         }
     }

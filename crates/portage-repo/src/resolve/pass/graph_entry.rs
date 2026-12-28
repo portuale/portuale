@@ -278,43 +278,21 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         progress.bump_nodes();
     }
     state.entries.push(GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category: key.0.clone(),
-        package: key.1.clone(),
-        outcome,
-        blockers: Vec::new(),
         slot: Some(slot.to_string()),
         sub_slot: Some(sub_slot.to_string()),
         repo_name: Some(repo_name.to_string()),
         oldbest,
-        use_flags_display: Vec::new(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
         keyword_mask,
         new_slot,
         interactive,
-        // Filled in below once metadata/USE are read; a binary (`pkg.built`)
-        // is never fetch-restricted.
-        // Portage: output.py
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
-        required_by: Vec::new(),
         source: candidate_source,
         provenance,
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
         // The node carries its resolving root (Portage's `Package.root_config`).
         targets_running_root: item_targets_running_root,
         remote_binary: candidate_remote,
         build_id: candidate_build_id,
         build_time: resolved.build_time,
-        deps: Vec::new(),
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(key.0.clone(), key.1.clone(), outcome)
     });
     PushGraphEntryOut {
         entry_idx,

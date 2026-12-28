@@ -3127,14 +3127,6 @@ mod mixed_pretend_tests {
 
     fn graph_entry(package: &str, source: CandidateSource, version: &str) -> GraphEntry {
         GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
-            category: "dev-libs".into(),
-            package: package.into(),
-            outcome: PretendOutcome::New {
-                version: version.into(),
-            },
             blockers: vec![],
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
@@ -3143,25 +3135,15 @@ mod mixed_pretend_tests {
             use_flags_display: vec![],
             use_expand_display: vec![],
             use_expand_display_p: vec![],
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
             required_by: vec![],
             source,
-            provenance: Default::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
-            build_id: None,
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
+            ..GraphEntry::bare(
+                "dev-libs".into(),
+                package.into(),
+                PretendOutcome::New {
+                    version: version.into(),
+                },
+            )
         }
     }
 

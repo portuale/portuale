@@ -224,39 +224,11 @@ pub(crate) fn uninstall_entry(
     let (slot, sub_slot) = read_vdb_slot(root, &category, &package, &version);
     let repo_name = installed_pkg_repo(root, &category, &package, &version);
     GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category,
-        package,
-        outcome: PretendOutcome::Uninstall { version },
-        blockers: Vec::new(),
         slot: Some(slot),
         sub_slot: Some(sub_slot),
         repo_name: Some(repo_name),
-        oldbest: Vec::new(),
-        use_flags_display: Vec::new(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
-        keyword_mask: None,
-        new_slot: false,
-        interactive: false,
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
         required_by: anchors,
-        source: CandidateSource::Ebuild,
-        provenance: VisibilityProvenance::default(),
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
-        targets_running_root: false,
-        remote_binary: false,
-        build_id: None,
-        build_time: None,
-        deps: Vec::new(),
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(category, package, PretendOutcome::Uninstall { version })
     }
 }
 

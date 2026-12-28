@@ -654,18 +654,12 @@ pub(crate) fn synthesize_surviving_conflict_entries(
             let mut entry = GraphEntry {
                 new_slot: matches!(outcome, PretendOutcome::New { .. })
                     && !installed_candidates(root, &sc.category, &sc.package).is_empty(),
-                outcome,
                 // The instance's repo, so the row renders
                 // `dev-libs/r592ds-1::testrepo`. Slot and sub-slot stay absent:
                 // these rows render without a slot.
                 repo_name: Some(inst.repo_name.clone()),
                 required_by: owners,
-                ..crate::merge_order::synthetic_installed_entry(
-                    sc.category.clone(),
-                    sc.package.clone(),
-                    String::new(),
-                    Vec::new(),
-                )
+                ..GraphEntry::bare(sc.category.clone(), sc.package.clone(), outcome)
             };
             refresh_entry_use_display(
                 gate,

@@ -75,3 +75,6 @@ Graph entries and their edges: blocker rows, per-entry display facts, and merge-
 
 ## fn BlockerConflict::replacement_in
 - One lookup, root-aware, in place of three copies (merge order waits, `--tree` pending list, display).
+
+## fn GraphEntry::bare
+2026-12-28 (review): one constructor for a row with only package and outcome known. It replaces 14 literals of 36 fields each in portage-repo and portuale; `synthetic_installed_entry` and `installed_rebuild` build on it. In `push_graph_entry` the three fetch-restriction fields stay at their defaults and are filled in once metadata and USE are read (a binary is never fetch-restricted).

@@ -267,41 +267,15 @@ pub(crate) fn resume_entry(args: ResumeEntryArgs<'_>) -> GraphEntry {
             })
     };
     GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category: category.to_string(),
-        package: package.to_string(),
-        outcome: PretendOutcome::New {
-            version: version.to_string(),
-        },
-        blockers: Vec::new(),
-        slot: None,
-        sub_slot: None,
         repo_name,
-        oldbest: Vec::new(),
-        use_flags_display: Vec::new(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
-        keyword_mask: None,
-        new_slot: false,
-        interactive: false,
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
-        required_by: Vec::new(),
         source,
-        provenance: Default::default(),
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
-        targets_running_root: false,
-        remote_binary: false,
-        build_id: None,
-        build_time: None,
-        deps: Vec::new(),
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(
+            category.to_string(),
+            package.to_string(),
+            PretendOutcome::New {
+                version: version.to_string(),
+            },
+        )
     }
 }
 

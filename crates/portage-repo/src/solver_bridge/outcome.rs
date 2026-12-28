@@ -614,13 +614,7 @@ pub(crate) fn bridge_entry_for(
     let (fetch_restrict, fetch_restrict_satisfied) =
         bridge_fetch_restriction(&record, &use_set, &req.distdir);
     Some(GraphEntry {
-        bootstrap: None,
-        discovery: 0,
         dep_input: Some(bridge_dep_input(&record, &use_set)),
-        category: record.category.clone(),
-        package: record.package.clone(),
-        outcome,
-        blockers: Vec::new(),
         slot: Some(record.slot.clone()),
         sub_slot: Some(record.sub_slot.clone()),
         repo_name: Some(record.repo_name.clone()),
@@ -628,9 +622,7 @@ pub(crate) fn bridge_entry_for(
         use_flags_display,
         use_expand_display,
         use_expand_display_p,
-        keyword_mask: None,
         new_slot,
-        interactive: false,
         fetch_restrict,
         fetch_restrict_satisfied,
         download_files: bridge_download_files(BridgeDownloadFilesArgs {
@@ -648,17 +640,11 @@ pub(crate) fn bridge_entry_for(
         } else {
             super::CandidateSource::Ebuild
         },
-        provenance: super::VisibilityProvenance::default(),
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
-        targets_running_root: false,
         remote_binary: record.binary.as_ref().is_some_and(|b| b.remote),
         build_id: record.binary.as_ref().and_then(|b| b.build_id.clone()),
         build_time: record.binary.as_ref().and_then(|b| b.build_time),
         deps,
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(record.category.clone(), record.package.clone(), outcome)
     })
 }
 

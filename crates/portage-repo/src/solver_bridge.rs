@@ -104,7 +104,6 @@ pub(crate) use super::SlotOperatorRebuildEntriesArgs;
 pub(crate) use super::SlotOperatorRebuilds;
 pub(crate) use super::StalePinRefusal;
 pub(crate) use super::TopologicalMergeOrderArgs;
-pub(crate) use super::VisibilityProvenance;
 pub(crate) use super::WithheldProvider;
 pub(crate) use super::alternative_owner_plan_ok;
 pub(crate) use super::alternative_owner_request;

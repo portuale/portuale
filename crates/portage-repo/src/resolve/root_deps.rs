@@ -253,39 +253,9 @@ pub(crate) fn resolve_root_deps_build_entries(
 
     // Both `false` above, so the outcome can only come from an ebuild.
     let mut entry = GraphEntry {
-        bootstrap: None,
-        discovery: 0,
-        dep_input: None,
-        category: atom.category.clone(),
-        package: atom.package.clone(),
-        outcome,
-        blockers: Vec::new(),
-        slot: None,
-        sub_slot: None,
-        repo_name: None,
-        oldbest: Vec::new(),
-        use_flags_display: Vec::new(),
-        use_expand_display: Vec::new(),
-        use_expand_display_p: Vec::new(),
-        keyword_mask: None,
-        new_slot: false,
-        interactive: false,
-        fetch_restrict: false,
-        fetch_restrict_satisfied: false,
-        download_files: Vec::new(),
         required_by: vec![owner],
-        source: CandidateSource::Ebuild,
-        provenance: VisibilityProvenance::default(),
-        keyword_suggestion: None,
-        use_suggestion: None,
-        parent_use_suggestion: None,
         targets_running_root: true,
-        remote_binary: false,
-        build_id: None,
-        build_time: None,
-        deps: Vec::new(),
-        cycle_use_changes: None,
-        cycle_targets: Vec::new(),
+        ..GraphEntry::bare(atom.category.clone(), atom.package.clone(), outcome)
     };
     // Slot/repo identity plus USE display, diffed against the running vdb.
     if let Some(version) = recurse_version.as_ref() {

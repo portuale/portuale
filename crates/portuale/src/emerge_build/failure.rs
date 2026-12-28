@@ -729,14 +729,6 @@ mod tests {
 
     fn label_entry(source: CandidateSource, build_id: Option<&str>) -> GraphEntry {
         GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
-            category: "dev-util".into(),
-            package: "f459-postinstfail".into(),
-            outcome: PretendOutcome::New {
-                version: "1".into(),
-            },
             blockers: vec![],
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
@@ -745,25 +737,16 @@ mod tests {
             use_flags_display: vec![],
             use_expand_display: vec![],
             use_expand_display_p: vec![],
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
             required_by: vec![],
             source,
-            provenance: Default::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
             build_id: build_id.map(str::to_string),
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
+            ..GraphEntry::bare(
+                "dev-util".into(),
+                "f459-postinstfail".into(),
+                PretendOutcome::New {
+                    version: "1".into(),
+                },
+            )
         }
     }
 
