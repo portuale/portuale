@@ -221,6 +221,8 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                 } else {
                     classes
                 };
+                let use_set = self.use_for(&cp, &record.version);
+                let dnf = apply_overlap_dnf(classes, &use_set);
                 let stripped = join_same_package_atoms(
                     &self.lazy,
                     &self.installed,
@@ -239,12 +241,11 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                                     slot: &record.slot,
                                     installed: &self.installed,
                                 },
-                                classes,
+                                &dnf,
                             ),
                         ),
                     ),
                 );
-                let use_set = self.use_for(&cp, &record.version);
                 let active = without_switched_off_arms(&stripped, &use_set);
                 let ranked = rank_or_alternatives(&self.lazy, &cp, &active, &use_set);
                 let ordered =
@@ -320,6 +321,8 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         // #34 S5 G3: same self-cycle rule as the repo path above.
                         // #34 S5 G5/G6: same `||` reorder/drop pass.
+                        let use_set = self.use_for(&cp, &version);
+                        let dnf = apply_overlap_dnf(source, &use_set);
                         let ordered = apply_or_overrides_to_classes(
                             &join_same_package_atoms(
                                 &self.lazy,
@@ -339,7 +342,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                                                 slot: &record.slot,
                                                 installed: &self.installed,
                                             },
-                                            source,
+                                            &dnf,
                                         ),
                                     ),
                                 ),
@@ -347,7 +350,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                             &record.cpv(),
                             &self.or_overrides,
                         );
-                        without_switched_off_arms(&ordered, &self.use_for(&cp, &version))
+                        without_switched_off_arms(&ordered, &use_set)
                     },
                 ) {
                     count_version_deps(self.progress.as_deref(), &row.1);

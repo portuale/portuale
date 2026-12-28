@@ -245,7 +245,8 @@ fn onlydeps_dep_atoms(
         return Vec::new();
     };
     let use_set = lazy.use_of(&record);
-    let ranked = rank_or_alternatives(lazy, cp, &record.deps, &use_set);
+    let dnf = apply_overlap_dnf(&record.deps, &use_set);
+    let ranked = rank_or_alternatives(lazy, cp, &dnf, &use_set);
     let blanks_runtime = !req.onlydeps_with_rdeps;
     let blanks_idepend = blanks_runtime && !req.onlydeps_with_ideps;
     const KEYS: [&str; 5] = ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"];
@@ -359,7 +360,6 @@ pub(crate) fn join_in_group(
     for entry in &entries {
         if let DepEntry::Atom(dep) = entry
             && dep.blocker.is_none()
-            && !names_a_slot(dep)
         {
             atoms
                 .entry(format!("{}", dep.cpn))
@@ -381,6 +381,17 @@ pub(crate) fn join_in_group(
                 if let Some(slot) = joint.get(&format!("{}", dep.cpn)) {
                     pin_slot(dep, slot);
                 }
+            }
+            DepEntry::AnyOf(children) => {
+                *children = children
+                    .iter()
+                    .map(|child| {
+                        join_in_group(lazy, installed, vec![child.clone()])
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| child.clone())
+                    })
+                    .collect();
             }
             DepEntry::AllOf(children) | DepEntry::UseConditional { children, .. } => {
                 *children = join_in_group(lazy, installed, std::mem::take(children));
@@ -404,6 +415,7 @@ pub(crate) fn only_joint_slot(
     atoms: &[portage_solver::Dep],
 ) -> Option<String> {
     let ranges: Vec<_> = atoms.iter().map(atom_versions).collect();
+    let pins: Vec<Option<String>> = atoms.iter().map(target_slot).collect();
     let loaded = lazy.load_versions(cp).ok()?;
     let known = loaded
         .iter()
@@ -419,6 +431,9 @@ pub(crate) fn only_joint_slot(
         let Ok(version) = portage_solver::Version::parse(version) else {
             continue;
         };
+        if pins.iter().flatten().any(|pin| pin != slot) {
+            continue;
+        }
         if !ranges.iter().all(|range| range.contains(&version)) {
             continue;
         }
@@ -922,6 +937,118 @@ fn rank_any_of(
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     ranked.into_iter().map(|(_, _, c)| c).collect()
+}
+
+/// Apply the shared `_overlap_dnf` to top-level `||` groups of a version's
+/// dep classes, splitting alternatives into conjunctions and keeping the
+/// shared alternatives' order by distinct package count (Portage
+/// `minimize_slots`'s preference for fewer new slots).
+// Portage: dep_check.py, _overlap_dnf; _minimize_slots
+pub(crate) fn apply_overlap_dnf(
+    classes: &[Vec<portage_solver::DepEntry>; 5],
+    use_set: &HashSet<String>,
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    std::array::from_fn(|i| dnf_entries(&classes[i], use_set))
+}
+
+fn dnf_entries(
+    entries: &[portage_solver::DepEntry],
+    use_set: &HashSet<String>,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    // A one-branch `||` is a conjunction; flatten it before DNF because the
+    // shared normalizer drops single-alternative `||` to a plain atom.
+    let expanded: Vec<DepEntry> = entries
+        .iter()
+        .flat_map(|entry| match entry {
+            DepEntry::AnyOf(children) if children.len() == 1 => vec![children[0].clone()],
+            _ => vec![entry.clone()],
+        })
+        .collect();
+    if !dnf_eligible(&expanded) {
+        return expanded;
+    }
+    let groups: Vec<Vec<String>> = expanded
+        .iter()
+        .map(|entry| {
+            entry
+                .to_string()
+                .split_whitespace()
+                .map(String::from)
+                .collect()
+        })
+        .collect();
+    let Some(specs) = crate::overlap_dnf_specs(crate::OverlapDnfSpecsArgs {
+        groups: &groups,
+        use_flags: use_set,
+    }) else {
+        return expanded;
+    };
+    specs_to_entries(&specs).unwrap_or(expanded)
+}
+
+fn dnf_eligible(entries: &[portage_solver::DepEntry]) -> bool {
+    let mut groups = 0;
+    for entry in entries {
+        match entry {
+            portage_solver::DepEntry::Atom(_) => {}
+            portage_solver::DepEntry::AnyOf(_) => groups += 1,
+            _ => return false,
+        }
+    }
+    groups >= 2
+}
+
+fn specs_to_entries(specs: &[crate::NormalizedGroup]) -> Option<Vec<portage_solver::DepEntry>> {
+    use crate::NormalizedGroup;
+    use portage_solver::DepEntry;
+    let mut out = Vec::new();
+    for spec in specs {
+        match spec {
+            NormalizedGroup::Plain(atoms) => {
+                out.extend(DepEntry::parse(&atoms.join(" ")).ok()?);
+            }
+            NormalizedGroup::Or(alts) => {
+                let mut cleaned: Vec<Vec<String>> = alts.iter().map(|a| unique_atoms(a)).collect();
+                cleaned.sort_by_key(|alt| distinct_cp_count(alt));
+                let branches: Vec<DepEntry> = cleaned
+                    .into_iter()
+                    .filter(|alt| !alt.is_empty())
+                    .map(|alt| {
+                        let deps = DepEntry::parse(&alt.join(" ")).ok()?;
+                        Some(if deps.len() == 1 {
+                            deps.into_iter().next()?
+                        } else {
+                            DepEntry::AllOf(deps)
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                if !branches.is_empty() {
+                    out.push(DepEntry::AnyOf(branches));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+fn unique_atoms(atoms: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    atoms
+        .iter()
+        .filter(|atom| seen.insert((*atom).clone()))
+        .cloned()
+        .collect()
+}
+
+fn distinct_cp_count(atoms: &[String]) -> usize {
+    let cps: HashSet<String> = atoms
+        .iter()
+        .filter_map(|atom| parse_dep_atom(atom, "overlap_dnf"))
+        .filter(|atom| atom.blocker == portage_dep::Blocker::None)
+        .map(|atom| format!("{}/{}", atom.category, atom.package))
+        .collect();
+    cps.len()
 }
 
 /// Whether active dependencies need a cp with no offered or installed version:

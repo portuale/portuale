@@ -496,7 +496,8 @@ pub(crate) fn collect_bridge_blockers_selected(
     use_set: &HashSet<String>,
     mut sink: BlockerSink<'_>,
 ) {
-    let ranked = rank_or_alternatives(repo, cp, &record.deps, use_set);
+    let dnf = apply_overlap_dnf(&record.deps, use_set);
+    let ranked = rank_or_alternatives(repo, cp, &dnf, use_set);
     for (key_idx, entries) in ranked.iter().enumerate() {
         let mut atoms: Vec<&portage_solver::Dep> = Vec::new();
         selected_blocker_atoms(entries, use_set, &mut atoms);

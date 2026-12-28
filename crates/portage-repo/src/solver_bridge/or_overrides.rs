@@ -396,9 +396,11 @@ pub(crate) fn or_member_view(
         } else {
             HashSet::new()
         };
-    // What the engine converts: the G3 self-cycle strip, the active arms,
-    // the shared arm ranking and the current `||` overrides, in the same order
-    // `versions_for` applies them so group indices and arm order line up.
+    // What the engine converts: overlap DNF, the G3 self-cycle strip, the
+    // active arms, the shared arm ranking and the current `||` overrides, in
+    // the same order `versions_for` applies them so group indices and arm
+    // order line up.
+    let dnf = apply_overlap_dnf(&classes, &use_set);
     let stripped = join_same_package_atoms(
         lazy,
         installed,
@@ -413,7 +415,7 @@ pub(crate) fn or_member_view(
                     slot: &slot,
                     installed,
                 },
-                &classes,
+                &dnf,
             ),
         ),
     );
