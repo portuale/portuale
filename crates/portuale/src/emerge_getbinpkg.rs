@@ -1196,7 +1196,9 @@ fn pretend_binary_entry_from_path(args: PretendBinaryEntryFromPathArgs<'_>) -> R
     );
     let mut pretend_options = merge_options.clone();
     pretend_options.log_file = Some(log_path.to_path_buf());
-    crate::ebuild_merge::pretend_binary_entry(crate::ebuild_merge::PretendBinaryEntryArgs {
+    let cpv = format!("{}/{}-{version}", entry.category, entry.package);
+    ebuild_merge::check_binpkg_holds(binpkg_path, &cpv)?;
+    ebuild_merge::pretend_binary_entry(ebuild_merge::PretendBinaryEntryArgs {
         binpkg_path,
         root,
         portage_tmpdir: &entry_tmpdir,
@@ -1753,7 +1755,9 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     let install_log = crate::elog::echo_logfile_for(&t_dir)
         .map(std::path::PathBuf::from)
         .unwrap_or(base_log);
-    let outcome = match ebuild_merge::merge_binpkg(&binpkg_path, root, portage_tmpdir, &per_entry) {
+    let merged = ebuild_merge::check_binpkg_holds(&binpkg_path, &cpv_full)
+        .and_then(|()| ebuild_merge::merge_binpkg(&binpkg_path, root, portage_tmpdir, &per_entry));
+    let outcome = match merged {
         Ok(outcome) => outcome,
         Err(e) => {
             crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);

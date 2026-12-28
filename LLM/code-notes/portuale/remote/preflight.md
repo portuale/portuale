@@ -41,3 +41,6 @@ Read-only preflight gates checked before a remote merge, plus the bundle unpack 
 
 ## fn unpack_script
 - The `build-info/CONTENTS` gate is deliberately absent here (fixture binpkgs lack it; Portage-built ones carry it): slice 4's merge owns that check, where a missing `CONTENTS` is genuinely unmergeable.
+
+## fn preflight_script: the work directory
+#1465. `others_can_write` checks the owner of the name itself (`stat`) and of what it points to (`stat -L`), so a planted symlink to a root-owned directory is refused too; the owner must be root or the login user. The preflight is the one step every remote flow runs before its first write; it no longer removes the directory it made, because another user could make it again before the first write.

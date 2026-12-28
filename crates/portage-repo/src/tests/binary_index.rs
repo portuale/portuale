@@ -720,3 +720,20 @@ fn the_chosen_remote_build_is_read_not_a_local_build_with_the_same_id() {
         "the chosen remote build's own dependencies"
     );
 }
+
+#[test]
+fn an_entry_whose_path_leaves_the_package_directory_is_left_out() {
+    let index = |path: &str| format!("PACKAGES: 1\n\nCPV: a/b-1\nPATH: {path}\nSIZE: 1\n");
+    let kept = |path: &str| crate::parse_packages_index(&index(path)).1.len();
+    for path in [
+        "a/b/b-1-1.gpkg.tar",
+        "a/b-1.tbz2",
+        "./a/b-1.tbz2",
+        "a/..b/c",
+    ] {
+        assert_eq!(kept(path), 1, "{path}");
+    }
+    for path in ["../b-1.tbz2", "a/../../b-1.tbz2", "/etc/b-1.tbz2", "a/.."] {
+        assert_eq!(kept(path), 0, "{path}");
+    }
+}

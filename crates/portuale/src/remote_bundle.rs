@@ -331,10 +331,8 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let category = meta_get("CATEGORY")
-        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
-    let pf =
-        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
+    let crate::ebuild_merge::BinpkgName { category, pf, .. } =
+        crate::ebuild_merge::binpkg_name(&meta, binpkg_path)?;
     let slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
     let repo = meta_get("repository")
         .or_else(|| meta_get("REPO"))

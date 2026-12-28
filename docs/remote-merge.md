@@ -200,7 +200,8 @@ lines on a dedicated fd (stderr stays the human log):
 0. **Preflight** (once per invocation, not per unit): `bash --version`
    ≥ 5.3 (`BASH_VERSINFO`, same gate style as `bin/ebuild.sh`'s own
    `__check_bash_version`), the §6 tool floor present, workdir
-   creatable, target ROOT writable, `${ROOT}/var/db/pkg`
+   created (and kept) or found, owned by the login user or root and not
+   writable by everybody, target ROOT writable, `${ROOT}/var/db/pkg`
    reachable per §7 placement. **Client binary** (read-only): the
    server's own binary identity (SHA-256 + ELF machine, from
    `current_exe()` or `--remote-portuale-binary`) is compared against

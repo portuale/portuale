@@ -403,6 +403,72 @@ struct ExtractedBinpkg {
     built_use: String,
 }
 
+/// The metadata inside a `.gpkg.tar`, or else in an xpak.
+fn read_binpkg_metadata(binpkg_path: &Path) -> Result<HashMap<String, String>, String> {
+    let meta = if binpkg_path.to_string_lossy().ends_with(".gpkg.tar") {
+        crate::binpkg::read_gpkg_metadata(binpkg_path)
+    } else {
+        crate::binpkg::read_xpak_metadata(binpkg_path)
+    };
+    meta.map_err(String::from)
+}
+
+/// Refuses a file that holds another package than `cpv`: the index that led
+/// to it is not signed.
+///
+/// # Errors
+///
+/// The metadata cannot be read, or names another package.
+pub(crate) fn check_binpkg_holds(binpkg_path: &Path, cpv: &str) -> Result<(), String> {
+    let name = binpkg_name(&read_binpkg_metadata(binpkg_path)?, binpkg_path)?;
+    let held = format!("{}/{}", name.category, name.pf);
+    if held == cpv {
+        return Ok(());
+    }
+    Err(format!(
+        "{}: holds {held}, not {cpv}",
+        binpkg_path.display()
+    ))
+}
+
+/// What a binary package calls itself.
+pub(crate) struct BinpkgName {
+    pub(crate) category: String,
+    pub(crate) package: String,
+    pub(crate) pf: String,
+}
+
+/// Reads `CATEGORY` and `PF`. They name the directories the merge clears and
+/// fills, before any signature is checked, so only a plain name is accepted.
+///
+/// # Errors
+///
+/// A value is missing, or the two are not `category/name-version`.
+pub(crate) fn binpkg_name(
+    meta: &HashMap<String, String>,
+    binpkg_path: &Path,
+) -> Result<BinpkgName, String> {
+    let get = |key: &str| {
+        meta.get(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("{}: binpkg has no {key}", binpkg_path.display()))
+    };
+    let (category, pf) = (get("CATEGORY")?, get("PF")?);
+    let cpv = format!("{category}/{pf}");
+    match portage_dep::parse_candidate(&cpv) {
+        Some(name) if name.slot.is_none() && name.repo.is_none() => Ok(BinpkgName {
+            package: name.package,
+            category,
+            pf,
+        }),
+        _ => Err(format!(
+            "{}: invalid package name {cpv:?}",
+            binpkg_path.display()
+        )),
+    }
+}
+
 /// Peeks the binpkg metadata, extracts its image and writes `BINPKGMD5`.
 fn extract_binpkg_image(
     options: &MergeOptions,
@@ -413,30 +479,17 @@ fn extract_binpkg_image(
     // Peek the embedded metadata first (Portage knows the cpv before
     // extracting): the image lands straight in
     // `${PORTAGE_BUILDDIR}/image`, the `${D}` the hooks expect.
-    let name = binpkg_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let meta = if name.ends_with(".gpkg.tar") {
-        crate::binpkg::read_gpkg_metadata(binpkg_path)?
-    } else {
-        crate::binpkg::read_xpak_metadata(binpkg_path)?
-    };
+    let meta = read_binpkg_metadata(binpkg_path)?;
     let meta_get = |key: &str| -> Option<String> {
         meta.get(key)
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let category = meta_get("CATEGORY")
-        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
-    let pf =
-        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
-    // `PF` -> `PN` via the canonical PMS split. The earlier
-    // hand-rolled `rsplit_once('-')` mis-split revisions like `r1`,
-    // which broke the extracted-ebuild directory layout.
-    let package = portage_dep::parse_candidate(&format!("{category}/{pf}"))
-        .map(|c| c.package)
-        .unwrap_or_else(|| pf.clone());
+    let BinpkgName {
+        category,
+        package,
+        pf,
+    } = binpkg_name(&meta, binpkg_path)?;
     // The vdb `SLOT` keeps the full `slot/sub_slot`; the merge below
     // only wants the main slot.
     let full_slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
@@ -1305,27 +1358,17 @@ pub(crate) fn pretend_binary_entry(args: PretendBinaryEntryArgs<'_>) -> Result<(
         portage_tmpdir,
         options,
     } = args;
-    let name = binpkg_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let meta = if name.ends_with(".gpkg.tar") {
-        crate::binpkg::read_gpkg_metadata(binpkg_path)?
-    } else {
-        crate::binpkg::read_xpak_metadata(binpkg_path)?
-    };
+    let meta = read_binpkg_metadata(binpkg_path)?;
     let meta_get = |key: &str| -> Option<String> {
         meta.get(key)
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let category = meta_get("CATEGORY")
-        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
-    let pf =
-        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
-    let package = portage_dep::parse_candidate(&format!("{category}/{pf}"))
-        .map(|c| c.package)
-        .unwrap_or_else(|| pf.clone());
+    let BinpkgName {
+        category,
+        package,
+        pf,
+    } = binpkg_name(&meta, binpkg_path)?;
     let full_slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
     let main_slot = full_slot.split('/').next().unwrap_or("0").to_string();
     let repo_name = meta_get("repository").or_else(|| meta_get("REPO"));

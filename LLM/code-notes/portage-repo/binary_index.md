@@ -106,3 +106,6 @@ The binary package index (`Packages`) and binary candidates.
 
 ## fn remote_binpkg_download_required
 - Ports Portage `bintree.download_required` (`lib/portage/dbapi/bintree.py:2721-2747`) for #1393: true when the file in the owning binrepo's download directory (`binrepo_download_dir`, using the passed `PATH` or `default_binpkg_rel`) is missing or its `SIZE`/`MTIME` (`_mtime_` accepted too) differ; false when both match, so `_calc_size` counts nothing. Missing `SIZE`/`MTIME` stays required. The owning binrepo is found through `find_remote_binpkg_instance` with the passed build, mirroring `list_remote_binary_candidates`'s order. Both the walk (`entry_fetch`) and the pubgrub bridge (`bridge_download_files`) pass the record facts, so both solvers put an already-downloaded remote binary at 0 KiB. Unit pin: `remote_binpkg_download_required_checks_size_and_mtime_in_the_location`.
+
+## fn stays_inside
+#1467. Applied in `parse_packages_index`, the one parser of remote and local indexes, so no reader joins an unsafe `PATH`. `CPV` needs no check: candidates come from `parse_candidate`, and the default file name is built from them.

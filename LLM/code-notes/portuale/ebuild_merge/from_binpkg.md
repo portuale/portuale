@@ -72,3 +72,9 @@ Merging a binary package.
 - `pretend_binary_entry` runs only the `pretend` hook of an already-downloaded binpkg: same metadata read, same `${PORTAGE_BUILDDIR}` derivation and full `extract_binpkg` as `merge_binpkg` (the later merge removes the builddir first, so the pretend extraction never poisons it), then the `HookCtx` pretend hook with the caller's capture log. No vdb write, no image merge. Used by the mixed-plan pass; hookless binpkgs pretend trivially.
 - `MergeOptions::skip_pretend` (new, default `false`): when set, `merge_binpkg` skips its inline `pretend` hook (the up-front pass already replayed it). The mixed plan sets it on a cloned options after its pass; every other caller keeps `false`, so the standalone `merge_binpkg` tests still prove the inline order (`pretend,setup,preinst,postinst`).
 - `pretend_binary_entry` extracts metadata only (`extract_binpkg_metadata_only`, new in `binpkg/extract.rs`: no image, no manifest verification -- the merge-time verifier owns both, exactly as Portage's `unpack_metadata` reads metadata while `BinpkgVerifier` checks digests). Together with the `DEFINED_PHASES`/`EAPI` gate this is what lets a truncated binpkg without a pretend hook reach the merge-time verifier (with its `>>> Emerging binary` + digest block) instead of dying in the pass: pmtest `test_emerge_usepkgonly_fails_a_truncated_binpkg_at_merge_like_portage` pins it.
+
+## fn binpkg_name
+#1466. The build directory is cleared before `extract_binpkg` verifies the signature, so the names must be safe before they are true. `parse_candidate` admits no slash or leading dot; a slot or repository suffix is refused separately.
+
+## fn check_binpkg_holds
+#1468. Called with the plan's cpv before a binary entry's `pkg_pretend` and before its merge. A local `$PKGDIR` was already safe: `local_index.rs` compares the embedded `PF` with the file name. The signature does not cover the index, only the file.

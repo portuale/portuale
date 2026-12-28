@@ -61,7 +61,9 @@ pub fn cached_packages_index(pkgdir: &Path) -> std::sync::Arc<Vec<HashMap<String
 }
 
 /// Splits index text into its global header block and one `HashMap` per
-/// package entry. [`read_packages_index`] drops the header.
+/// package entry. [`read_packages_index`] drops the header. An entry whose
+/// `PATH` leads outside the package directory is reported and left out: a
+/// download is written to that name before its signature is checked.
 pub fn parse_packages_index(text: &str) -> (HashMap<String, String>, Vec<HashMap<String, String>>) {
     let mut blocks: Vec<HashMap<String, String>> = Vec::new();
     let mut current: HashMap<String, String> = HashMap::new();
@@ -84,8 +86,27 @@ pub fn parse_packages_index(text: &str) -> (HashMap<String, String>, Vec<HashMap
         (HashMap::new(), Vec::new())
     } else {
         let header = blocks.remove(0);
+        blocks.retain(|entry| {
+            let path = entry.get("PATH").map_or("", String::as_str);
+            let inside = stays_inside(path);
+            if !inside {
+                let cpv = entry.get("CPV").map_or("?", String::as_str);
+                eprintln!(
+                    "!!! Binary package {cpv} ignored: its PATH {path:?} leads outside the package directory."
+                );
+            }
+            inside
+        });
         (header, blocks)
     }
+}
+
+/// Whether joining `path` to a directory names something below it.
+fn stays_inside(path: &str) -> bool {
+    use std::path::Component;
+    Path::new(path)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
 /// A parsed binary-package index: `Packages` blocks, or scan-synthesized
