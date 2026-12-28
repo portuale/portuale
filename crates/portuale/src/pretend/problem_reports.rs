@@ -294,7 +294,7 @@ pub(crate) fn show_stale_pin_refusals(quiet: bool, debug: bool, result: &GraphRe
     }
     println!();
     println!(
-        "  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused."
+        "  Rebuild them once a visible version accepts the new provider; `emerge --depclean` removes those that nothing needs."
     );
 }
 

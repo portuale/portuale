@@ -217,6 +217,19 @@ impl Environment {
     }
 }
 
+/// Creates the build directory, closed to others from the start: some callers
+/// never reach [`set_workdir_mode`]. An existing one keeps its mode.
+fn create_builddir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
 /// Links `${PORTAGE_BUILDDIR}/files` to the repo package dir's `files/`,
 /// unconditionally — dangling included, like Portage.
 ///
@@ -229,7 +242,7 @@ impl Environment {
 pub(crate) fn ensure_fake_filesdir_link(target: &Path, link_path: &Path) {
     if link_path
         .parent()
-        .is_some_and(|parent| std::fs::create_dir_all(parent).is_err())
+        .is_some_and(|parent| create_builddir(parent).is_err())
     {
         return;
     }
@@ -303,6 +316,8 @@ pub(crate) fn prepare_fake_distdir(
 }
 
 pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
+    create_builddir(&env.portage_builddir)
+        .map_err(|e| format!("{}: {e}", env.portage_builddir.display()))?;
     // `WORKDIR` is created up front like the rest: Portage's
     // `prepare_build_dirs` (`_prepare_workdir`) brings it to life for every
     // build-dir phase, which is what lets a later `unpack` notice it

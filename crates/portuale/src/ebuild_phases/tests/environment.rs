@@ -156,9 +156,8 @@ fn compute_environment_links_builddir_files_to_the_repo_filesdir() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// `create_directories` sets both `${PORTAGE_BUILDDIR}` and `WORKDIR` to
-/// 0700, replacing an existing wider mode as Portage's `_prepare_workdir`
-/// does.
+/// The build directory is private as soon as it exists, and `set_workdir_mode`
+/// replaces the mode an earlier run left on it and on `WORKDIR`.
 /// Portage: prepare_build_dirs.py, _prepare_workdir
 #[test]
 fn create_directories_makes_builddir_and_workdir_private() {
@@ -170,17 +169,26 @@ fn create_directories_makes_builddir_and_workdir_private() {
     std::fs::write(pkg_dir.join("dirprivpkg-1.0.ebuild"), "EAPI=8\nSLOT=0\n").unwrap();
     let portage_tmp = tmp.join("ptmp");
     let env = compute_environment(&pkg_dir.join("dirprivpkg-1.0.ebuild"), &portage_tmp).unwrap();
-    std::fs::create_dir_all(env.workdir()).unwrap();
-    std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::set_permissions(
-        env.portage_builddir(),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    create_directories(&env).unwrap();
     let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
+    create_directories(&env).unwrap();
     assert_eq!(mode(env.portage_builddir()), 0o700);
-    assert_eq!(mode(&env.workdir()), 0o700);
+
+    let dirs = [env.portage_builddir().to_path_buf(), env.workdir()];
+    let asked = |value: &str| vec![("PORTAGE_WORKDIR_MODE".to_string(), value.to_string())];
+    for (vars, wanted) in [
+        (vec![], 0o700),
+        (asked("0750"), 0o750),
+        (asked("rwx"), 0o700),
+        (asked("77777"), 0o700),
+    ] {
+        for dir in &dirs {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        set_workdir_mode(&env, &vars).unwrap();
+        for dir in &dirs {
+            assert_eq!(mode(dir), wanted, "{vars:?}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

@@ -94,3 +94,6 @@ Missing arguments, and the abort reports for cycles and unsatisfied dependencies
 - 3.0.84 prompt 1018: the circular-dependency skipped-update warning with
   each masked package and the cycle members sorted as plain CPV strings (so 1.10 precedes 1.9); suppressed under
   `--quiet` unless `--debug`.
+
+## fn show_stale_pin_refusals: the last line
+#1470, owner decision 2026-12-28: a package that only a replaced package needed does not hold the update. The note names `emerge --depclean` because that run removes it, even with its dependency broken and its ebuild gone.

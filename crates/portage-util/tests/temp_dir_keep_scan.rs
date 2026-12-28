@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 /// (crate-relative file, enclosing function) pairs allowed to keep:
 /// the guard's own self-test, two `tempfile` staging keeps removed after
-/// use, and four remote-path keeps cleaned up explicitly.
+/// use, the phase runtime removed at process exit, and four remote-path keeps
+/// cleaned up explicitly.
 const ALLOWLIST: &[(&str, &str)] = &[
     (
         "portage-util/src/temp_dir.rs",
@@ -21,6 +22,10 @@ const ALLOWLIST: &[(&str, &str)] = &[
     (
         "portuale/src/emerge_build/pretend_pass.rs",
         "compose_pretend_log",
+    ),
+    (
+        "portuale/src/ebuild_phases/runtime_paths.rs",
+        "private_exec_dir",
     ),
     ("portuale/src/remote/binpkg_flow.rs", "load_vdb_shadow"),
     ("portuale/src/remote/binpkg_flow.rs", "run_binpkg_flow"),

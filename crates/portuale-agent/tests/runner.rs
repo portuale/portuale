@@ -1068,14 +1068,19 @@ fn a_raw_flood_cuts_a_slow_subscriber() {
         .map(|n| format!(r#"{{"ev":"phase","n":{n}}}"#))
         .collect();
     let refs: Vec<&str> = flood.iter().map(String::as_str).collect();
-    let job = runner.submit(sh(&event_script(&refs, "true"))).unwrap();
-    let started = Instant::now();
-    while runner.get(&job.job).unwrap().state != JobState::Done {
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "the job stalled"
-        );
-        std::thread::sleep(Duration::from_millis(20));
+    // The last lines may be forwarded after the job is done, so a second
+    // subscriber says when all of them were offered.
+    let mut witness = runner.subscribe(None);
+    runner.submit(sh(&event_script(&refs, "true"))).unwrap();
+    let mut offered = 0;
+    while offered < flood.len() {
+        match witness.blocking_recv() {
+            Some(JobEvent::Raw { .. }) => offered += 1,
+            Some(JobEvent::State { .. }) => {}
+            // Cut as well: its queue overflowed, so the other one did too.
+            Some(JobEvent::Lagged) => break,
+            None => panic!("the witness stream ended early"),
+        }
     }
     while let Some(event) = events.blocking_recv() {
         if event == JobEvent::Lagged {

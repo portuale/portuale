@@ -663,6 +663,7 @@
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.
 - [crates/portuale-agent/src/runner.rs](portuale-agent/runner.md) — The FIFO job runner: one job at a time, each in its own PTY.
 - [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
+- [portuale-agent/tests/runner](portuale-agent/tests/runner.md) — 
 - [crates/portuale-agent/tests/socket.rs](portuale-agent/tests/socket.md) — Context for the socket server tests.
 - [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
 - [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.

@@ -52,3 +52,6 @@ One package's build environment: paths, directories, fake DISTDIR.
 
 ## fn set_workdir_mode
 Honours `PORTAGE_WORKDIR_MODE` (make.conf(5)); #1369 first forced 0700. Runs after `create_directories` in every phase entry point that has the phase's variables; the depend phase and `pkg_nofetch` have none and leave the mode alone. Portage: `prepare_build_dirs.py`, `_prepare_workdir`; an unparsable value is reported and 0700 used, as there.
+
+## fn create_builddir
+2026-12-28. When `PORTAGE_WORKDIR_MODE` moved the mode into `set_workdir_mode` (#1369), the `depend` phase and `pkg_nofetch`, which only call `create_directories`, began to make the build directory with the umask's mode. `create_builddir` makes it 0700, also for `ensure_fake_filesdir_link`, which creates it first; an existing directory keeps its mode until `set_workdir_mode`.
