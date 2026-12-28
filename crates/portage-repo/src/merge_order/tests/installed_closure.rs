@@ -242,10 +242,12 @@ fn libc_inj_repo(tag: &str) -> (TempDir, Vec<RepoConfig>) {
     (base, repos)
 }
 
-/// The libc atom added to every record at merge time says nothing about the
-/// merge order, whether the ebuild is still in the tree or not.
+/// Portage reads an installed package's deps from its ebuild when the tree
+/// still has it (the injected libc atom is then never seen) and from the vdb
+/// when the ebuild is gone (the atom is a real runtime edge).
+// Portage: _emerge/depgraph.py, _add_pkg_deps (dynamic deps fallback)
 #[test]
-fn add_installed_dependency_closure_strips_the_injected_libc_dep() {
+fn add_installed_dependency_closure_strips_the_injected_libc_dep_only_with_an_ebuild() {
     let files: &[(&str, &str)] = &[
         ("SLOT", "0"),
         (
@@ -309,9 +311,13 @@ fn add_installed_dependency_closure_strips_the_injected_libc_dep() {
         );
     }
 
-    // The ebuild is gone from the tree.
+    // The ebuild is gone from the tree: Portage walks the vdb string, so the
+    // atom stays a runtime edge of the installed package.
     let atoms = run("closure-libc-no-ebuild", &[]);
-    assert!(!atoms.contains(injected), "{atoms:?}");
+    assert!(
+        atoms.contains(injected),
+        "no ebuild means the vdb's libc atom is kept: {atoms:?}"
+    );
 
     // Without an installed libc provider there is no injection to strip.
     let root = mo_tmp_vdb("closure-libc-none", &[("dev-libs", "inj-1.0", files)]);
