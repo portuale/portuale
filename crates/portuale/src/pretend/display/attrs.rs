@@ -30,6 +30,8 @@ pub(crate) struct ColumnsLineArgs<'a> {
     pub(crate) version: &'a str,
     pub(crate) oldbest: &'a str,
     pub(crate) columnwidth: i64,
+    /// The short form for scripts: no brackets and no padding.
+    pub(crate) quiet: bool,
     pub(crate) color: &'a Colorizer,
     pub(crate) binary: bool,
     pub(crate) system: bool,
@@ -51,6 +53,7 @@ pub(crate) fn columns_line(args: ColumnsLineArgs<'_>) -> String {
         version,
         oldbest,
         columnwidth,
+        quiet,
         color,
         binary,
         system,
@@ -68,6 +71,13 @@ pub(crate) fn columns_line(args: ColumnsLineArgs<'_>) -> String {
         system,
         world,
     });
+    if quiet {
+        let mut line = format!("{field} {indent}{cp} {}", color.c("green", version));
+        if !oldbest.is_empty() {
+            line.push_str(&format!(" {}", color.c("blue", oldbest)));
+        }
+        return line;
+    }
     let bword = color.pkgprint(PkgprintArgs {
         text: bracket_word,
         binary,

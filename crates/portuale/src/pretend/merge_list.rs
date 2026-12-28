@@ -374,7 +374,7 @@ pub(crate) fn render_merge_rows(args: RenderMergeRowsArgs<'_>) {
                 "{}/{}-{}",
                 orphan.owner_category, orphan.owner_package, orphan.owner_version
             ),
-            !quiet,
+            RowLayout::new(quiet, columns),
             "",
             color,
             &orphan.conflict,

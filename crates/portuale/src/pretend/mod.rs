@@ -35,6 +35,7 @@ mod display;
 mod early_actions;
 mod env_config;
 mod expand_targets;
+mod fetch_instructions;
 mod final_gates;
 mod gates;
 mod global_updates;
@@ -74,6 +75,7 @@ pub(crate) use early_actions::*;
 pub use env_config::package_options_from_env;
 pub(crate) use env_config::*;
 pub(crate) use expand_targets::*;
+pub(crate) use fetch_instructions::*;
 pub(crate) use final_gates::*;
 pub(crate) use gates::*;
 pub(crate) use global_updates::*;
@@ -962,6 +964,16 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
         result,
         disp_tree,
     });
+    if show_merge_list && !display_list_suppressed && !opts.fetchonly {
+        show_fetch_instructions(&FetchInstructionsArgs {
+            entries: display_entries,
+            top_level_pkgs,
+            opts,
+            repos,
+            root,
+            config_root,
+        });
+    }
 
     // The cycle-only re-display between the merge list and the error block:
     // `result.cycle_display` as flat merge lines (no tree nesting or `[nomerge]`

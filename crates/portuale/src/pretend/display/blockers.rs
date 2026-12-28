@@ -2,6 +2,26 @@
 
 use crate::pretend::*;
 
+/// How much of a row is printed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RowLayout {
+    Full,
+    /// One column less: `-q` does not show the mask column.
+    Quiet,
+    /// `-q --columns`: no brackets and no padding, for scripts.
+    QuietColumns,
+}
+
+impl RowLayout {
+    pub(crate) fn new(quiet: bool, columns: bool) -> Self {
+        match (quiet, columns) {
+            (false, _) => Self::Full,
+            (true, false) => Self::Quiet,
+            (true, true) => Self::QuietColumns,
+        }
+    }
+}
+
 /// Where one blocker row is displayed.
 /// Portage: output.py, Display.blockers
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,14 +184,17 @@ pub(crate) fn format_blocker_row(
     // The row's owner cpv for the trailing text; the orphan's recorded cpv
     // for a scan-collected owner with no entry.
     owner_cpv: &str,
-    include_mask: bool,
+    layout: RowLayout,
     // Tree-mode rows get the same `depth + 1`-space pad a package line
     // does; flat callers pass `""`.
     indent: &str,
     color: &Colorizer,
     b: &BlockerConflict,
 ) -> String {
-    let pad = if include_mask { "      " } else { "     " };
+    let pad = match layout {
+        RowLayout::Full => "      ",
+        RowLayout::Quiet | RowLayout::QuietColumns => "     ",
+    };
     let (style, letter) = if b.unsolvable {
         ("PKG_BLOCKER", "B")
     } else {
@@ -184,13 +207,16 @@ pub(crate) fn format_blocker_row(
         "soft blocking"
     };
     let parents = owner_cpv;
-    format!(
-        "[{} {}{pad}] {indent}{}{}",
-        color.c(style, "blocks"),
-        color.c(style, letter),
+    let row = format!(
+        "{}{}",
         color.c(style, resolved),
         color.c(style, &format!(" (\"{resolved}\" is {desc} {parents})")),
-    )
+    );
+    let letter = color.c(style, letter);
+    if layout == RowLayout::QuietColumns {
+        return format!("{letter}{pad} {row}");
+    }
+    format!("[{} {letter}{pad}] {indent}{row}", color.c(style, "blocks"))
 }
 
 /// Arguments of [`trailing_blocker_lines`].
@@ -198,7 +224,7 @@ pub(crate) struct TrailingBlockerLinesArgs<'a> {
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) root: &'a Path,
     pub(crate) owner_index: usize,
-    pub(crate) include_mask: bool,
+    pub(crate) quiet: bool,
     pub(crate) columns: bool,
     pub(crate) color: &'a Colorizer,
     /// The settling pass's recorded cycle edges.
@@ -212,7 +238,7 @@ pub(crate) fn trailing_blocker_lines(args: TrailingBlockerLinesArgs<'_>) -> Vec<
         entries,
         root,
         owner_index,
-        include_mask,
+        quiet,
         columns,
         color,
         circular,
@@ -237,7 +263,7 @@ pub(crate) fn trailing_blocker_lines(args: TrailingBlockerLinesArgs<'_>) -> Vec<
                     entry.package,
                     entry_display_version(entry)
                 ),
-                include_mask,
+                RowLayout::new(quiet, columns),
                 "",
                 color,
                 b,
@@ -291,7 +317,7 @@ pub(crate) fn collect_inline_blocker_lines(
                             entry.package,
                             entry_display_version(entry)
                         ),
-                        !quiet,
+                        RowLayout::new(quiet, columns),
                         "",
                         color,
                         b,

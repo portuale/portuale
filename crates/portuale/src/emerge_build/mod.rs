@@ -68,7 +68,7 @@ pub(crate) fn entry_version(entry: &GraphEntry) -> Option<&str> {
 /// Re-finds the winning candidate for `category/package` at exactly
 /// `version`. When more than one repo carries it, prefers the
 /// highest-priority repo, the same tie-break resolving uses.
-fn locate_candidate(
+pub(crate) fn locate_candidate(
     repos: &[RepoConfig],
     category: &str,
     package: &str,
@@ -84,7 +84,12 @@ fn locate_candidate(
 
 /// Portage's `<repo>/<category>/<package>/<package>-<version>.ebuild`
 /// path convention.
-fn ebuild_path(candidate: &Candidate, category: &str, package: &str, version: &str) -> PathBuf {
+pub(crate) fn ebuild_path(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> PathBuf {
     candidate
         .repo_location
         .join(category)

@@ -39,3 +39,6 @@ Blocker rows in the merge list. Context moved out of the code comments (#336 Pha
 ## fn count_blocker_rows
 - Hidden rows never entered the list -- except in tree mode, where a flat-Hidden Replacement row the #81 simulation solves DOES enter it (C0 p2b: `Conflict: 1 block (all satisfied)` under `--tree -v` and nothing under flat `-v`). This mirrors `print_tree`'s Blocker-node set exactly (same flag, same arm): anything counted here has a node there.
 - The `blocks`/`blocks_satisfied` counters Portage `_PackageCounters` accumulates from the merge list: every `Blocker` node in it counts, satisfied or not (`get_display_list`, `output.py:575-584`), which is exactly the rows `Trailing` and `Inline` describe. Hidden rows never entered the list -- except in tree mode (`tree == true`), where a flat-Hidden Replacement row the #81 simulation solves DOES enter it (C0 p2b: `Conflict: 1 block (all satisfied)` under `--tree -v` and nothing under flat `-v`).
+
+## enum RowLayout
+#1423. `-q --columns` is the short form for scripts: no brackets, no padding, no USE; the version is bare (`output.py`, `_set_root_columns` with `conf.quiet`, `_blockers` with `columns and quiet`). The same switch is `quiet` in `ColumnsLineArgs`.

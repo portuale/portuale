@@ -553,6 +553,7 @@
 - [crates/portuale/src/pretend/early_actions.rs](portuale/pretend/early_actions.md) — Option checks that end the run early, and the actions that need no resolve.
 - [crates/portuale/src/pretend/env_config.rs](portuale/pretend/env_config.md) — Config and repo loading, EMERGE_DEFAULT_OPTS, scheduling policy.
 - [crates/portuale/src/pretend/expand_targets.rs](portuale/pretend/expand_targets.md) — Expanding the command-line arguments (sets, package moves, bare names) into the atoms to resolve.
+- [crates/portuale/src/pretend/fetch_instructions.rs](portuale/pretend/fetch_instructions.md) — 
 - [crates/portuale/src/pretend/final_gates.rs](portuale/pretend/final_gates.md) — The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly deps, circular dependencies.
 - [crates/portuale/src/pretend/gates.rs](portuale/pretend/gates.md) — Pure predicates for what a run shows: merge-list gating, the empty-plan arms, and resolution-phase display.
 - [crates/portuale/src/pretend/global_updates.rs](portuale/pretend/global_updates.md) — The applied-updates AUTOCLEAN force (backlog #562, full port under backlog #576): Portage's `_global_updates` over the target root, then the running root when different, before the resolve. An applied target run reloads the config so the rest of the run sees the moved state.

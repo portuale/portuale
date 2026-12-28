@@ -87,7 +87,7 @@ fn replacement_satisfied_blocker_rows_are_hidden_or_inline() {
         entries: &entries,
         root: Path::new("/nonexistent"),
         owner_index: 0,
-        include_mask: true,
+        quiet: false,
         columns: false,
         color: &nc,
         circular: &HashMap::new(),

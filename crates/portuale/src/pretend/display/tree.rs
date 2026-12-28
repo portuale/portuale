@@ -407,7 +407,7 @@ pub(crate) fn render_tree_rows(args: RenderTreeRowsArgs<'_>) -> Vec<(usize, bool
                             owner_entry.package,
                             entry_display_version(owner_entry)
                         ),
-                        !quiet,
+                        RowLayout::new(quiet, false),
                         &indent,
                         color,
                         &entries[owner].blockers[index],
