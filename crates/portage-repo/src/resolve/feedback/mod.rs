@@ -10,6 +10,7 @@ mod co_upgrade;
 mod missing_dep;
 mod missing_dep_similar;
 mod no_leaf_restart;
+mod pin_hold;
 mod rebuild_if_restart;
 mod removal_orphans;
 mod reverse_dep_pins;
@@ -22,14 +23,17 @@ mod unsatisfied_dead_end;
 pub(crate) use autounmask::*;
 pub(crate) use circular_dead_end::*;
 pub(crate) use co_upgrade::{
-    Followers, HolderRouteArgs, WithheldProvider, co_upgrade_request, drop_menu_rows,
-    hold_is_clean, hold_refusal, holder_has_route, holder_routes, pin_hold_request, provider_atoms,
-    recorded_runtime, request_updates, tree_follow_atoms, tree_route_atoms,
+    Followers, HolderRouteArgs, Route, WithheldProvider, co_upgrade_request, drop_menu_rows,
+    holder_has_route, holder_routes, provider_atoms, recorded_runtime, request_updates,
+    tree_follow_atoms, tree_route_atoms,
 };
 pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
 pub(crate) use missing_dep::*;
 pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;
+pub(crate) use pin_hold::{
+    PinHold, breaks_installed, hold_is_clean, hold_refusal, no_sound_plan, note_orphaned,
+};
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{
     Orphan, PlanRemovals, RemovalOrphans, blocker_refusal, installed_blockers, kept_by_depclean,

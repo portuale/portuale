@@ -15,10 +15,6 @@ pub(crate) fn finish_slot_conflicts(
         pullers: &state.slot_pullers,
         config,
         root: ctx.root,
-        // A lone record misses parents walked later; at `--backtrack=0` re-file
-        // them from the live pullers, like the merged ones (Portage reads the
-        // final parent atoms).
-        refile_singletons: ctx.backtrack_max == 0,
         gate: ctx.gate(),
         entries: &state.entries,
     });

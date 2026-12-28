@@ -461,10 +461,10 @@ fn run_pass_reports_a_masked_dependency_once() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// In complete mode a dependency outside the locked merge set resolves to
-/// nothing.
+/// In complete mode a package the walk merges gets its dependencies, also
+/// those outside the locked merge set.
 #[test]
-fn run_pass_complete_mode_locks_unlisted_dependencies_out() {
+fn run_pass_complete_mode_resolves_what_a_merge_needs() {
     let dir = slotundo_temp_dir("161-run-complete");
     let atoms = vec!["dev-libs/needer".to_string()];
     let config = test_config();
@@ -483,8 +483,8 @@ fn run_pass_complete_mode_locks_unlisted_dependencies_out() {
         "the requested atom still resolves"
     );
     assert!(
-        !pass.entries.iter().any(|e| e.package == "paired"),
-        "an unlocked dependency resolves to nothing in complete mode"
+        pass.entries.iter().any(|e| e.package == "paired"),
+        "the dependency of a merged package is in the graph"
     );
     let _ = fs::remove_dir_all(&dir);
 }

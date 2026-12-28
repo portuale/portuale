@@ -656,8 +656,14 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
                 // The seeded walk is dropped when every update it withholds
                 // beyond the first walk's is held by an installed consumer's
                 // build-time dependency alone: the first walk never
-                // meets such a pin, and a rebuild does not need it.
-                Ok(again) if withholds_only_for_build_time_pins(root, &result, &again) => result,
+                // meets such a pin, and a rebuild does not need it. It stays when
+                // the first walk breaks an installed package.
+                Ok(again)
+                    if withholds_only_for_build_time_pins(root, &result, &again)
+                        && !result.breaks_installed =>
+                {
+                    result
+                }
                 Ok(mut result) => {
                     if phase1_rebuild_if {
                         result.backtrack_restarts = result.backtrack_restarts.max(phase1_restarts);

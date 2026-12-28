@@ -325,6 +325,9 @@ pub struct GraphResult {
     /// keeps where it is for an installed consumer that cannot follow; the
     /// skip block adds the one action the user has (unmerge the consumer).
     pub pin_holds: Vec<(String, String)>,
+    /// The plan leaves an installed package without a dependency it had. Only
+    /// a walk without the required sets may say so; the next one mends it.
+    pub breaks_installed: bool,
     /// The installed packages (`cat/pkg-ver`) a depclean keeps that an unresolved
     /// blocker would leave unmet. The plan is refused by the block rows already;
     /// this only tells the older-owner retry that the block matters.

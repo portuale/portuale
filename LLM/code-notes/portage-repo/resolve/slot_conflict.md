@@ -93,3 +93,6 @@ Slot conflicts: records, merging and rendering.
 
 ## struct ParentUse
 #1454: pullers are filed with the atom as written (`b[foo=]`), for the display. Whoever judges the atom must read `flag?`/`flag=` with the parent's USE: the vdb USE for a kept installed parent, the planned USE for a merged one. `use_deps_satisfied` ignores conditional forms, so without this a conflict looked solved.
+
+## fn build_slot_conflict (#1457)
+`refile_singletons` is gone: the parents of a conflict are always filed again from the live pullers, so a parent that no longer matches is never listed as one that does. An instance's own `sub_slot` is used; the tree is read only when it is empty, because a version that exists only as a binary package has no ebuild to read (#1077).

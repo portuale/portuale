@@ -53,3 +53,6 @@ Handles a dependency with no version to merge: backtracking feedback and its uns
 
 ## fn record_installed_slot_collision (#1263, #1264)
 - Same owner exclusion as `existing_slot_unsatisfied`: the transition to an installed provider beside a merge-bound one is not forgiven when the atom comes from a merging binary parent, so the slot-conflict ABI probe sees the stale binary parent.
+
+## fn maybe_missing_dep_backtrack (#1457, waived atoms)
+An unmet build dependency of an installed package that is not rebuilt is waived. The atom is then dropped from `visited_atoms`: otherwise a package of the plan that really needs the same atom later is taken as answered, and the plan ends rc 0 without it.

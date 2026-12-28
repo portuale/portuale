@@ -21,3 +21,5 @@ The prediction that settles same-cp sibling atoms as `AlreadyInstalled` skips an
 ## minimize group and resolving root (backlog #1047)
 - The `_minimize_children` group holds only items of the popped item's own root, and a pin is keyed by owner, atom and root: a target-root pick (`New`) must not answer for a running-root atom that an installed package satisfies.
 
+## fn resolve_initial_outcome (#1457, locked merges)
+The complete walk may only use what the first walk merged or what is installed, and dropped any other dependency without a word. That is right for a package that stays (its unmet dependency is not new), but the walk may itself decide a rebuild the first walk did not have: `emerge -u @world` rebuilt a `:=` consumer without merging its missing `BDEPEND`. Now only the dependency of a package that is not merged is dropped.

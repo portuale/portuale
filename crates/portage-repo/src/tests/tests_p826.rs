@@ -150,12 +150,12 @@ fn p826_a_request_for_the_provider_never_disables_the_hold() {
     let root = root_with_virt(&world);
     let mut req = world_request(&root, &world);
     req.atoms.push("=dev-libs/p569prov-5.44".to_string());
-    let result = resolve(&req);
-    // The conflict is the hold working: nothing leaves p573virt-1 unmet.
-    assert!(
-        !result.slot_conflicts.is_empty(),
-        "the request cannot be met"
-    );
+    let refusal = active_resolver_for(SolverKind::Portage)
+        .resolve(&req)
+        .expect_err("the request cannot be met")
+        .to_string();
+    assert!(refusal.contains("=dev-libs/p569prov-5.44"), "{refusal}");
+    assert!(refusal.contains("Unmerge dev-libs/p573virt-1"), "{refusal}");
 }
 
 /// An out-of-walk consumer with a route is not held: its tree accepts 5.44.

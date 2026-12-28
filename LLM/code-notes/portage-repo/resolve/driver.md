@@ -104,3 +104,6 @@ The backtracking loop: one pass per node, settle or feed back.
 
 ## slot_conflict_handler_stops
 2026-12-28, #1192: a stop on a later try is the report too. Before, as in Portage (Q20), the loop broke and a final pass from the best run followed, without the USE change just found.
+
+## fn resolve_with_held_pins (#1457)
+Tries `follow = true`, then `follow = false`. A plan that already failed is returned as it is: it merges nothing, so it breaks nobody. With `follow` the plan is taken only when it costs no other update (`hold_is_clean`); without it any sound plan is taken, because consistency (property 1) comes before newness (property 3).

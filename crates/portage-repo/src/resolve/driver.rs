@@ -50,29 +50,95 @@ fn resolve_once(req: &ResolveRequest) -> Result<GraphResult, Error> {
     if let Some(progress) = &req.progress {
         progress.set_phase(Phase::Resolve);
     }
-    let result = resolve_and_co_upgrade(&ctx, req)?;
-    // An installed consumer outside the walk that cannot follow a provider
-    // move keeps it where it is: walk again with the consumer as a root.
-    if let Some(hold) = pin_hold_request(&ctx, req, &result)
-        && let Ok(ctx_held) = ResolveCtx::new(&hold.request)
-        && let Ok(held) = resolve_and_co_upgrade(&ctx_held, &hold.request)
-        && hold_is_clean(&result, &held, &hold.providers)
-    {
-        if let Some(message) = hold_refusal(req, &result, &held, &hold) {
-            return Err(Error::Detail(message));
-        }
-        let mut held = held;
-        held.pin_holds = hold.pins;
-        if shallow_update(req) {
-            drop_menu_rows(ctx.root, &mut held.skipped_updates);
-        }
-        return settle_removal_orphans(&ctx_held, held);
+    let mut result = resolve_and_co_upgrade(&ctx, req)?;
+    if let Some(held) = resolve_with_held_pins(&ctx, req, &result)? {
+        return Ok(held);
     }
-    let mut result = result;
+    result.breaks_installed = breaks_installed(&ctx, &result);
+    settle_plan(&ctx, req, result)
+}
+
+/// The last touches on a chosen plan: its notes, and the packages it unmerges.
+fn settle_plan(
+    ctx: &ResolveCtx<'_>,
+    req: &ResolveRequest,
+    mut result: GraphResult,
+) -> Result<GraphResult, Error> {
     if shallow_update(req) {
         drop_menu_rows(ctx.root, &mut result.skipped_updates);
     }
-    settle_removal_orphans(&ctx, result)
+    if !result_failed(&result) {
+        note_orphaned(ctx, &mut result);
+    }
+    settle_removal_orphans(ctx, result)
+}
+
+/// How often one more package is kept working before the search gives up.
+const PIN_HOLD_WALKS: usize = 8;
+
+/// Walks again when `result` breaks an installed package: first with those that
+/// have a version for it following the new provider, then with every such
+/// provider kept where it is. `None` when `result` breaks none.
+///
+/// # Errors
+/// When no plan was found that keeps them all working.
+fn resolve_with_held_pins(
+    ctx: &ResolveCtx<'_>,
+    req: &ResolveRequest,
+    result: &GraphResult,
+) -> Result<Option<GraphResult>, Error> {
+    let refused = result_failed(result);
+    for follow in [true, false] {
+        let Some(mut hold) = PinHold::new(ctx, req, result, follow) else {
+            return Ok(None);
+        };
+        for _ in 0..PIN_HOLD_WALKS {
+            let request = hold.request.clone();
+            let Ok(ctx_held) = ResolveCtx::new(&request) else {
+                break;
+            };
+            let Ok(held) = resolve_and_co_upgrade(&ctx_held, &request) else {
+                break;
+            };
+            let clean = hold_is_clean(result, &held, &hold.providers);
+            if result_failed(&held) {
+                if clean && !refused && hold.followers.is_empty() {
+                    return finish_held_plan(&ctx_held, req, result, held, hold).map(Some);
+                }
+                break;
+            }
+            // What was done for one package may break the next one.
+            if hold.extend(&ctx_held, &held, follow) {
+                continue;
+            }
+            // A follower must not cost another update; a hold may, as the last way out.
+            if clean || !follow {
+                return finish_held_plan(&ctx_held, req, result, held, hold).map(Some);
+            }
+            break;
+        }
+    }
+    match no_sound_plan(ctx, result) {
+        Some(message) if !refused => Err(Error::Detail(message)),
+        // What refuses the first plan is said already.
+        _ => Ok(None),
+    }
+}
+
+/// The plan of a held walk, or the refusal it stands for.
+fn finish_held_plan(
+    ctx: &ResolveCtx<'_>,
+    req: &ResolveRequest,
+    first: &GraphResult,
+    mut held: GraphResult,
+    hold: PinHold,
+) -> Result<GraphResult, Error> {
+    if let Some(message) = hold_refusal(req, first, &held, &hold) {
+        return Err(Error::Detail(message));
+    }
+    name_followed_providers(&mut held.entries, &hold.followers);
+    held.pin_holds = hold.pins;
+    settle_plan(ctx, req, held)
 }
 
 /// The end of a plan must be consistent: an installed package that a blocker
@@ -143,16 +209,7 @@ fn resolve_and_co_upgrade(
         again.slot_conflict_backtracking = ctx_again.slot_conflict_seen.get();
         // A holder is a root of the second walk only; name the upgrade it follows
         // as its parent so the plan says why it is there.
-        for entry in &mut again.entries {
-            for (holder, provider) in &followers {
-                if (&entry.category, &entry.package) == (&holder.0, &holder.1)
-                    && !entry.required_by.contains(provider)
-                {
-                    entry.required_by.push(provider.clone());
-                    entry.required_by.sort();
-                }
-            }
-        }
+        name_followed_providers(&mut again.entries, &followers);
         result = again;
     }
     // Name the holders that cannot follow, unless the skipped-update block
@@ -165,6 +222,20 @@ fn resolve_and_co_upgrade(
     });
     result.held_back_no_route = no_route;
     Ok(result)
+}
+
+/// Names the upgrade each follower follows as its parent.
+fn name_followed_providers(entries: &mut [GraphEntry], followers: &[Followers]) {
+    for entry in entries {
+        for (holder, provider) in followers {
+            if (&entry.category, &entry.package) == (&holder.0, &holder.1)
+                && !entry.required_by.contains(provider)
+            {
+                entry.required_by.push(provider.clone());
+                entry.required_by.sort();
+            }
+        }
+    }
 }
 
 fn backtrack_search(ctx: &ResolveCtx<'_>, req: &ResolveRequest) -> Result<GraphResult, Error> {
