@@ -197,17 +197,6 @@ pub(crate) fn graph_has_parent(args: GraphHasParentArgs<'_>) -> bool {
     })
 }
 
-/// The owner-side half of the "a digraph node with parents" test: whether the
-/// blocker owner is in the required-set closure. The set is cp-keyed, which
-/// is exact for this single-instance arm.
-// Portage: depgraph.py, _validate_blockers (step 4)
-pub(crate) fn owner_set_parent(
-    owner_key: &(String, String),
-    blocker_retry_closure: &HashSet<(String, String)>,
-) -> bool {
-    blocker_retry_closure.contains(owner_key)
-}
-
 /// The `GraphEntry` for an installed package a blocker removes: version is
 /// the removed installed version, `required_by` the ordering anchors.
 /// `deps` stays empty -- the removal has no dependency walk.
@@ -1073,8 +1062,17 @@ pub(crate) fn blocker_unsolvable(args: BlockerUnsolvableArgs<'_>) -> bool {
                 })
             })
         };
-        merge_bound_match
-            && (owner_has_parent || owner_set_parent(&pb.owner_key, blocker_retry_closure))
+        // A required-set member counts only while the run leaves it in the
+        // graph: what only a replaced package pulled in goes with it. An owner
+        // whose other slot merges stays by name.
+        let owner_in_sets = || {
+            blocker_retry_closure.contains(&pb.owner_key)
+                && (merge_slots.contains_key(&pb.owner_key)
+                    || live_closure_members(root, entries, blocker_retry_closure, roots)
+                        .1
+                        .contains(&pb.owner_key))
+        };
+        merge_bound_match && (owner_has_parent || owner_in_sets())
     }
 }
 

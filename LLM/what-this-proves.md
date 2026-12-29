@@ -1653,3 +1653,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
 
 **#1480 (2026-12-29).** `LLM/tools/gate.sh` exits 1 and names the failed steps when any step fails; checked with stub tools, each step failing alone.
+
+**#1478 (2026-12-29).** `test_1478_every_planner_unmerges_a_blocking_holder_the_plan_abandons`: on root `i850d` both solvers and `mrg --plan-world` take `p850tgt-2` and unmerge `p850inst-1`, and the health checker finds no new failure.

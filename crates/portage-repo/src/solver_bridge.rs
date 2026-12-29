@@ -153,6 +153,7 @@ pub(crate) use super::resolve_blockers_with_seeds;
 pub(crate) use super::resolved_dep_targets;
 pub(crate) use super::slot_operator_rebuild_entries;
 pub(crate) use super::split_cpv;
+pub(crate) use super::stays;
 pub(crate) use super::topological_merge_order;
 pub(crate) use super::tree_follow_atoms;
 pub(crate) use super::tree_route_atoms;

@@ -36,7 +36,7 @@ pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;
 pub(crate) use pin_hold::{
     PinHold, breaks_installed, costs_nothing, hold_is_clean, hold_refusal, no_sound_plan,
-    note_orphaned, unrebuildable,
+    note_orphaned, stays, unrebuildable,
 };
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{

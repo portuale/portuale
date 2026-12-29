@@ -1123,10 +1123,13 @@ pub(crate) fn has_installed_parent(
     let (slot, sub_slot) = super::read_vdb_slot(root, category, package, version);
     // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
     let candidate = format!("{category}/{package}-{version}:{slot}/{sub_slot}");
+    // A package the run replaces or removes parents nothing.
+    let entries: Vec<&GraphEntry> = scope.entries.iter().collect();
     super::all_installed_packages(root)
         .iter()
         .filter(|inst| {
             (inst.category.as_str(), inst.package.as_str()) != (category, package)
+                && super::stays(&entries, inst)
                 && scope.repo.expanded_contains(&inst.category, &inst.package)
                 && scope
                     .live

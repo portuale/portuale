@@ -301,7 +301,7 @@ impl<'a> InstalledCheck<'a> {
 }
 
 /// Whether no row of the plan replaces or removes this installed package.
-fn stays(entries: &[&GraphEntry], i: &InstalledPackage) -> bool {
+pub(crate) fn stays(entries: &[&GraphEntry], i: &InstalledPackage) -> bool {
     !entries.iter().any(|e| {
         (&e.category, &e.package) == (&i.category, &i.package)
             && match &e.outcome {
