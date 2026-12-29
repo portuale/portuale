@@ -22,7 +22,7 @@ a real installation that ends up worse (charter properties) after our update.
   (`portuale-agents-and-jobs`).
 - The run directories are under `/Portuale/<timestamp>/` and are visible from this
   container. Read them; never delete or rewrite one. Quote them as evidence by
-  full path (`/Portuale/<timestamp>/<file>`).
+  full path (`/Portuale/<timestamp>/<container>/<file>`).
 - The container itself is reachable with `ssh seed-desk` (root). Use it for a
   read-only probe, and `strace` is installed there. `/Portuale/bin/portuale` is
   the binary the run used. Its `/etc/portage` and `/var/lib/portage` are symlinks
@@ -30,22 +30,38 @@ a real installation that ends up worse (charter properties) after our update.
 
 ## What a run directory holds
 
+One run can test several containers. The run directory holds what is common,
+and each container has its own subdirectory, `<run>/<container>/` (for example
+`<run>/seed-desk/`):
+
+| At the run root | Meaning |
+|---|---|
+| `summary.md` | One outcome line per container. |
+| `run.log` | Timeline of the whole run. |
+| `repo-heads.txt` | The git HEAD of each repo (the Gentoo tree changes between runs); copied into each container directory. |
+
+Runs made before this layout have the files below directly in the run root.
+
+The files in `<run>/<container>/`:
+
 | File | Meaning |
 |---|---|
 | `report.md` | Outcome table (rc, seconds, zfs diff lines), repo HEADs, tail of each log. |
 | `analysis.md` | From `fsrun-analyze.py`: warning signals, packages added/removed, "only X removed" sections. Read this first. |
 | `fs-check-report.md` | Only if `fs-check.py` found something to investigate: deterministic checks plus an optional local-LLM verdict. |
-| `<pm>.plan/merge/depclean.emerge.log` | The three emerge steps per package manager (`portage.*`, `portuale.*`), with `.rc` and `.secs`. |
+| `<pm>.plan/merge/depclean.emerge.log` | The emerge steps per package manager (`portage.*`, `portuale.*`), with `.rc` and `.secs`. |
+| `<pm>.plan-tree`, `<pm>.depclean-plan` (`.emerge.log`) | `emerge -pt` of `@world` and `emerge -pv --depclean`, taken before any merge. |
+| `portuale.plan-json.json`, `portuale.plan-debug.emerge.log` | `--json` plan (`required_by` per entry) and `--debug` resolver trace. |
+| `portage.plan-only` | Marker: Portage only planned (`--portage-plan-only`), so it has no merge, diff or post-run state. |
 | `<pm>.diff`, `<pm>.diff.filtered`, `only-<pm>.txt` | `zfs diff` against `@pre`; the "only" files are paths one side changed alone. |
 | `state-pre`, `state-portage`, `state-portuale` | `installed.txt`, `world.txt`, `emerge-info.txt`, `repos_config.txt`, a `config+vdb-meta.tar.zst`. |
 | `<pm>.zfs.zst`, `<pm>.send-size` | The incremental stream of each run. |
-| `run.log`, `repo-heads.txt` | Timeline; the git HEAD of each repo (the Gentoo tree changes between runs). |
 
 ## Reading order
 
-1. `report.md` and `analysis.md`: return codes, seconds (a plan that is 10x
-   slower is a finding), `backtrack` counters, `!!!` lines, depclean
-   removed/required.
+1. `summary.md` at the root, then per container `report.md` and
+   `analysis.md`: return codes, seconds (a plan that is 10x slower is a
+   finding), `backtrack` counters, `!!!` lines, depclean removed/required.
 2. If `fs-check-report.md` exists, read what it flagged. The checker may explain
    a hard difference, never excuse one.
 3. The section **"only portuale removed (Portage kept them)"** is the dangerous
