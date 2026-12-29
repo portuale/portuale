@@ -1462,6 +1462,45 @@ fn depclean_kept_sees_a_no_revbump_rdepend_addition() {
 }
 
 #[test]
+fn depclean_parents_line_applies_the_parents_use_to_conditional_use_deps() {
+    let root = install_dev_libs_root("dc-parent-use", &[("child", ""), ("parent", "")]);
+    let parent = root.join("var/db/pkg/dev-libs/parent-1.0");
+    std::fs::write(parent.join("USE"), "on\n").unwrap();
+    // The ebuild's own string, as `--dynamic-deps` reads it.
+    std::fs::write(
+        parent.join("RDEPEND"),
+        "dev-libs/child[on?,off?,same=,dflt(-)?]\n",
+    )
+    .unwrap();
+
+    let seeds = [("dev-libs/parent".to_string(), "@selected".to_string())];
+    let result = depclean_cleanlist(DepcleanCleanlistArgs {
+        root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
+        world_seeds: &seeds,
+        system_atoms: &[],
+        profile_atoms: &[],
+        args: &[],
+        deselect: true,
+        lib_protected_providers: &[],
+        package_provided: &[],
+    });
+
+    let lines = &result
+        .kept_parents
+        .iter()
+        .find(|(p, _)| p.package == "child")
+        .unwrap()
+        .1;
+    assert_eq!(
+        lines,
+        &["dev-libs/parent-1.0 requires dev-libs/child[on,-same]".to_string()]
+    );
+}
+
+#[test]
 fn show_parents_line_does_not_depend_on_the_order_of_the_edges() {
     let edge = |atom: &str| ("dev-libs/app-1".to_string(), atom.to_string());
     let one = [edge("dev-libs/lib:="), edge("dev-libs/lib:0/1=")];

@@ -854,11 +854,14 @@ fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
                             .filter(|p| p.version != highest.version && slot_of(p) == slot),
                     );
                 }
+                // Listed as the parent's USE makes it; matching ignores use deps.
+                let shown = portage_dep::evaluate_atom_conditionals(atom_str, &use_flags)
+                    .unwrap_or_else(|| atom_str.clone());
                 for dep in needed {
                     parent_atoms
                         .entry(key(dep))
                         .or_default()
-                        .push((parent_cpv.clone(), atom_str.clone()));
+                        .push((parent_cpv.clone(), shown.clone()));
                     if reachable.insert(key(dep)) {
                         queue.push(dep.clone());
                     }
