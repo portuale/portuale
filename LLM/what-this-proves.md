@@ -1651,3 +1651,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1474 (2026-12-28).** `test_pubgrub_holds_the_provider_for_a_consumer_in_the_world`: `--solver=pubgrub` names the consumer it holds a provider for, once, and prints no note on roots where nothing is held.
 
 **#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
+
+**#1489 (2026-12-29).** `run_build_scheduler_keep_going_builds_dependents_the_installed_copy_serves`: with `--keep-going` and two jobs, a dependent that the installed copy serves is built after the upgrade it waited on fails.

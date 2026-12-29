@@ -1284,6 +1284,85 @@ fn run_build_scheduler_keep_going_does_not_drop_through_an_installed_row() {
 }
 
 #[test]
+fn run_build_scheduler_keep_going_builds_dependents_the_installed_copy_serves() {
+    // The upgrade of `schedbad` fails, so 0.9 stays installed. `schedok` waits
+    // on that row and accepts 0.9: it must build, not stay behind unnamed.
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+    let vdb = root.join("var/db/pkg/dev-libs/schedbad-0.9");
+    fs::create_dir_all(&vdb).unwrap();
+    for (name, value) in [
+        ("SLOT", "0"),
+        ("repository", "testrepo"),
+        ("USE", ""),
+        ("IUSE", ""),
+    ] {
+        fs::write(vdb.join(name), value).unwrap();
+    }
+
+    let mut bad = source_entry(
+        "schedbad",
+        PretendOutcome::Upgrade {
+            from: "0.9".into(),
+            to: "1.0".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "schedok".into())];
+    let mut served = source_entry(
+        "schedok",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    served.deps = vec![portage_repo::DepEdge {
+        atom: ">=dev-libs/schedbad-0.9".into(),
+        evaluated: ">=dev-libs/schedbad-0.9".into(),
+        category: "dev-libs".into(),
+        package: "schedbad".into(),
+        priority: portage_repo::DepPriority {
+            buildtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 0,
+        walk_chosen: false,
+    }];
+
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let _ = run_source_merge(RunSourceMergeArgs {
+        entries: &[bad, served],
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: true,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        jobs: 2,
+        load_average: None,
+        capture_log: false,
+        mode: StatusMode::for_tests(),
+    })
+    .expect_err("the failed schedbad must still fail the run");
+
+    assert!(
+        root.join("var/db/pkg/dev-libs/schedok-1.0/CONTENTS")
+            .is_file(),
+        "the installed schedbad-0.9 serves schedok, so it must still merge"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
+#[test]
 fn run_merge_loop_keep_going_restarts_the_progress_counter() {
     // bad <- top; `good` is independent. After `bad` fails and `top` is dropped,
     // `good` is the only package left: Portage prints `(1 of 1)`, not `(2 of 3)`.

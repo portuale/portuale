@@ -1847,6 +1847,30 @@ fn apply_pretend_failures(
     }
 }
 
+/// Whether row `i` need not wait on row `d` any more: `d` merged, or it failed
+/// or was dropped and the copy that stays installed is enough for `i`.
+fn wait_is_over(
+    ctx: &SchedulerContext<'_, '_>,
+    state: &SchedulerState,
+    i: usize,
+    d: usize,
+) -> bool {
+    if state.merged.contains(&d) {
+        return true;
+    }
+    if !state.gone.contains(&d) && !state.skip.contains(&d) {
+        return false;
+    }
+    let lost = &ctx.entries[d];
+    ctx.bridged.contains(&(i, d))
+        || met_by_installed_copy(
+            &ctx.entries[i],
+            &(lost.category.clone(), lost.package.clone()),
+            ctx.report.root,
+            &ctx.report.implicit_iuse,
+        )
+}
+
 /// Runs the dispatch and resume loop until no build remains.
 fn run_scheduler_loop(
     ctx: &SchedulerContext<'_, '_>,
@@ -1900,11 +1924,9 @@ fn run_scheduler_loop(
                                     && !state.skip.contains(&j)
                                     && !state.gone.contains(&j)
                             })
-                            && ctx.blocking[i].iter().all(|&d| {
-                                state.merged.contains(&d)
-                                    || (ctx.bridged.contains(&(i, d))
-                                        && (state.gone.contains(&d) || state.skip.contains(&d)))
-                            })
+                            && ctx.blocking[i]
+                                .iter()
+                                .all(|&d| wait_is_over(ctx, state, i, d))
                     });
                     let Some(idx) = next else { break };
                     state.started.insert(idx);
