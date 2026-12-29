@@ -1651,3 +1651,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1474 (2026-12-28).** `test_pubgrub_holds_the_provider_for_a_consumer_in_the_world`: `--solver=pubgrub` names the consumer it holds a provider for, once, and prints no note on roots where nothing is held.
 
 **#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
+
+**#1480 (2026-12-29).** `LLM/tools/gate.sh` exits 1 and names the failed steps when any step fails; checked with stub tools, each step failing alone.

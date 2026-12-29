@@ -37,6 +37,11 @@ if [ $rc -ne 0 ]; then
     exit 2
 fi
 
+# Every step runs even after a failure. Failed step names collect in $fail,
+# and the script exits 1 at the end if there are any.
+fail=
+step_ok() { [ "$2" -eq 0 ] || fail="$fail $1"; }
+
 # Doc checks (plan 02.493 Task 3): cheap, no cargo. ALLOW in doc_status_check.py
 # is shrink-only, so compare it with main's copy. Until the checker is merged
 # to main that file does not exist there: the comparison is then skipped.
@@ -46,22 +51,32 @@ if git show main:LLM/tools/doc_status_check.py >"$BASE_CHECK" 2>/dev/null; then
 else
     python3 LLM/tools/doc_status_check.py >"$OUT/doc_status.txt" 2>&1
 fi
-echo "doc-status rc=$?"; sed 's/^/  /' "$OUT/doc_status.txt" | grep -v ': OK$'
+rc=$?; echo "doc-status rc=$rc"; sed 's/^/  /' "$OUT/doc_status.txt" | grep -v ': OK$'
+step_ok doc_status "$rc"
 python3 LLM/tools/skills_check.py >"$OUT/skills.txt" 2>&1
-echo "skills rc=$?"; sed 's/^/  /' "$OUT/skills.txt" | grep -v ': OK$'
+rc=$?; echo "skills rc=$rc"; sed 's/^/  /' "$OUT/skills.txt" | grep -v ': OK$'
+step_ok skills "$rc"
 python3 LLM/tools/cut_registry_check.py >"$OUT/cut_registry.txt" 2>&1
-echo "cut-registry rc=$?"; sed 's/^/  /' "$OUT/cut_registry.txt" | grep -v ': OK$'
+rc=$?; echo "cut-registry rc=$rc"; sed 's/^/  /' "$OUT/cut_registry.txt" | grep -v ': OK$'
+step_ok cut_registry "$rc"
 # Pairing / merge-path gate evidence (plan 02.493 Task 4).
 sh LLM/tools/pair_check.sh >"$OUT/pair_check.txt" 2>&1
-echo "pair-check rc=$?"; sed 's/^/  /' "$OUT/pair_check.txt" | grep -v ': OK$'
+rc=$?; echo "pair-check rc=$rc"; sed 's/^/  /' "$OUT/pair_check.txt" | grep -v ': OK$'
+step_ok pair_check "$rc"
 
-cargo fmt --check >"$OUT/fmt.txt" 2>&1; echo "fmt rc=$?"
+cargo fmt --check >"$OUT/fmt.txt" 2>&1; rc=$?; echo "fmt rc=$rc"
+step_ok fmt "$rc"
 cargo clippy --release --all-targets >"$OUT/clippy.txt" 2>&1
-echo "clippy rc=$? warnings=$(grep -c '^warning' "$OUT/clippy.txt")"
+rc=$?; warnings=$(grep -c '^warning' "$OUT/clippy.txt")
+echo "clippy rc=$rc warnings=$warnings"
+# Zero warnings is the project rule, so a warning fails the clippy step too.
+if [ "$rc" -ne 0 ] || [ "$warnings" -ne 0 ]; then fail="$fail clippy"; fi
 # Unit tests in crates/portuale exec target/release/portuale, which
 # `cargo test` does not build: build it first, or they run a stale binary.
-cargo build --release >"$OUT/build.txt" 2>&1; echo "build rc=$?"
-cargo test --release --no-fail-fast >"$OUT/test.txt" 2>&1; echo "test rc=$?"
+cargo build --release >"$OUT/build.txt" 2>&1; rc=$?; echo "build rc=$rc"
+step_ok build "$rc"
+cargo test --release --no-fail-fast >"$OUT/test.txt" 2>&1; rc=$?; echo "test rc=$rc"
+step_ok test "$rc"
 grep -E '^test result' "$OUT/test.txt" |
     awk '{p+=$4; f+=$6} END {print "  passed", p, "failed", f, "in", NR, "suites"}'
 grep -E '^test .* \.\.\. FAILED$' "$OUT/test.txt" | sed 's/^/  /'
@@ -70,7 +85,13 @@ git -C ../pmtest checkout -- fixtures/
 git -C ../pmtest clean -fdq fixtures/
 JOBS=16 ../pmtest/scripts/pytest-parallel.sh -rfE --basetemp="$OUT/pytest" \
     >"$OUT/contract.txt" 2>&1
-echo "contract rc=$?"
+rc=$?; echo "contract rc=$rc"
+step_ok contract "$rc"
 tail -1 "$OUT/contract.txt" | sed 's/^/  /'
 grep -E '^(FAILED|ERROR) ' "$OUT/contract.txt" | sed 's/^/  /'
 echo "logs: $OUT"
+if [ -n "$fail" ]; then
+    echo "gate: failed steps:$fail"
+    exit 1
+fi
+exit 0
