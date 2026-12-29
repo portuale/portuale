@@ -2537,7 +2537,12 @@ fn forward_runtime_waits_are_cut_only_inside_a_ring() {
     let c = new("ringc");
     let entries = vec![a, b, c];
     let mut blocking = vec![HashSet::from([1, 2]), HashSet::from([0]), HashSet::new()];
-    cut_forward_runtime_in_rings(&entries, &mut blocking);
+    cut_forward_runtime_in_rings(
+        &entries,
+        &mut blocking,
+        Path::new("/nonexistent"),
+        &HashSet::new(),
+    );
     assert_eq!(blocking[0], HashSet::from([2]), "only the ring wait is cut");
     assert_eq!(blocking[1], HashSet::from([0]), "the build wait stays");
 }
@@ -2575,7 +2580,71 @@ fn forward_build_wait_on_an_installed_row_is_cut_in_a_ring() {
     cc.deps = vec![edge("ringlibc")];
     let entries = vec![libc, cc];
     let mut blocking = vec![HashSet::from([1]), HashSet::from([0])];
-    cut_forward_runtime_in_rings(&entries, &mut blocking);
+    cut_forward_runtime_in_rings(
+        &entries,
+        &mut blocking,
+        Path::new("/nonexistent"),
+        &HashSet::new(),
+    );
+    assert!(blocking[0].is_empty(), "the earlier row no longer waits");
+    assert_eq!(blocking[1], HashSet::from([0]), "the later row still waits");
+}
+
+/// The later row is a new slot of a compiler that is already installed in
+/// another slot: the installed copy meets the atom, so the ring wait is cut.
+/// Without an installed copy that meets it the wait stays.
+#[test]
+fn forward_build_wait_on_a_new_slot_is_cut_when_an_installed_slot_meets_it() {
+    let edge = |package: &str| portage_repo::DepEdge {
+        atom: format!(">=dev-libs/{package}-1"),
+        evaluated: format!(">=dev-libs/{package}-1"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 4,
+        walk_chosen: false,
+    };
+    let mut libc = source_entry(
+        "ringlibc",
+        PretendOutcome::Upgrade {
+            from: "1".into(),
+            to: "2".into(),
+        },
+    );
+    libc.deps = vec![edge("ringcc")];
+    let mut cc = source_entry(
+        "ringcc",
+        PretendOutcome::New {
+            version: "16".into(),
+        },
+    );
+    cc.deps = vec![edge("ringlibc")];
+    let entries = vec![libc, cc];
+    let cut = |root: &Path| {
+        let mut blocking = vec![HashSet::from([1]), HashSet::from([0])];
+        cut_forward_runtime_in_rings(&entries, &mut blocking, root, &HashSet::new());
+        blocking
+    };
+
+    let root = tempdir();
+    assert_eq!(cut(&root)[0], HashSet::from([1]), "nothing installed yet");
+
+    let vdb = root.join("var/db/pkg/dev-libs/ringcc-15");
+    fs::create_dir_all(&vdb).unwrap();
+    for (name, value) in [
+        ("SLOT", "15"),
+        ("repository", "testrepo"),
+        ("USE", ""),
+        ("IUSE", ""),
+    ] {
+        fs::write(vdb.join(name), value).unwrap();
+    }
+    let blocking = cut(&root);
     assert!(blocking[0].is_empty(), "the earlier row no longer waits");
     assert_eq!(blocking[1], HashSet::from([0]), "the later row still waits");
 }

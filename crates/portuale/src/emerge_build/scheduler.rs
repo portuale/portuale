@@ -1269,12 +1269,14 @@ fn sorted_adjacency(blocking: &[HashSet<usize>]) -> Vec<Vec<usize>> {
 }
 
 /// Drops the runtime-only waits on later rows that still close a ring once the
-/// post-merge waits are gone, then the waits on a later installed row that a
-/// ring still holds; a wait outside every ring stays.
+/// post-merge waits are gone, then the waits on a later row that an installed
+/// copy meets and a ring still holds; a wait outside every ring stays.
 // Portage: depgraph.py, _serialize_tasks (cycle break, ignore_medium)
 pub(crate) fn cut_forward_runtime_in_rings(
     entries: &[GraphEntry],
     blocking: &mut [HashSet<usize>],
+    root: &Path,
+    implicit_iuse: &HashSet<String>,
 ) {
     let adj = sorted_adjacency(blocking);
     let ring = portage_repo::strongly_connected_components(&adj);
@@ -1282,25 +1284,40 @@ pub(crate) fn cut_forward_runtime_in_rings(
     for &i in &ringed {
         blocking[i].retain(|&d| !(ring[i] == ring[d] && forward_runtime(entries, i, d)));
     }
-    // A ring that is left: a build dependency on a later row that is already
-    // installed is met by the installed copy, and the merge order put `i` first.
+    // A ring that is left: a build dependency on a later row is met by an
+    // installed copy, and the merge order put `i` first.
     let adj = sorted_adjacency(blocking);
     let ring = portage_repo::strongly_connected_components(&adj);
     for &i in &cyclic_nodes(&adj) {
-        blocking[i].retain(|&d| !(ring[i] == ring[d] && forward_met_by_installed(entries, i, d)));
+        blocking[i].retain(|&d| {
+            !(ring[i] == ring[d] && forward_met_by_installed(entries, i, d, root, implicit_iuse))
+        });
     }
 }
 
-/// Whether row `i` names a later row `d` that is an installed package being
-/// upgraded or rebuilt: the edge is satisfied before `d` merges.
+/// Whether row `i` names a later row `d` and an installed copy stands in for
+/// it: `d` upgrades or rebuilds an installed package, or `d` is new (a new
+/// slot) and another installed version meets every atom `i` has on it.
 // Portage: depgraph.py, _serialize_tasks (ignore_medium, satisfied edges)
-fn forward_met_by_installed(entries: &[GraphEntry], i: usize, d: usize) -> bool {
-    d > i
-        && !matches!(entries[d].outcome, PretendOutcome::New { .. })
-        && entries[i]
-            .deps
-            .iter()
-            .any(|e| e.category == entries[d].category && e.package == entries[d].package)
+fn forward_met_by_installed(
+    entries: &[GraphEntry],
+    i: usize,
+    d: usize,
+    root: &Path,
+    implicit_iuse: &HashSet<String>,
+) -> bool {
+    let dep = &entries[d];
+    if d <= i {
+        return false;
+    }
+    if matches!(dep.outcome, PretendOutcome::New { .. }) {
+        let cp = (dep.category.clone(), dep.package.clone());
+        return met_by_installed_copy(&entries[i], &cp, root, implicit_iuse);
+    }
+    entries[i]
+        .deps
+        .iter()
+        .any(|e| e.category == dep.category && e.package == dep.package)
 }
 
 /// Whether every recorded edge of row `i` on row `d` is runtime-only and `d`
@@ -1458,7 +1475,8 @@ pub(crate) fn run_build_scheduler(
     }
 
     let stage_build = std::env::var_os(STAGE_BUILD).is_some_and(|v| v == "1");
-    let graph = scheduler_graph(entries, &cp_to_indices, root, stage_build);
+    let implicit_iuse = profile_implicit_iuse(options);
+    let graph = scheduler_graph(entries, &cp_to_indices, root, &implicit_iuse, stage_build);
     if stage_build {
         let name = |n: usize| format!("{}/{}", entries[n].category, entries[n].package);
         for (i, b) in graph.blocking.iter().enumerate() {
@@ -1549,7 +1567,7 @@ pub(crate) fn run_build_scheduler(
         quiet: options.quiet,
         background: display.mode.background,
         quiet_fail: options.quiet_fail,
-        implicit_iuse: profile_implicit_iuse(options),
+        implicit_iuse,
     };
     let ctx = SchedulerContext {
         entries,
@@ -1659,6 +1677,7 @@ fn scheduler_graph(
     entries: &[GraphEntry],
     cp_to_indices: &HashMap<(String, String), Vec<usize>>,
     root: &Path,
+    implicit_iuse: &HashSet<String>,
     stage_build: bool,
 ) -> SchedulerGraph {
     let mut deps = wait_edges(entries, cp_to_indices);
@@ -1692,7 +1711,7 @@ fn scheduler_graph(
         .collect();
     let cyclic = cyclic_nodes(&adj);
     let mut blocking = blocking_deps(entries, &deps, &cyclic);
-    cut_forward_runtime_in_rings(entries, &mut blocking);
+    cut_forward_runtime_in_rings(entries, &mut blocking, root, implicit_iuse);
     SchedulerGraph {
         deps,
         bridged,
