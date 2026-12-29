@@ -4,6 +4,9 @@
 # summary: fmt/clippy status, cargo test totals + failing names, contract
 # suite tail + failing names. Never run it while a bed run is active.
 set -u
+# Set to 1 by note() when a step fails; the gate exits non-zero then.
+fail=0
+note() { [ "$1" -eq 0 ] || fail=1; }
 # Never read the caller's stdin: a test that reads a non-terminal stdin (genlop -p)
 # blocks for ever on the open pipe a background launcher passes down.
 exec </dev/null
@@ -46,22 +49,22 @@ if git show main:LLM/tools/doc_status_check.py >"$BASE_CHECK" 2>/dev/null; then
 else
     python3 LLM/tools/doc_status_check.py >"$OUT/doc_status.txt" 2>&1
 fi
-echo "doc-status rc=$?"; sed 's/^/  /' "$OUT/doc_status.txt" | grep -v ': OK$'
+rc=$?; echo "doc-status rc=$rc"; sed 's/^/  /' "$OUT/doc_status.txt" | grep -v ': OK$'; note "$rc"
 python3 LLM/tools/skills_check.py >"$OUT/skills.txt" 2>&1
-echo "skills rc=$?"; sed 's/^/  /' "$OUT/skills.txt" | grep -v ': OK$'
+rc=$?; echo "skills rc=$rc"; sed 's/^/  /' "$OUT/skills.txt" | grep -v ': OK$'; note "$rc"
 python3 LLM/tools/cut_registry_check.py >"$OUT/cut_registry.txt" 2>&1
-echo "cut-registry rc=$?"; sed 's/^/  /' "$OUT/cut_registry.txt" | grep -v ': OK$'
+rc=$?; echo "cut-registry rc=$rc"; sed 's/^/  /' "$OUT/cut_registry.txt" | grep -v ': OK$'; note "$rc"
 # Pairing / merge-path gate evidence (plan 02.493 Task 4).
 sh LLM/tools/pair_check.sh >"$OUT/pair_check.txt" 2>&1
-echo "pair-check rc=$?"; sed 's/^/  /' "$OUT/pair_check.txt" | grep -v ': OK$'
+rc=$?; echo "pair-check rc=$rc"; sed 's/^/  /' "$OUT/pair_check.txt" | grep -v ': OK$'; note "$rc"
 
-cargo fmt --check >"$OUT/fmt.txt" 2>&1; echo "fmt rc=$?"
-cargo clippy --release --all-targets >"$OUT/clippy.txt" 2>&1
-echo "clippy rc=$? warnings=$(grep -c '^warning' "$OUT/clippy.txt")"
+cargo fmt --check >"$OUT/fmt.txt" 2>&1; rc=$?; echo "fmt rc=$rc"; note "$rc"
+cargo clippy --release --all-targets >"$OUT/clippy.txt" 2>&1; rc=$?
+echo "clippy rc=$rc warnings=$(grep -c '^warning' "$OUT/clippy.txt")"; note "$rc"
 # Unit tests in crates/portuale exec target/release/portuale, which
 # `cargo test` does not build: build it first, or they run a stale binary.
-cargo build --release >"$OUT/build.txt" 2>&1; echo "build rc=$?"
-cargo test --release --no-fail-fast >"$OUT/test.txt" 2>&1; echo "test rc=$?"
+cargo build --release >"$OUT/build.txt" 2>&1; rc=$?; echo "build rc=$rc"; note "$rc"
+cargo test --release --no-fail-fast >"$OUT/test.txt" 2>&1; rc=$?; echo "test rc=$rc"; note "$rc"
 grep -E '^test result' "$OUT/test.txt" |
     awk '{p+=$4; f+=$6} END {print "  passed", p, "failed", f, "in", NR, "suites"}'
 grep -E '^test .* \.\.\. FAILED$' "$OUT/test.txt" | sed 's/^/  /'
@@ -70,7 +73,12 @@ git -C ../pmtest checkout -- fixtures/
 git -C ../pmtest clean -fdq fixtures/
 JOBS=16 ../pmtest/scripts/pytest-parallel.sh -rfE --basetemp="$OUT/pytest" \
     >"$OUT/contract.txt" 2>&1
-echo "contract rc=$?"
+rc=$?; echo "contract rc=$rc"; note "$rc"
 tail -1 "$OUT/contract.txt" | sed 's/^/  /'
 grep -E '^(FAILED|ERROR) ' "$OUT/contract.txt" | sed 's/^/  /'
 echo "logs: $OUT"
+if [ "$fail" -ne 0 ]; then
+    echo "gate: FAILED, at least one step above exited non-zero"
+    exit 1
+fi
+echo "gate: all steps passed"

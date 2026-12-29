@@ -1615,17 +1615,23 @@ pub(crate) fn run_build_scheduler(
     // dropped with a notice.
     // Portage: Scheduler.py, _merge (resume loop), _calc_resume_list
     report_dropped_dependents(&ctx, &mut state);
-    if !stuck.is_empty() && state.skip.is_empty() && !state.ledger.has_failures() {
-        // `finish` only reports recorded failures; this is none, so say it here.
+    // Without `--keep-going` the first failure halts the pass, so what it left
+    // unstarted is not stuck: only a keep-going run reaches the end of its list.
+    let halted_by_failure = !ctx.keep_going && state.ledger.has_failures();
+    if !stuck.is_empty() && !halted_by_failure {
         let message = format!(
             "emerge: the merge list cannot proceed:\n{}",
             stuck.join("\n")
         );
         eprintln!("{message}");
-        return Err(MergePassError {
-            message,
-            report: state.pass_report,
-        });
+        // `finish` below prints the failure summary and returns the error
+        // when there are failures; with none, the stuck list is the error.
+        if !state.ledger.has_failures() {
+            return Err(MergePassError {
+                message,
+                report: state.pass_report,
+            });
+        }
     }
     let first = (!state.unreported.is_empty()).then(|| state.unreported.join("\n"));
     let result = match state.ledger.finish(&ctx.report, ctx.keep_going, first) {
