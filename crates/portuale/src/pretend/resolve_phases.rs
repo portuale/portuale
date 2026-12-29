@@ -530,6 +530,7 @@ type Phase1Missed = (
     Vec<portage_repo::SkippedUpdate>,
     Vec<portage_repo::SkippedMissingDep>,
     Vec<portage_repo::SkippedMissingDepFull>,
+    Vec<portage_repo::HeldBackNoRoute>,
 );
 
 /// What the two-phase resolve produced before the final repaint.
@@ -670,6 +671,7 @@ fn run_resolve_passes(ctx: &ResolvePhasesCtx<'_>) -> Result<ResolvePassesOutcome
                 result.skipped_updates.clone(),
                 result.skipped_missing_deps.clone(),
                 result.skipped_missing_dep_full.clone(),
+                result.held_back_no_route.clone(),
             )
         });
         let want_complete =
@@ -839,7 +841,7 @@ fn carry_phase1_missed(
     phase1_missed: Option<Phase1Missed>,
     phase1_restarts: u64,
 ) {
-    if let Some((updates, missing, missing_full)) = phase1_missed {
+    if let Some((updates, missing, missing_full, held)) = phase1_missed {
         result.backtrack_restarts = result.backtrack_restarts.max(phase1_restarts);
         if result.skipped_updates.is_empty() {
             result.skipped_updates = updates;
@@ -849,6 +851,9 @@ fn carry_phase1_missed(
         }
         if result.skipped_missing_dep_full.is_empty() {
             result.skipped_missing_dep_full = missing_full;
+        }
+        if result.held_back_no_route.is_empty() {
+            result.held_back_no_route = held;
         }
     }
 }

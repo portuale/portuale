@@ -93,6 +93,8 @@ pub struct SkippedMissingDep {
     pub category: String,
     pub package: String,
     pub slot: String,
+    /// The dependency atom of the missed version that could not be met.
+    pub atom: String,
 }
 
 /// One update for the full per-update form: a masked higher version whose

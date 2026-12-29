@@ -128,6 +128,7 @@ fn settle_plan(
     }
     if !result_failed(&result) {
         note_orphaned(ctx, &mut result);
+        note_held_requirements(ctx, &mut result);
         if let Some(message) = unsound_plan(ctx, &result) {
             return Err(Error::Detail(message));
         }

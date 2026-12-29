@@ -118,6 +118,7 @@ fn p563_pull_heals_with_skip_block_and_backtrack_notice() {
             category: "dev-libs".to_string(),
             package: "p563pull".to_string(),
             slot: "0".to_string(),
+            atom: "=dev-libs/p563prov-5.44*".to_string(),
         }],
         "the `triggered by backtracking` notice names the puller slot"
     );
