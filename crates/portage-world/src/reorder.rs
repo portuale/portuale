@@ -57,6 +57,16 @@ impl SlotSet {
             .map(|(c, _, _)| c)
     }
 
+    /// The newest visible version of the slot.
+    #[must_use]
+    pub(crate) fn newest_visible(&self) -> Option<&Candidate> {
+        self.versions
+            .iter()
+            .filter(|(_, visible, _)| *visible)
+            .max_by(|a, b| crate::rank(&a.0, a.1, &b.0, b.1))
+            .map(|(c, _, _)| c)
+    }
+
     /// The newest visible version the plan leaves out, and the atoms aimed
     /// at this slot that it does not meet, each with who asked for it.
     #[must_use]

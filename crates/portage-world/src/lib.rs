@@ -590,9 +590,12 @@ pub struct World {
     /// The consumers of `refused` that a depclean removes (`cat/pkg`): they
     /// hold nothing back.
     pub abandoned: BTreeSet<String>,
-    /// The consumers outside the walk that the plan keeps as they are, whose
-    /// recorded pins hold a provider where it is ([`Hold`]).
+    /// The consumers the plan keeps as they are whose pins hold a provider
+    /// where it is ([`Hold`]).
     pub holds: Vec<Hold>,
+    /// `(slot, consumer)`: a consumer the walk keeps as installed that keeps
+    /// the slot below its newest version.
+    pub(crate) stuck: BTreeSet<(String, String)>,
     /// The holds the last judgement could take ([`analyse`] tries each).
     pub(crate) holdable: Vec<Hold>,
     /// The holds no plan can keep: a package the plan must install has no
@@ -634,8 +637,8 @@ impl World {
     }
 
     /// The slots a plan keeps below their newest visible version because a
-    /// consumer outside the walk of `@world` needs it so, one the plan
-    /// rebuilds or one it keeps ([`Hold`]):
+    /// consumer needs it so: one outside the walk of `@world` that the plan
+    /// rebuilds, or one it keeps as installed:
     /// `(slot, chosen, newest, atoms that rule the newest out, those consumers)`.
     #[must_use]
     pub fn held_by_rebuilds(&self) -> Vec<HeldByRebuild> {
@@ -651,7 +654,6 @@ impl World {
                 is_by && !self.walked.contains(node)
             })
         };
-        let kept = |by: &str| self.holds.iter().any(|h| h.consumer == by);
         let named = |atoms: &[&reorder::Asked], pick: &dyn Fn(&str) -> bool| {
             let mut found: Vec<String> = atoms
                 .iter()
@@ -666,7 +668,11 @@ impl World {
             .filter_map(|slot| {
                 let (newest, atoms) = slot.held_back()?;
                 let consumers = named(&atoms, &seeded);
-                let kept = named(&atoms, &kept);
+                let node = slot.node();
+                let kept = named(&atoms, &|by| {
+                    self.holds.iter().any(|h| h.consumer == by)
+                        || (!seeded(by) && self.stuck.contains(&(node.clone(), by.to_string())))
+                });
                 (!consumers.is_empty() || !kept.is_empty()).then(|| HeldByRebuild {
                     slot: slot.node(),
                     chosen: slot.chosen().map(|c| c.version.clone()).unwrap_or_default(),
@@ -677,6 +683,78 @@ impl World {
                 })
             })
             .collect()
+    }
+
+    /// Whether the plan leaves the installed package `cpv` as it is: it is
+    /// the version the walk chose in its slot, and not built again.
+    fn keeps(&self, cpv: &str) -> bool {
+        self.slots.iter().any(|s| {
+            s.installed.as_deref().is_some_and(|have| {
+                s.chosen().is_some_and(|c| c.version == have)
+                    && !self.rebuilds.contains(&s.node())
+                    && cpv
+                        .strip_prefix(s.cp.as_str())
+                        .and_then(|v| v.strip_prefix('-'))
+                        == Some(have)
+            })
+        })
+    }
+
+    /// The holds that packages the walk keeps as installed put on a provider
+    /// no version of which satisfies everybody: each asks for the installed
+    /// version, and only packages the plan can move ask for another.
+    fn walked_holds(&self, follows: &dyn Fn(&str, &SlotSet) -> bool) -> Vec<Hold> {
+        let mut holds: BTreeMap<String, Hold> = BTreeMap::new();
+        for slot in self.invalid() {
+            let Some(have) = slot.installed.as_deref() else {
+                continue;
+            };
+            let held = format!("{}-{have}:{}", slot.cp, slot.slot);
+            let meets = |atom: &str| {
+                let base = portage_dep::without_use(atom);
+                let base = base.split("::").next().unwrap_or(base);
+                portage_dep::match_from_list(base, &[held.as_str()]).is_some_and(|m| !m.is_empty())
+            };
+            let (met, unmet): (Vec<_>, Vec<_>) = slot.atoms.iter().partition(|(a, _)| meets(a));
+            if unmet.iter().any(|(_, by)| by.iter().any(|b| self.keeps(b))) {
+                continue;
+            }
+            let provider = split_cp(&slot.cp);
+            for (atom, by) in met {
+                for consumer in by.iter().filter(|b| self.keeps(b) && !follows(b, slot)) {
+                    let hold = holds.entry(consumer.clone()).or_insert_with(|| Hold {
+                        consumer: consumer.clone(),
+                        atoms: Vec::new(),
+                        providers: Vec::new(),
+                    });
+                    hold.atoms.push(atom.clone());
+                    if !hold.providers.contains(&provider) {
+                        hold.providers.push(provider.clone());
+                    }
+                }
+            }
+        }
+        holds.into_values().collect()
+    }
+
+    /// The kept consumers of each held slot that no visible version of
+    /// theirs can take to its newest version.
+    fn stuck_consumers(
+        &self,
+        follows: &dyn Fn(&str, &SlotSet) -> bool,
+    ) -> BTreeSet<(String, String)> {
+        let mut stuck = BTreeSet::new();
+        for slot in self.slots.iter().filter(|s| s.installed.is_some()) {
+            let Some((_, atoms)) = slot.held_back() else {
+                continue;
+            };
+            for consumer in atoms.iter().flat_map(|(_, by)| by) {
+                if self.keeps(consumer) && !follows(consumer, slot) {
+                    stuck.insert((slot.node(), consumer.clone()));
+                }
+            }
+        }
+        stuck
     }
 
     /// Slots no visible version satisfies the requesters of.
@@ -739,14 +817,38 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
     };
     let mut refusals: Vec<HoldRefusal> = Vec::new();
     let mut world = analyse_with(opts, ctx, &pins)?;
+    // Whether some visible version of `consumer` lives with the newest
+    // version of `slot`.
+    let follows = |consumer: &str, slot: &SlotSet| {
+        let (Some((category, package, version)), Some(newest)) =
+            (portage_repo::split_cpv(consumer), slot.newest_visible())
+        else {
+            return false;
+        };
+        portage_repo::holder_follows(portage_repo::HolderFollowArgs {
+            repos: &repos,
+            config_root: &opts.config_root,
+            config: &config,
+            root: &opts.root,
+            holder: &(category, package, version),
+            provider: &split_cp(&slot.cp),
+            // match-str-ok: partial form (no ::repo) built from the newest candidate's fields
+            new_provider: &format!(
+                "{}-{}:{}/{}",
+                slot.cp, newest.version, slot.slot, newest.sub_slot
+            ),
+            with_bdeps: opts.with_bdeps,
+        })
+    };
     // A consumer no version of which can follow the upgrade keeps the provider
     // where it is. A package the plan installs that needs the new provider
     // moves to an older version, or the plan is refused.
     while let Some(next) = world
         .holdable
         .iter()
-        .find(|h| !pins.holds.iter().any(|k| k.consumer == h.consumer))
         .cloned()
+        .chain(world.walked_holds(&follows))
+        .find(|h| !pins.holds.iter().any(|k| k.consumer == h.consumer))
     {
         pins.holds.push(next.clone());
         world = analyse_with(opts, ctx, &pins)?;
@@ -773,6 +875,7 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
             break;
         }
     }
+    world.stuck = world.stuck_consumers(&follows);
     world.holds = pins.holds;
     world.hold_refusals = refusals;
     Ok(world)
@@ -1085,6 +1188,7 @@ fn walk(
         refused: Vec::new(),
         abandoned: BTreeSet::new(),
         holds: Vec::new(),
+        stuck: BTreeSet::new(),
         holdable: Vec::new(),
         hold_refusals: Vec::new(),
         planned_use,
