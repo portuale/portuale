@@ -61,3 +61,7 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 ## fn refusal_text (#847, #852)
 - #852: takes the consumers as a slice: one consumer keeps the old text byte for byte (`hold_message` is unchanged); several are listed one per line with the provider and the action once.
 - The one frame of a refusal that leaves an installed consumer unmet; `hold_message` calls it with "no visible version of X works with it" (output unchanged byte for byte) and `blocker_refusal` (`removal_orphans.rs`) with "B blocks it, which a depclean would keep".
+
+## fn note_held_requirements
+
+- 2026-12-29: under `-u` without `--deep` installed packages are not walked. A world update that needs a newer provider was only listed as "skipped due to unsatisfied dependencies" (`skipped_missing_deps`), with nothing on the provider or on the consumer keeping it (charter property 1). The provider comes from the missed atom; holders are installed packages a depclean keeps whose record accepts the installed version and not the wanted one; `holder_routes` builds the same note pubgrub prints. It runs after the plan is chosen and adds no request. A provider already named by a skip row is left alone. The CLI carries the note into the complete-graph second walk, which reports no missed updates of its own.

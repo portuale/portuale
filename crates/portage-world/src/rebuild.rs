@@ -308,6 +308,8 @@ struct Scan<'a> {
     root: &'a std::path::Path,
     /// What a depclean keeps at the end of the plan, read when first asked.
     kept: OnceCell<HashSet<String>>,
+    /// `cat/pkg` of each installed version the plan replaces.
+    replaced: HashSet<String>,
 }
 
 /// The refusal of `atom` for the kept `installed` consumer.
@@ -468,6 +470,57 @@ impl Scan<'_> {
         hits
     }
 
+    /// Whether any token of `texts` names a package whose installed version
+    /// the plan replaces: a cheap filter before the texts are reduced.
+    fn names_replaced(&self, texts: &[String]) -> bool {
+        texts
+            .iter()
+            .flat_map(|t| t.split_whitespace())
+            .filter_map(|tok| portage_repo::parse_dep_atom(tok, "rebuild_replaced"))
+            .any(|a| {
+                self.replaced
+                    .contains(&format!("{}/{}", a.category, a.package))
+            })
+    }
+
+    /// The recorded pins the plan breaks: the atom matches the installed
+    /// version of a slot the plan changes and no version of the package left
+    /// at the end of the plan.
+    fn lost_pins(
+        &self,
+        installed: &portage_repo::InstalledPackage,
+        reduced: &[String],
+    ) -> Vec<HoldBack> {
+        let mut hits = self.held_back(installed, reduced);
+        hits.retain(|hit| {
+            let atom = hit.refusal.atom.as_str();
+            let bare = portage_dep::without_use(atom);
+            let bare = bare.split("::").next().unwrap_or(bare);
+            let cp = format!("{}/{}", hit.provider.0, hit.provider.1);
+            let matches_old = |s: &crate::SlotSet| {
+                s.installed.as_deref().is_some_and(|have| {
+                    let old = format!("{cp}-{have}:{}", s.slot);
+                    portage_dep::match_from_list(bare, &[old.as_str()])
+                        .is_some_and(|m| !m.is_empty())
+                })
+            };
+            let slots = || self.world.slots.iter().filter(|s| s.cp == cp);
+            slots().any(|s| s.change().is_some() && matches_old(s))
+                && !slots().any(|s| match s.change() {
+                    Some(_) => s.chosen().is_some_and(|next| {
+                        self.memos.atom_matches(
+                            atom,
+                            next,
+                            (&hit.provider.0, &hit.provider.1),
+                            self.config,
+                        )
+                    }),
+                    None => matches_old(s),
+                })
+        });
+        hits
+    }
+
     /// The hold for a consumer outside the walk whose recorded pins the plan
     /// would break, when no visible version of it can follow every provider.
     fn hold_of(
@@ -535,7 +588,13 @@ impl Scan<'_> {
             })
             .collect();
         let raw = self.stale_atoms(&texts);
-        if raw.is_empty() {
+        let runtime: Vec<String> = keys
+            .iter()
+            .zip(&texts)
+            .filter(|(key, _)| OUTSIDE_WALK_KEYS.contains(key))
+            .map(|(_, text)| text.clone())
+            .collect();
+        if raw.is_empty() && !self.names_replaced(&runtime) {
             return Ok(false);
         }
         // A text that does not reduce gives its raw stale atoms and no
@@ -561,7 +620,19 @@ impl Scan<'_> {
                     )
             })
             .collect();
-        let Some(first) = stale.first() else {
+        let lost = {
+            let atoms: Vec<String> = runtime
+                .iter()
+                .filter_map(|t| reduced_recorded_atoms(t, &use_flags, self.memos, self.config))
+                .flatten()
+                .collect();
+            self.lost_pins(installed, &atoms)
+        };
+        let Some(first) = stale
+            .first()
+            .map(|tok| (*tok).clone())
+            .or_else(|| lost.first().map(|hit| hit.refusal.atom.clone()))
+        else {
             return Ok(false);
         };
         // The version a rebuild installs: the walk's choice, else the best
@@ -582,12 +653,22 @@ impl Scan<'_> {
                 self.config,
             )
         }) else {
-            return Err(refuse(installed, first, None).into());
+            // Nothing to build it from: its recorded pins stay as they are.
+            let held = !walked && !self.abandoned(node, installed);
+            return Err(match lost.first() {
+                Some(hit) if held => Refusal {
+                    hold: self.hold_of(installed, &lost).map(Box::new),
+                    binding: hit.refusal.clone(),
+                },
+                _ => refuse(installed, &first, None).into(),
+            });
         };
         // A rebuild re-records the chosen ebuild's live dependencies: when
         // its tree no longer names any stale provider, nothing stale is left.
         let providers: Vec<(String, String)> = stale
             .iter()
+            .copied()
+            .chain(lost.iter().map(|hit| &hit.refusal.atom))
             .filter_map(|tok| {
                 portage_repo::parse_dep_atom(tok, "rebuild_naming").map(|a| (a.category, a.package))
             })
@@ -603,7 +684,11 @@ impl Scan<'_> {
         };
         // A pin recorded at build time does not refuse a consumer whose tree
         // ebuild accepts the new provider: building it again drops the pin.
-        let hits = self.held_back(installed, &reduced);
+        let hits = if stale.is_empty() {
+            lost
+        } else {
+            self.held_back(installed, &reduced)
+        };
         let pinned = !hits.is_empty();
         // An abandoned consumer holds nothing: it is built again only when
         // its tree accepts every version the plan chooses.
@@ -616,12 +701,12 @@ impl Scan<'_> {
             return Err(match hits.into_iter().next() {
                 Some(hit) => hit.refusal.into(),
                 None => {
-                    let provider = portage_repo::parse_dep_atom(first, "rebuild_stale")
+                    let provider = portage_repo::parse_dep_atom(&first, "rebuild_stale")
                         .and_then(|a| {
                             self.final_provider((&a.category, &a.package, a.slot.as_deref()?))
                         })
                         .map(|(_, cpv)| cpv);
-                    refuse(installed, first, provider).into()
+                    refuse(installed, &first, provider).into()
                 }
             });
         }
@@ -658,6 +743,9 @@ impl Scan<'_> {
 /// dependency no longer matches the provider version the plan leaves behind (a
 /// binding already stale is repaired too). A `:*` dependency never counts.
 ///
+/// A kept package whose recorded runtime pin the plan would break, with no
+/// `:=` binding, is judged the same way.
+///
 /// A stale consumer is rebuilt only when no other recorded atom forbids it. One
 /// the walk does not reach is judged by its best visible ebuild and on its
 /// runtime variables only; one with no visible ebuild is refused.
@@ -678,7 +766,14 @@ pub(crate) fn slot_operator(
             .entry((p.category.clone(), p.package.clone(), slot))
             .or_insert_with(|| p.version.clone());
     }
+    let replaced = world
+        .slots
+        .iter()
+        .filter(|s| s.installed.is_some() && s.change().is_some())
+        .map(|s| s.cp.clone())
+        .collect();
     let scan = Scan {
+        replaced,
         world,
         db: portage_vdb::for_root(root),
         installed,

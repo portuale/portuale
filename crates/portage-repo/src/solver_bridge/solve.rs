@@ -1114,9 +1114,10 @@ struct ProviderStep {
     planned: bool,
 }
 
-/// Installed packages the request wants updated that the solve left where they
-/// are, each with the newest visible version of its slot. An installed holder
-/// in the solve can keep a provider back before any move is proposed.
+/// Installed packages the request wants updated that the solve left below the
+/// newest visible version of their slot, each with that version. An installed
+/// holder in the solve can keep a provider back before any move is proposed, or
+/// let it move only part of the way.
 fn kept_back_updates(
     plan: &PlanView<'_>,
     asked: &[String],
@@ -1132,14 +1133,12 @@ fn kept_back_updates(
     let mut out = Vec::new();
     for inst in installed {
         let provider = (inst.category.clone(), inst.package.clone());
-        let touched = |e: &GraphEntry| {
+        let removed = |e: &GraphEntry| {
             (&e.category, &e.package) == (&provider.0, &provider.1)
-                && (matches!(e.outcome, PretendOutcome::Uninstall { .. })
-                    || (super::merge_bound_version(&e.outcome).is_some()
-                        && e.slot.as_deref().unwrap_or("0") == inst.slot))
+                && matches!(e.outcome, PretendOutcome::Uninstall { .. })
         };
         if !reachable.contains(&provider)
-            || entries.iter().any(touched)
+            || entries.iter().any(removed)
             || !super::request_updates(asked, req.update, &req.deep, &provider)
         {
             continue;
@@ -1157,7 +1156,16 @@ fn kept_back_updates(
             .filter_map(|r| Some((parse(&r.version)?, r)))
             .filter(|(v, _)| *v > installed_version)
             .max_by(|a, b| a.0.cmp(&b.0));
-        if let Some((_, record)) = newest {
+        let reaches = |wanted: &portage_solver::Version| {
+            entries.iter().any(|e| {
+                (&e.category, &e.package) == (&provider.0, &provider.1)
+                    && e.slot.as_deref().unwrap_or("0") == inst.slot
+                    && super::merge_bound_version(&e.outcome)
+                        .and_then(|v| parse(v))
+                        .is_some_and(|v| v >= *wanted)
+            })
+        };
+        if let Some((_, record)) = newest.filter(|(v, _)| !reaches(v)) {
             out.push(ProviderStep {
                 category: provider.0,
                 package: provider.1,

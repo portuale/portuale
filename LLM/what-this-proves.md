@@ -1653,3 +1653,13 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
 
 **#1489 (2026-12-29).** `run_build_scheduler_keep_going_builds_dependents_the_installed_copy_serves`: with `--keep-going` and two jobs, a dependent that the installed copy serves is built after the upgrade it waited on fails.
+
+**#1480 (2026-12-29).** `LLM/tools/gate.sh` exits 1 and names the failed steps when any step fails; checked with stub tools, each step failing alone.
+
+**#1478 (2026-12-29).** `test_1478_every_planner_unmerges_a_blocking_holder_the_plan_abandons`: on root `i850d` both solvers and `mrg --plan-world` take `p850tgt-2` and unmerge `p850inst-1`, and the health checker finds no new failure.
+
+**#1479 (2026-12-29).** `test_1479_*` (`test_plan_world.py`): `mrg --plan-world` keeps `p569prov` for consumers inside `@world` and for consumers with a version pin only, names them, and the health checker finds no new failure; a consumer a depclean removes still holds nothing.
+
+**#1477 (2026-12-29).** `test_1477_every_held_provider_is_named.py`: the default solver under `--update` names the consumer of a provider it does not walk, and `--solver=pubgrub` names the consumer that accepts only an intermediate version; roots with nothing held get no note.
+
+**#1481 (2026-12-29).** `test_1481_log_directories_are_closed.py` and `test_1465_*`: a log directory portuale creates is closed to other users, and so is the remote work directory.

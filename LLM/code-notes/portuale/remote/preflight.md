@@ -44,3 +44,6 @@ Read-only preflight gates checked before a remote merge, plus the bundle unpack 
 
 ## fn preflight_script: the work directory
 #1465. `others_can_write` checks the owner of the name itself (`stat`) and of what it points to (`stat -L`), so a planted symlink to a root-owned directory is refused too; the owner must be root or the login user. The preflight is the one step every remote flow runs before its first write; it no longer removes the directory it made, because another user could make it again before the first write.
+
+## fn unpack_script: modes
+#1481. The work directory is made 0700 and each unit directory is set to 0700, also below a work directory that already exists: it holds the unpacked package. Portage does the same for `PORTAGE_BUILDDIR` (`prepare_build_dirs.py`, `prepare_build_dirs`, `PORTAGE_WORKDIR_MODE`). The `chmod` comes after `tar -xpf`, which restores the mode the server packed.

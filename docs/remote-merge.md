@@ -307,7 +307,7 @@ binary packages are not touched: a local run on the server moves them.
 | `/var/db/pkg` (vdb) | client | Required client-side whenever a same-slot replace can run another version's `pkg_prerm/postrm` (its env lives in the vdb). Server keeps a **shadow copy** (pulled at plan start) purely for the collision/ownership pre-check, so a doomed unit fails before shipping its tarball. |
 | `/var/cache/edb` (binhost `Packages` cache) | server | The client has no binhosts; the server resolves `--getbinpkgonly` against its own cache. Never shipped. |
 | target `${ROOT}` | client `/` | `--remote-root` overrides (default `/`). The driver prefixes every mutation; nothing ever touches the server's `/`. |
-| `${PORTAGE_TMPDIR}` work area | client `/var/tmp/portage-remote` | `--remote-workdir`; removed per unit after the run. |
+| `${PORTAGE_TMPDIR}` work area | client `/var/tmp/portage-remote` | `--remote-workdir`; made 0700, as is each unit directory; removed per unit after the run. |
 | repo position ledger | **both** | §8. |
 
 Mixed placements (e.g. vdb on server for a stateless client image) are

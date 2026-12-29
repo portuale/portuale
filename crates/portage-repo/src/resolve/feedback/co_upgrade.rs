@@ -353,6 +353,136 @@ pub(crate) fn co_upgrade_request(
     (request, notes)
 }
 
+/// Names the consumers that hold a provider which a missed update requires.
+/// The missed-dependency rows name only the package that wanted the move; this
+/// adds the note about who keeps the provider where it is. It changes no plan.
+pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    let mut seeds = ctx.config.complete_seed_atoms.clone();
+    seeds.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+    // Without a world nobody is protected, as in `co_upgrade_request`.
+    if seeds.is_empty() || result.skipped_missing_deps.is_empty() {
+        return;
+    }
+    seeds.extend(ctx.atoms.iter().cloned());
+    let rows = entries_of_root(ctx, &result.entries, false);
+    let planned: Vec<&GraphEntry> = rows.iter().collect();
+    let installed = all_installed_packages(ctx.root);
+    let kept = std::cell::OnceCell::new();
+    let mut notes: Vec<HeldBackNoRoute> = Vec::new();
+    for atom in result.skipped_missing_deps.iter().map(|s| &s.atom) {
+        let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
+            continue;
+        };
+        let provider = (parsed.category, parsed.package);
+        let named = |c: &str, p: &str| (c, p) == (provider.0.as_str(), provider.1.as_str());
+        if result
+            .skipped_updates
+            .iter()
+            .any(|r| named(&r.category, &r.package))
+            || result
+                .held_back_no_route
+                .iter()
+                .chain(&notes)
+                .any(|n| named(&n.category, &n.package))
+        {
+            continue;
+        }
+        for old in installed.iter().filter(|i| named(&i.category, &i.package)) {
+            let Some((version, new)) = newest_wanted(ctx, old, atom) else {
+                continue;
+            };
+            if !stays(&planned, old) {
+                continue;
+            }
+            let old_str = old.match_str(ctx.root);
+            let mut holders = holders_of(ctx, &installed, &planned, &provider, (&old_str, &new));
+            if holders.is_empty() {
+                continue;
+            }
+            let kept = kept.get_or_init(|| {
+                kept_at_end(RemovalOrphansArgs {
+                    root: ctx.root,
+                    config: ctx.config,
+                    repos: &ctx.repos,
+                    dynamic_deps: ctx.dynamic_deps,
+                    ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
+                    seeds: &seeds,
+                    entries: &rows,
+                })
+            });
+            holders.retain(|((c, p, v), _)| kept.contains(&format!("{c}/{p}-{v}")));
+            let (_, note) = holder_routes(WithheldProvider {
+                gate: ctx.gate(),
+                config: ctx.config,
+                root: ctx.root,
+                with_bdeps: ctx.with_bdeps,
+                provider: &provider,
+                new: &new,
+                slot: &old.slot,
+                installed_version: &old.version,
+                skipped_version: &version,
+                holders: &holders,
+            });
+            notes.extend(note);
+        }
+    }
+    result.held_back_no_route.extend(notes);
+}
+
+/// The installed packages the plan leaves alone whose recorded dependency on
+/// `provider` accepts `old` and rejects `new`, each with the atom that does.
+fn holders_of(
+    ctx: &ResolveCtx<'_>,
+    installed: &[InstalledPackage],
+    planned: &[&GraphEntry],
+    provider: &(String, String),
+    (old, new): (&str, &str),
+) -> Vec<((String, String, String), String)> {
+    let mut holders = Vec::new();
+    for holder in installed.iter().filter(|i| stays(planned, i)) {
+        let (texts, use_flags) = recorded_runtime(ctx.root, holder);
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let atoms = provider_atoms(&texts, &use_flags, provider);
+        if atoms.is_empty()
+            || !provider_atoms_accept(&atoms, old)
+            || provider_atoms_accept(&atoms, new)
+        {
+            continue;
+        }
+        let pin = atoms
+            .iter()
+            .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), new));
+        let id = (
+            holder.category.clone(),
+            holder.package.clone(),
+            holder.version.clone(),
+        );
+        holders.push((id, pin.or(atoms.first()).cloned().unwrap_or_default()));
+    }
+    holders
+}
+
+/// The newest visible version of `old`'s slot that is newer than it and meets
+/// `atom`, with its `cat/pkg-ver:slot/sub` form.
+fn newest_wanted(
+    ctx: &ResolveCtx<'_>,
+    old: &InstalledPackage,
+    atom: &str,
+) -> Option<(String, String)> {
+    let (cat, pkg) = (&old.category, &old.package);
+    let candidates = ctx.gate().repo_candidates(cat, pkg).ok()?;
+    candidates
+        .iter()
+        .filter(|c| {
+            c.slot == old.slot
+                && vercmp(&c.version, &old.version).is_some_and(|o| o > 0)
+                && crate::visibility::is_visible(c, cat, pkg, ctx.config)
+        })
+        .map(|c| (c.version.clone(), c.match_str(cat, pkg)))
+        .filter(|(_, new)| provider_atoms_accept(&[atom.to_string()], new))
+        .max_by(|a, b| vercmp_ordering(&a.0, &b.0))
+}
+
 /// The recorded runtime dependency texts of an installed package and its USE.
 pub(crate) fn recorded_runtime(
     root: &Path,

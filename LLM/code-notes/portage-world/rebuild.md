@@ -34,3 +34,15 @@ rebuilds over the kept set.
 - An abandoned consumer is built again only when its tree ebuild accepts every version the plan chooses (`held_back` over `tree_reduced_atoms`), so its rebuild cannot bring a pin that holds a provider (root `a10`). Otherwise it is refused without a `Hold`. Refused abandoned consumers are listed in `World::abandoned`, which `plan_world` prints with `emerge --depclean`.
 - `blockers.rs` judges by the same end state (before: the installed state, so a consumer this plan abandons could still refuse it).
 - Limit: the fast plan judges only consumers with a stale `:=` binding, so a consumer that records a plain pin only is neither held nor named (older than #1473).
+
+## fn Scan::lost_pins, fn Scan::names_replaced (#1479)
+
+A kept package whose recorded runtime record has only a version pin, no `:=`,
+was never judged: `judge` returned early when `stale_atoms` was empty. The
+fast plan moved the provider and neither held nor named the consumer. A pin is
+lost when it matches the replaced installed version and no version of the
+package left at the end. That is narrower than `held_back`, which also counts a
+new slot, so it does not start rebuilds for atoms another slot still meets.
+`names_replaced` keeps the reduction of recorded text off packages that name
+nothing the plan replaces. A consumer with no visible ebuild and a lost pin now
+holds too, as both solvers do; one with only a stale `:=` atom is unchanged.

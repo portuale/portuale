@@ -691,7 +691,12 @@ fn chown_portage_gid(path: &Path) {
 
 /// The `portage` group's gid, or `None` when the group is unknown.
 fn portage_gid() -> Option<u32> {
-    let name = std::ffi::CString::new("portage").ok()?;
+    group_gid("portage")
+}
+
+/// The gid of the group `name`, or `None` when the group is unknown.
+pub(crate) fn group_gid(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
     // SAFETY: `name` is a valid NUL-terminated string; `entry`, the
     // scratch buffer and `result` stay alive for the call.
     unsafe {

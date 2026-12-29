@@ -163,3 +163,14 @@ the slot sets the reorder pass ranks.
 
 ## fn analyse_banned (#845)
 - `analyse` is `analyse_banned` with no ban. The ban list seeds `Pins::banned`, the set the hold retry already used, so a blocker owner's exact version is simply not visible to the walk (`Memos::visible`). Used only by `blockers.rs`.
+
+## fn World::walked_holds, fn World::stuck_consumers (#1479)
+
+A consumer the walk reaches from `@world` asks for its provider through its
+tree atoms, so the slot ended `invalid` when another package asked for the new
+version: no row for the provider and the other package planned anyway. Its atoms
+now become a `Hold`, so the existing `hold_conflict` loop bans the other
+package's version or refuses. `stuck` names the kept consumers of a slot held
+below its newest version. Both ask `portage_repo::holder_follows`, so a
+consumer with a `||` arm that accepts the new version (the fixture's
+`p569virt`) is neither a holder nor named.

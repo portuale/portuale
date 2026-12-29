@@ -119,7 +119,7 @@ Graph-input unit tests (mutation cluster 5): walk/installed/vdb, merge-order, bl
 - Every `&&` -> `||` widening and `!` deletion in the cell files a row instead and fails here.
 
 ## fn resolve_blockers_unblocks_a_nomerge_row_outside_the_required_sets
-- Without the closure the same row is solvable. The `owner_set_parent` `||` -> `&&` narrowing (which drops the set term) fails the first leg; the `merge_bound_match &&` deletion pins the solvable side in the second leg.
+- Without the closure the same row is solvable. The owner set term `||` -> `&&` narrowing (which drops the set term) fails the first leg; the `merge_bound_match &&` deletion pins the solvable side in the second leg.
 
 ## fn resolve_blockers_evaluates_use_deps_against_the_matched_versions_entry
 - `targetA` is New 1.0 with the flag off, `targetB` is an Upgrade to 2.0 with the flag on. Every `&&` -> `||` widening and `==` -> `!=` flip in the graphed-USE entry lookup files the wrong set (nothing, or the 1.0 row too) and fails here.

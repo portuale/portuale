@@ -391,7 +391,8 @@ pub fn save_process(
     } else {
         (logdir.join("elog"), format!("{cat}:{pf}:{stamp}.log"))
     };
-    std::fs::create_dir_all(&subdir).map_err(|e| format!("{}: {e}", subdir.display()))?;
+    crate::log_dirs::create_log_dirs(logdir, &subdir)
+        .map_err(|e| format!("{}: {e}", subdir.display()))?;
     let path = subdir.join(filename);
     std::fs::write(&path, fulltext).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
@@ -403,7 +404,8 @@ pub fn save_process(
 pub fn save_summary_process(logdir: &Path, key: &str, fulltext: &str) -> Result<PathBuf, String> {
     use std::io::Write as _;
     let elogdir = logdir.join("elog");
-    std::fs::create_dir_all(&elogdir).map_err(|e| format!("{}: {e}", elogdir.display()))?;
+    crate::log_dirs::create_log_dirs(logdir, &elogdir)
+        .map_err(|e| format!("{}: {e}", elogdir.display()))?;
     let path = elogdir.join("summary.log");
     let mut f = std::fs::OpenOptions::new()
         .create(true)
@@ -1813,6 +1815,36 @@ mod tests {
             assert!(err.contains("exitcode"), "{err}");
         });
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn a_new_log_directory_is_closed_to_other_users() {
+        let t = tmpdir();
+        let logs = t.join("logs");
+        save_process(&logs, "dev-libs/foo-1.0", "hello", true).unwrap();
+        // Nothing for others; the group bits depend on the portage group.
+        assert_eq!(mode_of(&logs) & 0o2707, 0o2700);
+        // Subdirectories take the set-group-ID bit of the parent.
+        for sub in ["elog", "elog/dev-libs"] {
+            assert_eq!(mode_of(&logs.join(sub)) & 0o2000, 0o2000, "{sub}");
+        }
+    }
+
+    #[test]
+    fn an_existing_log_directory_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let t = tmpdir();
+        let logs = t.join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        save_summary_process(&logs, "dev-libs/foo-1.0", "hello").unwrap();
+        assert_eq!(mode_of(&logs), 0o755);
+        assert_eq!(mode_of(&logs.join("elog")) & 0o2000, 0);
     }
 
     /// Minimal process-env scoping for these serial tests -- `env::var`

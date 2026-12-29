@@ -366,3 +366,25 @@ fn foreground_log_path_gains_the_gz_suffix_when_compressed() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn a_new_build_log_directory_is_closed_to_other_users() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempdir();
+    let builddir = tmp.join("builddir");
+    let log_path = builddir.join("temp/build.log");
+    let logdir = tmp.join("logdir");
+    ensure_portage_logdir_symlink(EnsurePortageLogdirSymlinkArgs {
+        tmpdir_log_path: &log_path,
+        builddir: &builddir,
+        category: "dev-libs",
+        pf: "foo-1.0",
+        logdir: Some(&logdir),
+        sep: ":",
+        split_log: true,
+        compress: false,
+    });
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(&logdir) & 0o2707, 0o2700);
+    assert_eq!(mode(&logdir.join("build/dev-libs")) & 0o2000, 0o2000);
+}

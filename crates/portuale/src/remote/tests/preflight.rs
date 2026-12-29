@@ -360,6 +360,13 @@ fn unpack_then_merge_preserves_special_mode_bits() {
         "unpack driver failed:\n{stdout}"
     );
 
+    // The unpacked package is not readable by other users of the client.
+    assert_eq!(
+        std::fs::metadata(&unit).unwrap().mode() & 0o7777,
+        0o700,
+        "unit directory"
+    );
+
     let root = tmp.join("root");
     std::fs::create_dir_all(root.join("var/db/pkg")).unwrap();
     let staged = crate::remote_bundle::StagedBundle {
