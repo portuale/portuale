@@ -363,7 +363,8 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
     if ctx.transport == RemoteTransport::Ssh {
         // The unit dir must exist for `cat >` (no `mkdir -p` hiding a
         // wrong workdir -- preflight already proved creatability).
-        let mkdir = format!("mkdir -p {}", sh_quote(&format!("{}/{pf}", ctx.workdir)));
+        let unit = sh_quote(&format!("{}/{pf}", ctx.workdir));
+        let mkdir = format!("mkdir -p {unit} && chmod 700 {unit}");
         match run_script_stdin(ctx, control, &mkdir) {
             Ok(output) if output.status.success() => {}
             Ok(output) => {

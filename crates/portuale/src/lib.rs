@@ -34,6 +34,7 @@ mod global_updates;
 mod helpers;
 mod info_files;
 mod install_mask;
+mod log_dirs;
 mod manifest_check;
 mod merge_engines;
 mod mrg;

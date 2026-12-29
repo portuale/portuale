@@ -87,7 +87,7 @@ pub(crate) fn ensure_portage_logdir_symlink_with(
     let Some(logdir) = logdir else {
         return;
     };
-    if std::fs::create_dir_all(logdir).is_err() {
+    if crate::log_dirs::create_log_dirs(logdir, logdir).is_err() {
         return;
     }
 
@@ -112,7 +112,7 @@ pub(crate) fn ensure_portage_logdir_symlink_with(
         let file = logdir.join(format!("{category}{sep}{pf}{sep}{stamp}{ext}"));
         (logdir.to_path_buf(), file)
     };
-    if std::fs::create_dir_all(&log_subdir).is_err() {
+    if crate::log_dirs::create_log_dirs(logdir, &log_subdir).is_err() {
         return;
     }
 

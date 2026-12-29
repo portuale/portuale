@@ -38,7 +38,7 @@ others_can_write() {{
   done
   [ -n "$(find "$1/" -maxdepth 0 -perm -0002)" ]
 }}
-mkdir -p -m 755 -- "$WORKDIR" 2>/dev/null
+mkdir -p -m 700 -- "$WORKDIR" 2>/dev/null
 if [ ! -d "$WORKDIR" ]; then
   echo "WORKDIR=uncreatable"
 elif [ ! -w "$WORKDIR" ]; then
@@ -566,6 +566,8 @@ if [ ! -f "$BUNDLE" ]; then echo "UNPACK=missing-bundle"; exit 1; fi
 ACTUAL=$(wc -c < "$BUNDLE")
 if [ "$ACTUAL" != "{expected}" ]; then echo "UNPACK=byte-count-mismatch expected={expected} actual=$ACTUAL"; exit 1; fi
 if ! tar -xpf "$BUNDLE" -C {workdir}; then echo "UNPACK=tar-failed"; exit 1; fi
+# The archive restores the sender's mode; the unpacked package stays private.
+if ! chmod 700 "$UNIT_DIR"; then echo "UNPACK=chmod-failed"; exit 1; fi
 rm -f "$BUNDLE"
 for member in "$UNIT_DIR/image" "$UNIT_DIR/build-info" "$UNIT_DIR/remote-manifest"; do
   if [ ! -e "$member" ]; then echo "UNPACK=missing-member member=$member"; exit 1; fi
