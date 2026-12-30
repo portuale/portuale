@@ -601,9 +601,12 @@ pub struct World {
     pub(crate) stuck: BTreeSet<(String, String)>,
     /// The holds the last judgement could take ([`analyse`] tries each).
     pub(crate) holdable: Vec<Hold>,
-    /// The holds no plan can keep: a package the plan must install has no
-    /// version that accepts the held provider ([`HoldRefusal`]).
+    /// The holds no plan can keep: a package the user names has no version
+    /// that accepts the held provider ([`HoldRefusal`]).
     pub hold_refusals: Vec<HoldRefusal>,
+    /// The packages the plan goes on without, because no version of theirs
+    /// accepts a held provider, directly or through what they need.
+    pub left_out: Vec<HoldRefusal>,
     /// `cat/pkg:slot` -> the enabled USE flags of the version a plan would
     /// install there, for each reached slot with a change.
     pub planned_use: BTreeMap<String, BTreeSet<String>>,
@@ -766,7 +769,7 @@ impl World {
     }
 }
 
-/// A held provider that a package the plan must install cannot live with.
+/// A held provider that a package the plan would install cannot live with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldRefusal {
     /// `cat/pkg` that has no version accepting the held provider.
@@ -819,6 +822,7 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
         ..Pins::default()
     };
     let mut refusals: Vec<HoldRefusal> = Vec::new();
+    let mut left_out: Vec<HoldRefusal> = Vec::new();
     let mut world = analyse_with(opts, ctx, &pins)?;
     // Whether some visible version of `consumer` lives with the newest
     // version of `slot`.
@@ -845,7 +849,8 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
     };
     // A consumer no version of which can follow the upgrade keeps the provider
     // where it is. A package the plan installs that needs the new provider
-    // moves to an older version, or the plan is refused.
+    // moves to an older version. With none, it is left out of the plan, or
+    // the plan is refused when the user named it.
     while let Some(next) = world
         .holdable
         .iter()
@@ -867,10 +872,14 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
             }
             pins.banned.extend(conflict.movers.iter().cloned());
             world = analyse_with(opts, ctx, &pins)?;
-            let gone = conflict.movers.iter().find(|m| !has_version(&world, m));
-            if let Some(gone) = gone {
-                let cp = portage_repo::split_cpv(gone).map(|(c, p, _)| format!("{c}/{p}"));
-                refusals.push(refusal(cp.unwrap_or_else(|| gone.clone())));
+            for cp in gone_packages(&world, &conflict.movers) {
+                if is_target(opts, &cp) {
+                    refusals.push(refusal(cp));
+                } else {
+                    left_out.push(refusal(cp));
+                }
+            }
+            if !refusals.is_empty() {
                 break;
             }
         }
@@ -878,9 +887,38 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
             break;
         }
     }
+    // What needs a left-out package moves to a version that does not, or is
+    // left out too: the plan never carries the unmet dependency.
+    while refusals.is_empty() {
+        let movers: Vec<(BTreeSet<String>, HoldRefusal)> = left_out
+            .iter()
+            .map(|why| (dependants(&world, &why.dropped, &pins), why.clone()))
+            .filter(|(movers, _)| !movers.is_empty())
+            .collect();
+        if movers.is_empty() {
+            break;
+        }
+        pins.banned
+            .extend(movers.iter().flat_map(|(m, _)| m.iter().cloned()));
+        world = analyse_with(opts, ctx, &pins)?;
+        for (movers, why) in movers {
+            for cp in gone_packages(&world, &movers) {
+                let refusal = HoldRefusal {
+                    dropped: cp,
+                    ..why.clone()
+                };
+                if is_target(opts, &refusal.dropped) {
+                    refusals.push(refusal);
+                } else if !left_out.iter().any(|l| l.dropped == refusal.dropped) {
+                    left_out.push(refusal);
+                }
+            }
+        }
+    }
     world.stuck = world.stuck_consumers(&follows);
     world.holds = pins.holds;
     world.hold_refusals = refusals;
+    world.left_out = left_out;
     Ok(world)
 }
 
@@ -942,16 +980,49 @@ fn hold_conflict(world: &World, hold: &Hold, pins: &Pins) -> Option<HoldConflict
     })
 }
 
-/// Whether `world` still installs some version of the package of `cpv`.
-fn has_version(world: &World, cpv: &str) -> bool {
-    let Some((category, package, _)) = portage_repo::split_cpv(cpv) else {
-        return false;
-    };
-    let cp = format!("{category}/{package}");
-    world
-        .slots
+/// The `cat/pkg` of each of `cpvs` that `world` installs no version of.
+fn gone_packages(world: &World, cpvs: &BTreeSet<String>) -> BTreeSet<String> {
+    cpvs.iter()
+        .filter_map(|cpv| portage_repo::split_cpv(cpv))
+        .map(|(category, package, _)| format!("{category}/{package}"))
+        .filter(|cp| {
+            !world
+                .slots
+                .iter()
+                .any(|s| &s.cp == cp && s.chosen().is_some())
+        })
+        .collect()
+}
+
+/// `cat/pkg-ver` of the packages the plan changes that need `cp` in a way no
+/// installed version of it meets.
+fn dependants(world: &World, cp: &str, pins: &Pins) -> BTreeSet<String> {
+    let slots = || world.slots.iter().filter(|s| s.cp == cp);
+    let installed: Vec<String> = slots()
+        .filter_map(|s| Some(format!("{cp}-{}:{}", s.installed.as_deref()?, s.slot)))
+        .collect();
+    let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
+    slots()
+        .flat_map(|s| &s.atoms)
+        .filter(|(atom, _)| {
+            let base = portage_dep::without_use(atom);
+            let base = base.split("::").next().unwrap_or(base);
+            portage_dep::match_from_list(base, &installed).is_none_or(|m| m.is_empty())
+        })
+        .flat_map(|(_, by)| by)
+        .filter(|b| b.as_str() != "@world" && !b.contains(':'))
+        .filter(|b| !pins.holds.iter().any(|h| &h.consumer == *b))
+        .filter(|b| !pins.banned.contains(*b) && !world.keeps(b))
+        .cloned()
+        .collect()
+}
+
+/// Whether the user names the package `cp` among the targets.
+fn is_target(opts: &Options, cp: &str) -> bool {
+    opts.targets
         .iter()
-        .any(|s| s.cp == cp && s.chosen().is_some())
+        .filter_map(|t| portage_dep::parse_atom(t))
+        .any(|a| format!("{}/{}", a.category, a.package) == cp)
 }
 
 /// `(category, package)` of a `cat/pkg`.
@@ -1197,6 +1268,7 @@ fn walk(
         stuck: BTreeSet::new(),
         holdable: Vec::new(),
         hold_refusals: Vec::new(),
+        left_out: Vec::new(),
         planned_use,
         bootstrap: None,
         unreadable,
@@ -2284,19 +2356,70 @@ mod tests {
         assert!(prov.and_then(|s| s.change()).is_some());
     }
 
-    /// The same, when no version of the package accepts the held provider:
-    /// the plan refuses and names the package, the consumer and the provider.
+    /// The same, when no version of a world package accepts the held
+    /// provider: the plan leaves it out, with every package that needs it,
+    /// and records each with the consumer and the provider.
     #[test]
-    fn a_package_with_no_version_that_accepts_the_hold_is_refused() {
+    fn a_world_package_with_no_version_that_accepts_the_hold_is_left_out() {
         let world = pinned_outside_world(
-            &["dev-libs/w827prov", "dev-libs/w827need"],
+            &["dev-libs/w827prov", "dev-libs/w827top"],
             "=dev-libs/w827prov-1*",
-            &[(
-                "dev-libs/w827need-1",
-                "0",
-                &[("RDEPEND", ">=dev-libs/w827prov-2")],
-            )],
+            &[
+                (
+                    "dev-libs/w827need-1",
+                    "0",
+                    &[("RDEPEND", ">=dev-libs/w827prov-2")],
+                ),
+                (
+                    "dev-libs/w827top-1",
+                    "0",
+                    &[("RDEPEND", "dev-libs/w827need")],
+                ),
+            ],
         );
+        assert!(world.hold_refusals.is_empty(), "{:?}", world.hold_refusals);
+        let left = |dropped: &str| HoldRefusal {
+            dropped: dropped.into(),
+            consumer: "dev-libs/w827user-1".into(),
+            provider: "dev-libs/w827prov".into(),
+        };
+        assert_eq!(
+            world.left_out,
+            [left("dev-libs/w827need"), left("dev-libs/w827top")]
+        );
+        for cp in ["dev-libs/w827need", "dev-libs/w827top"] {
+            assert_eq!(chosen_version(&world, cp, "0"), None, "{cp}");
+        }
+    }
+
+    /// A package the user names is not left out: the plan is refused.
+    #[test]
+    fn a_target_with_no_version_that_accepts_the_hold_is_refused() {
+        let tree = fixture_copy();
+        for (cpv, slot, rdepend) in [
+            ("dev-libs/w827prov-1", "0/1", ""),
+            ("dev-libs/w827prov-2", "0/2", ""),
+            ("dev-libs/w827user-1", "0", "=dev-libs/w827prov-1*"),
+            ("dev-libs/w827need-1", "0", ">=dev-libs/w827prov-2"),
+        ] {
+            add_ebuild_fields(tree.path(), cpv, slot, &[("RDEPEND", rdepend)]);
+        }
+        let installed = [("dev-libs/w827prov-1", "0/1"), ("dev-libs/w827user-1", "0")];
+        let world = testkit::analyse_fixture_with(&["dev-libs/w827user"], &installed, |o| {
+            o.config_root = tree.path().to_path_buf();
+            o.rebuilds = true;
+            o.targets = vec![
+                "dev-libs/w827need".into(),
+                "dev-libs/w827prov".into(),
+                "dev-libs/w827user".into(),
+            ];
+            std::fs::write(
+                o.root.join("var/db/pkg/dev-libs/w827user-1/RDEPEND"),
+                "=dev-libs/w827prov-1* dev-libs/w827prov:0/1=",
+            )
+            .expect("recorded dependency");
+        });
+        assert!(world.left_out.is_empty(), "{:?}", world.left_out);
         assert_eq!(
             world.hold_refusals,
             [HoldRefusal {

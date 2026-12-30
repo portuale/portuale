@@ -143,7 +143,8 @@
 - One line per slot kept below its newest version by a consumer outside the walk. A consumer the plan rebuilds reads "which the plan rebuilds" (#777, root `a10`); one it keeps as installed reads "which the plan keeps" (#827, root `a10pin`: a recorded pin and no route, so no rebuild row and no stale-binding line). Both clauses can join with `; `.
 
 ## fn run (#841, #837)
-- A `World::hold_refusals` entry (a package the plan must install has no version that lives with a held provider) prints `portage_repo::hold_message` on stderr and exits 1 before any row, like the default solver's refusal; the message already ends with the unmerge action.
+- A `World::hold_refusals` entry (a package the user names has no version that lives with a held provider, or a world atom names the new provider) prints `portage_repo::hold_message` on stderr and exits 1 before any row.
+- #1498: a `World::left_out` entry prints the same message after the summary, the plan's rows stand and the exit code is 0. `plan_json` adds `"left-out":[{package,consumer,provider}]`, only when not empty, so other documents are byte-identical. `unmerge_line` still follows with the `emerge --unmerge` command. Tests: `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out` (pmtest), `a_world_package_with_no_version_*` and `a_target_with_no_version_*` (`portage-world`).
 - `unmerge_line` (#837): after `held_line`, one line `plan-world: to let dev-libs/p569prov:0 move: emerge --unmerge dev-libs/p573virt` for the consumers the plan keeps (`HeldByRebuild::kept`); none when the plan rebuilds every holder (root `a10`), because unmerging is not the way out there. Text only; `--json` is unchanged.
 
 ## fn run, plan_json, uninstall_row (#845)

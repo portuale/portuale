@@ -1687,3 +1687,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1495 (2026-12-30).** `test_1495_both_held_slots_are_named`: with two installed slots of one provider, each held by its own consumer, the default solver names both slots and both consumers.
 
 **#1501 (2026-12-30).** `test_1501_requested_reinstall.py`: a requested package held by a pin is reinstalled under both solvers, and `--update`, `--noreplace` and an unasked atom leave it alone.
+
+**#1498 (2026-12-30).** `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out`: `mrg --plan-world` keeps the provider, drops a world package no version of which can live with it, together with what needs it, names both and leaves no unmet dependency.

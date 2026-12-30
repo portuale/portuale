@@ -59,14 +59,11 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     }
     let removals = blocked.removals;
     let world = blocked.world;
-    // A package the plan must install has no version that lives with a held
-    // provider: refuse, as the resolver does, and print no rows.
+    // A package the user names has no version that lives with a held
+    // provider: refuse, and print no rows.
     if !world.hold_refusals.is_empty() {
         for r in &world.hold_refusals {
-            eprintln!(
-                "{}",
-                portage_repo::hold_message(&r.dropped, &r.consumer, &r.provider)
-            );
+            eprintln!("{}", hold_line(r));
         }
         return ExitCode::from(1);
     }
@@ -135,6 +132,9 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     if let Some(line) = refused_line(&world) {
         eprintln!("{line}");
     }
+    for r in &world.left_out {
+        eprintln!("{}", hold_line(r));
+    }
     for consumer in &world.abandoned {
         eprintln!(
             "plan-world: nothing needs {consumer}, so it holds nothing back; emerge --depclean removes it"
@@ -147,6 +147,11 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The message for a package no version of which lives with a held provider.
+fn hold_line(r: &portage_world::HoldRefusal) -> String {
+    portage_repo::hold_message(&r.dropped, &r.consumer, &r.provider)
 }
 
 /// The line naming the build cycle a bootstrap row breaks, when the plan has one.
@@ -301,8 +306,25 @@ fn plan_json(
     } else {
         format!("\"stale-bindings\":[{}],", stale.join(","))
     };
+    let left_out: Vec<String> = world
+        .left_out
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"package\":{},\"consumer\":{},\"provider\":{}}}",
+                q(&r.dropped),
+                q(&r.consumer),
+                q(&r.provider)
+            )
+        })
+        .collect();
+    let left_out = if left_out.is_empty() {
+        String::new()
+    } else {
+        format!("\"left-out\":[{}],", left_out.join(","))
+    };
     format!(
-        "{{\"entries\":[{}],\"kept\":[{}],{}\"request\":[\"@world\"],\"aborted\":null}}",
+        "{{\"entries\":[{}],\"kept\":[{}],{}{left_out}\"request\":[\"@world\"],\"aborted\":null}}",
         entries.join(","),
         kept.join(","),
         stale
