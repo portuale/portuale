@@ -23,6 +23,8 @@ fn replace_loop_unmerges_the_live_same_pf_instance_on_reinstall() {
     .unwrap();
     std::fs::write(vdb.join("SLOT"), "0\n").unwrap();
     std::fs::write(vdb.join("COUNTER"), "3\n").unwrap();
+    // A stored ebuild makes the loop lay out a copy under `scratch`.
+    std::fs::write(vdb.join("sameapp-1.0.ebuild"), "EAPI=8\nSLOT=0\n").unwrap();
 
     let scratch = tmp.join("scratch");
     let portage_tmpdir = tmp.join("tmp");
@@ -48,6 +50,10 @@ fn replace_loop_unmerges_the_live_same_pf_instance_on_reinstall() {
     assert!(
         root.join("usr/share/sameapp/payload.txt").is_file(),
         "the just-merged files must survive the replace loop"
+    );
+    assert!(
+        !scratch.exists(),
+        "the scratch copy must not keep the build directory from being removed"
     );
 }
 

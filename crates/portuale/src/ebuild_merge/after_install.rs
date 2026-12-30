@@ -677,7 +677,8 @@ pub(crate) struct UnmergeReplacedSameSlotArgs<'a> {
 /// A phase failure is logged, never fatal.
 ///
 /// A different-slot version is left untouched. `scratch_dir` holds the
-/// ebuild extracted from the vdb for its phase run. Returns every
+/// ebuild extracted from the vdb for its phase run and is removed after the
+/// loop. Returns every
 /// replaced `PF` for the caller's `env_update` gate. Shared by
 /// `merge_after_install` and `merge_binpkg`.
 /// Portage: vartree.py, dblink.treewalk, dblink.unmerge
@@ -766,6 +767,13 @@ pub(crate) fn unmerge_replaced_same_slot(
             deferred_delete: defer_delete.then(|| &replaced[..i]),
         })?;
         replace_listing.original_unmerged();
+    }
+
+    // A leftover here stops the `clean` phase from removing the build directory.
+    match std::fs::remove_dir_all(scratch_dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("!!! {}: {e}", scratch_dir.display()),
     }
 
     Ok(replaced)
