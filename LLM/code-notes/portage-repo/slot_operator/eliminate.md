@@ -34,6 +34,16 @@ Eliminating unnecessary slot-operator rebuilds.
 - Portage `_parent_atoms` records the cp edge regardless; an installed package is a single instance per cp in portuale's model, so no `match_from_list` narrowing.
 - The `(category, package)` of every installed package reachable, over the **installed** dependency graph, from the required sets (`@world` ∪ `@selected` ∪ `@system`).
 
+## struct InstalledReachability
+- #1482: `by_cp` lists every installed instance of a cp. `reachable` and `reachable_without` follow the deps of all of them; before, only the last one in vdb order, so what only another slot needs was missing from the closures. `atoms_on` and `atom_has_any_of_alternative` still read the last instance.
+
+## fn reachable_instances
+- #1482: the walk behind the blocker checks. A package the run does not merge is reached by name, all slots, as the closures do. A package in `moving` is reached per instance, by the atoms that select it, so a slot that nothing names any more holds nothing although another slot merges. An atom with no slot still selects every kept slot; Portage would keep only the highest, so this holds more, never less.
+- Blocker atoms select nothing on a moving package.
+
+## fn atom_selects
+- Version and slot only. A recorded `:0/1=` whose provider has since moved to sub-slot 2 still selects it: the consumer is broken either way, and unmerging the provider would be worse.
+
 ## fn strip_revision
 - Portage `catpkgsplit(cpv)[:-1]` -- "revision numbers are ignored" for `--rebuild-if-new-ver`.
 

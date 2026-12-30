@@ -1675,3 +1675,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1484 (2026-12-30).** `test_1479_an_abandoned_pin_consumer_holds_nothing`: a consumer nothing needs, with only a version pin, is no longer reported as a stale slot-operator binding, with an ebuild left or without one. `test_1484_an_abandoned_stale_binding_is_still_reported`: one with a stale `:=` binding still is.
 
 **#1483 (2026-12-30).** `test_1483_a_binding_without_an_ebuild_holds_the_provider`: a world consumer with a `:=` binding and no ebuild left keeps `p569prov` at 5.42 under `mrg --plan-world`, as under both solvers, and is named; with a pin on one provider and a binding on another, both providers stay.
+
+**#1482 (2026-12-30).** `test_1482_blocker_owner_slot.py`, both solvers: with `p1231x:2` in `@world`, the unneeded `p1231x:1` and its blocker are unmerged instead of stopping the run. When `q:2` merges, the `t` that the needed `q:1` depends on is no longer unmerged, whether `t` is the blocked package or the one that blocks.

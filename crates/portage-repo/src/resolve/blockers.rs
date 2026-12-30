@@ -1062,15 +1062,18 @@ pub(crate) fn blocker_unsolvable(args: BlockerUnsolvableArgs<'_>) -> bool {
                 })
             })
         };
-        // A required-set member counts only while the run leaves it in the
-        // graph: what only a replaced package pulled in goes with it. An owner
-        // whose other slot merges stays by name.
+        // A required-set member counts only while the run leaves this instance
+        // in the graph: what only a replaced package pulled in goes with it.
         let owner_in_sets = || {
-            blocker_retry_closure.contains(&pb.owner_key)
-                && (merge_slots.contains_key(&pb.owner_key)
-                    || live_closure_members(root, entries, blocker_retry_closure, roots)
-                        .1
-                        .contains(&pb.owner_key))
+            blocker_retry_closure.contains(&pb.owner_key) && {
+                let (installed, live) =
+                    live_closure_members(root, entries, blocker_retry_closure, roots);
+                live.iter().any(|&i| {
+                    let p = installed.instance(i);
+                    (&p.category, &p.package, &p.version)
+                        == (&pb.owner_key.0, &pb.owner_key.1, &pb.owner_version)
+                })
+            }
         };
         merge_bound_match && (owner_has_parent || owner_in_sets())
     }
@@ -1090,31 +1093,43 @@ pub(crate) fn live_closure_targets_of(
     installed.targets_of(&live)
 }
 
-/// The closure members still in the graph after this run, with the reachability
-/// they were read from. Without `roots`, the closure minus what the run replaces.
+/// The installed instances of the closure still in the graph after this run,
+/// with the reachability they were read from. A package whose one slot merges
+/// keeps the other slots that are still needed. Without `roots`, every closure
+/// instance the run does not replace.
 fn live_closure_members(
     root: &Path,
     entries: &[GraphEntry],
     closure: &HashSet<(String, String)>,
     roots: Option<&ClosureRoots>,
-) -> (InstalledReachability, HashSet<(String, String)>) {
-    let merge_bound: HashSet<(String, String)> = entries
+) -> (InstalledReachability, Vec<usize>) {
+    let rows: Vec<&GraphEntry> = entries.iter().collect();
+    let installed = InstalledReachability::new(root);
+    let Some(roots) = roots else {
+        let atoms: Vec<String> = closure.iter().map(|(c, p)| format!("{c}/{p}")).collect();
+        let mut live =
+            installed.reachable_instances(&atoms, &[], &HashSet::new(), |p| stays(&rows, p));
+        live.retain(|&i| {
+            let p = installed.instance(i);
+            closure.contains(&(p.category.clone(), p.package.clone()))
+        });
+        return (installed, live);
+    };
+    let moving: HashSet<(String, String)> = entries
         .iter()
         .filter(|e| merge_bound_version(&e.outcome).is_some())
         .map(|e| (e.category.clone(), e.package.clone()))
         .collect();
-    let installed = InstalledReachability::new(root);
-    let Some(roots) = roots else {
-        let live = closure.difference(&merge_bound).cloned().collect();
-        return (installed, live);
-    };
     // Kept entries are graph members too: their installed deps stay.
     let mut seeds = roots.seeds.clone();
     seeds.extend(
         entries
             .iter()
-            .filter(|e| !merge_bound.contains(&(e.category.clone(), e.package.clone())))
-            .map(|e| format!("{}/{}", e.category, e.package)),
+            .filter(|e| merge_bound_version(&e.outcome).is_none())
+            .map(|e| match &e.slot {
+                Some(slot) => format!("{}/{}:{slot}", e.category, e.package),
+                None => format!("{}/{}", e.category, e.package),
+            }),
     );
     let installed = if roots.with_bdeps {
         installed
@@ -1122,8 +1137,7 @@ fn live_closure_members(
         installed.runtime_edges_only()
     };
     // Packages only a replaced one pulled in leave the graph with it.
-    let live = installed.reachable_without(&seeds, &roots.system, &merge_bound);
-    let live = live.difference(&merge_bound).cloned().collect();
+    let live = installed.reachable_instances(&seeds, &roots.system, &moving, |p| stays(&rows, p));
     (installed, live)
 }
 
@@ -1149,14 +1163,11 @@ pub(crate) fn hold_seeds<'a>(
         roots,
     } = args;
     hold_atoms.get_or_init(|| {
-        // Only members the run leaves in the graph hold an instance.
-        let live = live_closure_members(root, entries, blocker_retry_closure, roots).1;
+        // Only instances the run leaves in the graph hold anything.
+        let (installed, live) = live_closure_members(root, entries, blocker_retry_closure, roots);
         let mut atoms: Vec<String> = set_seed_atoms.to_vec();
-        for pkg in all_installed_packages(root).iter() {
-            let cp = (pkg.category.clone(), pkg.package.clone());
-            if !live.contains(&cp) {
-                continue;
-            }
+        for i in live {
+            let pkg = installed.instance(i);
             let use_flags =
                 read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
             for key in ["RDEPEND", "PDEPEND", "IDEPEND"] {

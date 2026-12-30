@@ -1155,6 +1155,7 @@ fn resolve_blockers_unblocks_a_nomerge_row_outside_the_required_sets() {
     assert_eq!(by_version.len(), 2);
     assert!(!by_version["2.0"].conflict.unsolvable);
     // Inside the closure the same row is unresolved.
+    install_165(&root, "dev-libs", "owner-1.0", "0", &[]);
     let closure = HashSet::from([("dev-libs".to_string(), "owner".to_string())]);
     let stuck = resolve_blockers(&root, &pending, &entries, &closure, false);
     let row_2_0 = stuck

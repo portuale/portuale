@@ -828,6 +828,14 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
         "nomerge parent with graph parents"
     );
     // Owner in the world/selected/system closure (a SetArg parent): unresolved.
+    slotundo_vdb(SlotundoVdbArgs {
+        dir: &dir,
+        name: "bparent",
+        version: "1.0",
+        slot: "0",
+        rdepend: "",
+        installed_use: "",
+    });
     let closure: HashSet<(String, String)> =
         [("dev-libs".to_string(), "bparent".to_string())].into();
     let conflicts = resolve_blockers(

@@ -495,7 +495,8 @@ type Cp = (String, String);
 /// reads. Lives for one caller; nothing is cached across calls.
 pub struct InstalledReachability {
     installed: std::sync::Arc<Vec<InstalledPackage>>,
-    by_cp: HashMap<Cp, usize>,
+    /// Every installed instance of a package, in vdb order.
+    by_cp: HashMap<Cp, Vec<usize>>,
     root: PathBuf,
     edges: RefCell<HashMap<usize, Vec<Cp>>>,
     /// Follow `DEPEND`/`BDEPEND` edges too (the default).
@@ -506,11 +507,11 @@ impl InstalledReachability {
     /// Index the installed packages of `root` by `cat/pkg`.
     pub fn new(root: &Path) -> Self {
         let installed = all_installed_packages(root);
-        let by_cp = installed
-            .iter()
-            .enumerate()
-            .map(|(i, p)| ((p.category.clone(), p.package.clone()), i))
-            .collect();
+        let mut by_cp: HashMap<Cp, Vec<usize>> = HashMap::new();
+        for (i, p) in installed.iter().enumerate() {
+            let cp = (p.category.clone(), p.package.clone());
+            by_cp.entry(cp).or_default().push(i);
+        }
         Self {
             installed,
             by_cp,
@@ -551,11 +552,8 @@ impl InstalledReachability {
         self.by_cp.contains_key(&cp).then_some(cp)
     }
 
-    /// Installed `cat/pkg` edges out of package `i`, in dep-string order.
-    fn edges_of(&self, i: usize) -> Vec<Cp> {
-        if let Some(found) = self.edges.borrow().get(&i) {
-            return found.clone();
-        }
+    /// The dependency atoms installed package `i` records, in dep-string order.
+    fn atoms_of(&self, i: usize) -> Vec<String> {
         let p = &self.installed[i];
         let root = self.root.as_path();
         let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
@@ -571,39 +569,72 @@ impl InstalledReachability {
             let Some(atoms) = flat_dep_atoms(&depstr, &use_flags) else {
                 continue;
             };
-            out.extend(atoms.iter().filter_map(|a| self.matches_cp(a)));
+            out.extend(atoms);
         }
+        out
+    }
+
+    /// Installed `cat/pkg` edges out of package `i`, in dep-string order.
+    fn edges_of(&self, i: usize) -> Vec<Cp> {
+        if let Some(found) = self.edges.borrow().get(&i) {
+            return found.clone();
+        }
+        let out: Vec<Cp> = self
+            .atoms_of(i)
+            .iter()
+            .filter_map(|a| self.matches_cp(a))
+            .collect();
         self.edges.borrow_mut().insert(i, out.clone());
         out
     }
 
-    /// Every `cat/pkg` that one of the installed packages in `from` depends on,
-    /// other than itself. Blockers (`!atom`) are not dependencies.
-    pub fn targets_of(&self, from: &HashSet<Cp>) -> HashSet<Cp> {
-        let mut out = HashSet::new();
-        for cp in from {
-            let Some(&i) = self.by_cp.get(cp) else {
+    /// The installed package at `i`, as returned by [`Self::reachable_instances`].
+    pub(crate) fn instance(&self, i: usize) -> &InstalledPackage {
+        &self.installed[i]
+    }
+
+    /// The installed instances still in the graph after a run: those `stays`
+    /// keeps and the required sets reach through kept instances. An atom on a
+    /// package in `moving` (the run merges one of its slots) reaches only the
+    /// instances it selects. On any other package it reaches every instance.
+    // Portage: depgraph.py, _complete_graph (only graph nodes pull their deps in)
+    pub(crate) fn reachable_instances(
+        &self,
+        seeds: &[String],
+        system: &[String],
+        moving: &HashSet<Cp>,
+        stays: impl Fn(&InstalledPackage) -> bool,
+    ) -> Vec<usize> {
+        let mut reached = BTreeSet::new();
+        let mut queue: Vec<String> = seeds.iter().chain(system).cloned().collect();
+        while let Some(atom) = queue.pop() {
+            let Some(cp) = self.matches_cp(&atom) else {
                 continue;
             };
-            let p = &self.installed[i];
-            let root = self.root.as_path();
-            let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
-            for dep_key in ["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND"] {
-                if !self.build_deps && matches!(dep_key, "DEPEND" | "BDEPEND") {
-                    continue;
+            for &i in &self.by_cp[&cp] {
+                let p = &self.installed[i];
+                let selected = !moving.contains(&cp) || atom_selects(&atom, p);
+                if selected && stays(p) && reached.insert(i) {
+                    queue.extend(self.atoms_of(i));
                 }
-                let depstr = read_vdb_string(root, &p.category, &p.package, &p.version, dep_key);
-                let Some(atoms) = flat_dep_atoms(&depstr, &use_flags) else {
-                    continue;
-                };
-                out.extend(
-                    atoms
-                        .iter()
-                        .filter(|a| !a.starts_with('!'))
-                        .filter_map(|a| self.matches_cp(a))
-                        .filter(|target| target != cp),
-                );
             }
+        }
+        reached.into_iter().collect()
+    }
+
+    /// Every `cat/pkg` that one of the installed instances in `from` depends on,
+    /// other than itself. Blockers (`!atom`) are not dependencies.
+    pub(crate) fn targets_of(&self, from: &[usize]) -> HashSet<Cp> {
+        let mut out = HashSet::new();
+        for &i in from {
+            let p = &self.installed[i];
+            out.extend(
+                self.atoms_of(i)
+                    .iter()
+                    .filter(|a| !a.starts_with('!'))
+                    .filter_map(|a| self.matches_cp(a))
+                    .filter(|target| (&target.0, &target.1) != (&p.category, &p.package)),
+            );
         }
         out
     }
@@ -615,7 +646,7 @@ impl InstalledReachability {
     pub fn atoms_on(&self, from: &HashSet<Cp>, target: &Cp) -> Vec<(Cp, String)> {
         let mut out = Vec::new();
         for cp in from {
-            let Some(&i) = self.by_cp.get(cp) else {
+            let Some(&i) = self.by_cp.get(cp).and_then(|found| found.last()) else {
                 continue;
             };
             let p = &self.installed[i];
@@ -642,7 +673,7 @@ impl InstalledReachability {
     /// metadata that names `atom` in some but not all alternatives.
     // Portage: depgraph.py, _atom_has_any_of_alternative
     pub fn atom_has_any_of_alternative(&self, parent: &Cp, atom: &str) -> bool {
-        let Some(&i) = self.by_cp.get(parent) else {
+        let Some(&i) = self.by_cp.get(parent).and_then(|found| found.last()) else {
             return false;
         };
         let p = &self.installed[i];
@@ -686,17 +717,32 @@ impl InstalledReachability {
             if skip.contains(&cp) {
                 continue;
             }
-            let Some(&i) = self.by_cp.get(&cp) else {
-                continue;
-            };
-            for next in self.edges_of(i) {
-                if reachable.insert(next.clone()) {
-                    queue.push(next);
+            for &i in self.by_cp.get(&cp).into_iter().flatten() {
+                for next in self.edges_of(i) {
+                    if reachable.insert(next.clone()) {
+                        queue.push(next);
+                    }
                 }
             }
         }
         reachable
     }
+}
+
+/// Whether a dependency atom selects this installed instance, by version and
+/// slot. A recorded sub-slot that has moved and a repository do not count.
+fn atom_selects(atom_str: &str, p: &InstalledPackage) -> bool {
+    let Some(atom) = parse_dep_atom(atom_str, "eliminate_atom_selects") else {
+        return false;
+    };
+    if atom.blocker != portage_dep::Blocker::None {
+        return false;
+    }
+    let sub_slot = atom.sub_slot.as_deref().unwrap_or(&p.slot);
+    // match-str-ok: partial form (no ::repo) with the atom's own sub-slot, so only version and slot are judged
+    let candidate = format!("{}:{}/{sub_slot}", p.cpv(), p.slot);
+    let bare = atom_str.split_once("::").map_or(atom_str, |(a, _)| a);
+    portage_dep::match_from_list(bare, &[candidate.as_str()]).is_some_and(|m| !m.is_empty())
 }
 
 /// `<version>` with a trailing `-r<digits>` revision suffix removed.
