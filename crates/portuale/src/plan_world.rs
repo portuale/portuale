@@ -132,8 +132,8 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         final_rows.len()
     );
     eprintln!("{}", not_checked(mode, opts.newuse));
-    if !world.refused.is_empty() {
-        eprintln!("{}", refused_line(&world));
+    if let Some(line) = refused_line(&world) {
+        eprintln!("{line}");
     }
     for consumer in &world.abandoned {
         eprintln!(
@@ -394,21 +394,26 @@ fn refusal_reason(refusal: &portage_world::RefusedBinding) -> String {
 }
 
 /// The property-5 line for the stale bindings the plan does not repair, each
-/// named once with its atom and reason. Empty means byte-identical output.
-fn refused_line(world: &World) -> String {
+/// named once with its atom and reason. `None` means byte-identical output.
+/// An abandoned consumer with only a version pin has no such binding: the
+/// line that says nothing needs it is enough.
+fn refused_line(world: &World) -> Option<String> {
     let parts: Vec<String> = world
         .refused
         .iter()
+        .filter(|r| !world.abandoned_pins.contains(r))
         .map(|r| match &r.provider {
             Some(provider) => format!("{} ({} not satisfied by {provider})", r.consumer, r.atom),
             None => format!("{} ({}, no visible ebuild)", r.consumer, r.atom),
         })
         .collect();
-    format!(
-        "plan-world: {} stale slot-operator binding(s) not rebuilt: {}",
-        parts.len(),
-        parts.join(", ")
-    )
+    (!parts.is_empty()).then(|| {
+        format!(
+            "plan-world: {} stale slot-operator binding(s) not rebuilt: {}",
+            parts.len(),
+            parts.join(", ")
+        )
+    })
 }
 
 /// The property-5 line for a package kept below its newest version by a

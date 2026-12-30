@@ -1671,3 +1671,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 A consumer that accepts only an intermediate version of its provider no longer pins it at the installed one (2026-12-30). On root `i1477w` under `-u`, `--solver=pubgrub` kept `p1477prov-1` although `p1477user-1` accepts 2. Both solvers now merge 2 and say that 3 is not merged because of `p1477user-1`. Test: `test_1487_a_shallow_update_takes_the_intermediate_version_the_consumer_accepts`.
 
 **#1485 (2026-12-30).** `test_1485_another_or_branch_still_met_holds_nothing` (`test_plan_world.py`): a consumer recorded `|| ( =p569prov-5.42* =p838b-1* )` and `p838b-1` stays installed. `mrg --plan-world` now takes `p569prov-5.44`, names no hold and leaves the consumer alone, both outside the walk and in `@world`.
+
+**#1484 (2026-12-30).** `test_1479_an_abandoned_pin_consumer_holds_nothing`: a consumer nothing needs, with only a version pin, is no longer reported as a stale slot-operator binding, with an ebuild left or without one. `test_1484_an_abandoned_stale_binding_is_still_reported`: one with a stale `:=` binding still is.

@@ -62,3 +62,12 @@ walk. USE dependencies are not checked against an installed version, as in
 met rank, so one branch is still picked. The stale `:=` path still reduces
 with `branch_preference`.
 
+## struct StaleBindings, field abandoned_pins (#1484)
+
+`refused` holds pin-only refusals too, since #1479. For an abandoned consumer
+`plan_world::refused_line` leaves those rows out: there is no `:=` binding to
+call stale, and the "nothing needs" line already names it. `judge` marks them
+(`Refusal::pin_only`), because the refused atom does not say it: a consumer
+with a stale binding and a pin is refused on the pin, and its binding line must
+stay. The JSON row is unchanged.
+

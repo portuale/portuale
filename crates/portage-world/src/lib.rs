@@ -590,6 +590,9 @@ pub struct World {
     /// The consumers of `refused` that a depclean removes (`cat/pkg`): they
     /// hold nothing back.
     pub abandoned: BTreeSet<String>,
+    /// The rows of `refused` for an abandoned consumer that records no stale
+    /// `:=` binding, only a version pin.
+    pub abandoned_pins: Vec<RefusedBinding>,
     /// The consumers the plan keeps as they are whose pins hold a provider
     /// where it is ([`Hold`]).
     pub holds: Vec<Hold>,
@@ -997,6 +1000,7 @@ fn analyse_with(
         world.rebuilds = rebuilds;
         world.refused = stale.refused;
         world.abandoned = stale.abandoned;
+        world.abandoned_pins = stale.abandoned_pins;
         world.holdable = stale.holdable;
         world.bootstrap = bootstrap::select(&world, ctx.1);
         return Ok(world);
@@ -1017,6 +1021,7 @@ fn judge(
             refused: Vec::new(),
             holdable: Vec::new(),
             abandoned: BTreeSet::new(),
+            abandoned_pins: Vec::new(),
         }
     } else {
         let memos = Memos::new(
@@ -1187,6 +1192,7 @@ fn walk(
         rebuilds: BTreeSet::new(),
         refused: Vec::new(),
         abandoned: BTreeSet::new(),
+        abandoned_pins: Vec::new(),
         holds: Vec::new(),
         stuck: BTreeSet::new(),
         holdable: Vec::new(),

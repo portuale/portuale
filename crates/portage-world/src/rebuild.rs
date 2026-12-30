@@ -140,6 +140,8 @@ pub struct Hold {
 pub(crate) struct Refusal {
     binding: RefusedBinding,
     hold: Option<Box<Hold>>,
+    /// The consumer records no stale `:=` atom, only a version pin.
+    pin_only: bool,
 }
 
 impl From<RefusedBinding> for Refusal {
@@ -147,6 +149,7 @@ impl From<RefusedBinding> for Refusal {
         Refusal {
             binding,
             hold: None,
+            pin_only: false,
         }
     }
 }
@@ -159,6 +162,8 @@ pub(crate) struct StaleBindings {
     pub(crate) holdable: Vec<Hold>,
     /// The consumers of `refused` that a depclean removes.
     pub(crate) abandoned: BTreeSet<String>,
+    /// The rows of `refused` for such a consumer that records only a version pin.
+    pub(crate) abandoned_pins: Vec<RefusedBinding>,
 }
 
 /// The recorded `USE` of the installed `key`, `+`/`-` markers stripped.
@@ -734,8 +739,12 @@ impl Scan<'_> {
                 Some(hit) if held => Refusal {
                     hold: self.hold_of(installed, &lost).map(Box::new),
                     binding: hit.refusal.clone(),
+                    pin_only: false,
                 },
-                _ => refuse(installed, &first, None).into(),
+                _ => Refusal {
+                    pin_only: stale.is_empty(),
+                    ..refuse(installed, &first, None).into()
+                },
             });
         };
         // A rebuild re-records the chosen ebuild's live dependencies: when
@@ -774,7 +783,10 @@ impl Scan<'_> {
                 return Ok(pinned || tree_names_provider(tree_args));
             }
             return Err(match hits.into_iter().next() {
-                Some(hit) => hit.refusal.into(),
+                Some(hit) => Refusal {
+                    pin_only: stale.is_empty(),
+                    ..hit.refusal.into()
+                },
                 None => {
                     let provider = portage_repo::parse_dep_atom(&first, "rebuild_stale")
                         .and_then(|a| {
@@ -806,6 +818,7 @@ impl Scan<'_> {
                     return Err(Refusal {
                         binding: hit.refusal,
                         hold: hold.map(Box::new),
+                        pin_only: false,
                     });
                 }
             }
@@ -859,6 +872,7 @@ pub(crate) fn slot_operator(
         kept: OnceCell::new(),
     };
     let mut abandoned = BTreeSet::new();
+    let mut abandoned_pins = Vec::new();
     let mut rebuild = BTreeSet::new();
     let mut refused: Vec<RefusedBinding> = Vec::new();
     let mut holdable: Vec<Hold> = Vec::new();
@@ -871,6 +885,9 @@ pub(crate) fn slot_operator(
             Err(refusal) => {
                 if scan.abandoned(&node, &installed) {
                     abandoned.insert(refusal.binding.consumer.clone());
+                    if refusal.pin_only {
+                        abandoned_pins.push(refusal.binding.clone());
+                    }
                 }
                 holdable.extend(refusal.hold.map(|h| *h));
                 refused.push(refusal.binding);
@@ -884,6 +901,7 @@ pub(crate) fn slot_operator(
         refused,
         holdable,
         abandoned,
+        abandoned_pins,
     }
 }
 
