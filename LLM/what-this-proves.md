@@ -1663,3 +1663,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1477 (2026-12-29).** `test_1477_every_held_provider_is_named.py`: the default solver under `--update` names the consumer of a provider it does not walk, and `--solver=pubgrub` names the consumer that accepts only an intermediate version; roots with nothing held get no note.
 
 **#1481 (2026-12-29).** `test_1481_log_directories_are_closed.py` and `test_1465_*`: a log directory portuale creates is closed to other users, and so is the remote work directory.
+
+**#1492 (2026-12-29).** `test_1492_a_same_slot_sub_slot_update_is_taken.py`: with the provider's revision bump inside the bound sub-slot also visible, `-puD @world` still takes the newer sub-slot as a plain upgrade and rebuilds the `:=` consumer, on both solvers.

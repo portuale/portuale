@@ -581,6 +581,7 @@ fn slot_operator_update_force_scan_forces_the_installed_childs_update() {
         std::fs::write(cachedir.join(format!("{pkg}-{pv}")), entry).unwrap();
     };
     write_pkg("forceprov", "1.0", "0/1", "");
+    write_pkg("forceprov", "1.0-r1", "0/1", "");
     write_pkg("forceprov", "2.0", "0/2", "");
     write_pkg("forcecons", "1.0", "0", "dev-libs/forceprov:=");
     write_pkg("forcecons2", "1.0", "0", "dev-libs/forceprov:=");
@@ -680,7 +681,35 @@ fn slot_operator_update_force_scan_forces_the_installed_childs_update() {
     ];
     assert_eq!(
         scan(&upgraded, &HashSet::new(), true),
-        (empty, BTreeSet::new())
+        (empty.clone(), BTreeSet::new())
+    );
+    // A revision bump inside the bound sub-slot is probed past: the consumers
+    // schedule, the already merging child does not join them.
+    let bumped = vec![
+        installed("forcecons"),
+        installed("forcecons2"),
+        GraphEntry {
+            outcome: PretendOutcome::Upgrade {
+                from: "1.0".into(),
+                to: "1.0-r1".into(),
+            },
+            slot: Some("0".into()),
+            sub_slot: Some("1".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
+            ..graph_entry("dev-libs", "forceprov", "1.0-r1")
+        },
+    ];
+    assert_eq!(
+        scan(&bumped, &HashSet::new(), true),
+        (
+            BTreeSet::from([cons, ("dev-libs".to_string(), "forcecons2".to_string())]),
+            BTreeSet::from([(
+                "dev-libs".to_string(),
+                "forceprov".to_string(),
+                "2.0".to_string()
+            )])
+        )
     );
     let _ = fs::remove_dir_all(&base);
 }

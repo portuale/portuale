@@ -29,7 +29,7 @@ pub(crate) struct SlotOperatorUpdateForceScanArgs<'a> {
 
 /// The forcing half of Portage's slot-operator update probe: the walk bound
 /// a built consumer's `:S/SS=` dep to the installed child and put no update
-/// of that child in the graph, but a visible same-slot higher-version
+/// of that child past that sub-slot in the graph, but a visible same-slot higher-version
 /// candidate exists that the consumer's replacement ebuild and every other
 /// parent accept. A hit schedules the consumer rebuild plus the forced child
 /// upgrade.
@@ -142,33 +142,45 @@ pub(crate) fn slot_operator_update_force_scan(
             built.sort_by(|a, b| (&a.category, &a.package).cmp(&(&b.category, &b.package)));
             for atom in built {
                 let child_cp = (atom.category.clone(), atom.package.clone());
-                // A child another consumer already forced still schedules this
-                // consumer: Portage probes every parent on its own.
-                if in_graph.contains(&child_cp) {
-                    continue;
-                }
                 if !update && !top_level_cps.contains(&child_cp) {
                     continue;
                 }
                 let (a_slot, a_sub) = (atom.slot.clone().unwrap(), atom.sub_slot.clone().unwrap());
-                // The graph's child: the walked installed instance in the
-                // bound slot.
-                let Some(child_ver) = installed_nodes.get(&child_cp).and_then(|vs| {
-                    vs.iter()
-                        .find(|v| read_vdb_slot(root, &child_cp.0, &child_cp.1, v).0 == a_slot)
-                        .cloned()
-                }) else {
-                    continue;
+                // The child's merge in the bound slot, when the plan has one.
+                let planned = entries.iter().find_map(|e| {
+                    (e.category == child_cp.0
+                        && e.package == child_cp.1
+                        && e.slot.as_deref() == Some(a_slot.as_str()))
+                    .then(|| Some((e, merge_bound_version(&e.outcome)?)))?
+                });
+                // A merge that stays in the bound sub-slot (a revision bump)
+                // still leaves a newer sub-slot to probe. A child in the graph
+                // any other way is the walk's own choice. A consumer that
+                // another one already forced is probed too: Portage probes
+                // every parent on its own.
+                let (child_ver, child_sub) = if in_graph.contains(&child_cp) {
+                    match planned {
+                        Some((e, version)) if e.sub_slot.as_deref() == Some(a_sub.as_str()) => {
+                            (version.clone(), a_sub.clone())
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    // The graph's child: the walked installed instance in the
+                    // bound slot.
+                    let Some(version) = installed_nodes.get(&child_cp).and_then(|vs| {
+                        vs.iter()
+                            .find(|v| read_vdb_slot(root, &child_cp.0, &child_cp.1, v).0 == a_slot)
+                    }) else {
+                        continue;
+                    };
+                    let (_, sub) = read_vdb_slot(root, &child_cp.0, &child_cp.1, version);
+                    let sub = if sub.is_empty() { a_slot.clone() } else { sub };
+                    (version.clone(), sub)
                 };
                 if is_excluded(&child_cp.0, &child_cp.1, &child_ver) {
                     continue;
                 }
-                let (_, child_sub) = read_vdb_slot(root, &child_cp.0, &child_cp.1, &child_ver);
-                let child_sub = if child_sub.is_empty() {
-                    a_slot.clone()
-                } else {
-                    child_sub
-                };
                 // The replacement parent's atoms on the child's cp.
                 let parent_atoms: Vec<&str> = live_atoms
                     .iter()
@@ -222,9 +234,12 @@ pub(crate) fn slot_operator_update_force_scan(
                 consumers.insert(cp.clone());
                 scheduled.insert(cp.clone());
                 // The installed child joins the replace set with its parent
-                // (`_slot_operator_update_backtrack`, `child.installed`).
-                consumers.insert(child_cp.clone());
-                scheduled.insert(child_cp.clone());
+                // (`_slot_operator_update_backtrack`, `child.installed`). A
+                // child already merging is not a rebuild.
+                if !in_graph.contains(&child_cp) {
+                    consumers.insert(child_cp.clone());
+                    scheduled.insert(child_cp.clone());
+                }
                 forced.insert((child_cp.0.clone(), child_cp.1.clone(), cand.version.clone()));
             }
         }
