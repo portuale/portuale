@@ -31,3 +31,7 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn of (`--rebuilt-binaries`, #1218)
 - When `req.rebuilt_binaries` is set and binaries are eligible, an installed cpv with a local binary build of the same cpv whose `BUILD_TIME` differs per `rebuilt_binary_changed` joins `rebuild`, so the solver picks the newer build. This matches Portage's auto-enable of `--rebuilt-binaries` under `--usepkgonly --deep --update` (g3_slotop control run c).
+
+## fn tree_drift_rebuilds
+
+- #1515: `--changed-deps`, `--changed-slot` and `--newrepo` rebuilds, with the default walk's reach: named packages (holder-pass pins excluded), every installed cpv under unlimited `--deep`, the cps within `--deep=N`. The ebuild compared is the visible one of the same version from the highest-priority repo; without one the package is left alone. The reasons travel in `KeptInstalled::tree_drift` to the `R` row's `Reinstall` flags.

@@ -518,6 +518,7 @@ pub(crate) fn backtrack_missed_updates(
                         category: cat.clone(),
                         package: pkg.clone(),
                         slot: slot.clone(),
+                        version: ver.clone(),
                         atom: atom.clone(),
                         held: None,
                     });

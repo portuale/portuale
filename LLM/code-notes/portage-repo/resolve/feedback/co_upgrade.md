@@ -103,3 +103,8 @@ The first atom that rejects the new one can be an unused `||` arm
 ## fn co_upgrade_request (per slot)
 Skip rows are grouped by `(package, slot)`: the consumer of one slot must not
 withhold the co-upgrade of another (#1505).
+
+## fn note_stopped_updates
+
+- #1516: the pubgrub plan records no missed update, so it named only the held provider. This adds one `SkippedMissingDep` row, with its holder, per wanted installed package whose newest version needs a provider a held-back note names. Only under `--update`; a slot that already has a row is left alone. Called from `sound_or_default`.
+- #1517: `explain_dropped_args` asks for the holders of `=cat/pkg-ver`, the skipped version. Asking by slot read the newest visible ebuild, which an argument such as `<a-3` leaves out of the plan.

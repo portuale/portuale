@@ -105,6 +105,8 @@ pub struct SkippedMissingDep {
     pub category: String,
     pub package: String,
     pub slot: String,
+    /// The highest skipped version of the slot. Only the holder lines use it.
+    pub version: String,
     /// The dependency atom of the missed version that could not be met.
     pub atom: String,
     /// The installed consumers behind that, when one holds a dependency.

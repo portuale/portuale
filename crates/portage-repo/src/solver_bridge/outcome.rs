@@ -286,15 +286,18 @@ pub(crate) fn bridge_outcome_for(
             // #34 S4: a USE-drift rebuild carries its changed flags.
             let cpv = format!("{cp}-{version}");
             let outcome = match kept {
-                Some(kept) if kept.rebuild.contains(&cpv) => PretendOutcome::Reinstall {
-                    version: version.to_string(),
-                    changed_flags: kept.use_drift.get(&cpv).cloned().unwrap_or_default(),
-                    deps_changed: false,
-                    slot_changed: false,
-                    rebuilt_binary: false,
-                    new_repo: false,
-                    slot_operator_rebuild: false,
-                },
+                Some(kept) if kept.rebuild.contains(&cpv) => {
+                    let drift = kept.tree_drift.get(&cpv).copied().unwrap_or_default();
+                    PretendOutcome::Reinstall {
+                        version: version.to_string(),
+                        changed_flags: kept.use_drift.get(&cpv).cloned().unwrap_or_default(),
+                        deps_changed: drift.deps,
+                        slot_changed: drift.slot,
+                        rebuilt_binary: false,
+                        new_repo: drift.repo,
+                        slot_operator_rebuild: false,
+                    }
+                }
                 _ => PretendOutcome::AlreadyInstalled {
                     version: version.to_string(),
                 },

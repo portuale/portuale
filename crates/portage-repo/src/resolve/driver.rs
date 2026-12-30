@@ -74,10 +74,12 @@ pub(crate) fn sound_or_default(
     if breaks_installed(&ctx, &result) || unsound_plan(&ctx, &result).is_some() {
         return backtracking_resolve(req);
     }
-    if let Some(followed) = follow_abandoned(&ctx, req, &result) {
+    if let Some(mut followed) = follow_abandoned(&ctx, req, &result) {
+        note_stopped_updates(&ctx, &mut followed);
         return Ok(followed);
     }
     note_orphaned(&ctx, &mut result);
+    note_stopped_updates(&ctx, &mut result);
     Ok(result)
 }
 

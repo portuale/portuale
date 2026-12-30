@@ -451,9 +451,75 @@ pub(crate) fn explain_dropped_args(ctx: &ResolveCtx<'_>, result: &mut GraphResul
         missing
     });
     for row in &mut result.skipped_missing_deps {
-        let slot = format!("{}/{}:{}", row.category, row.package, row.slot);
-        row.held = consumers.held_dependency(&slot);
+        let skipped = format!("={}/{}-{}", row.category, row.package, row.version);
+        row.held = consumers.held_dependency(&skipped);
     }
+}
+
+/// Lists, with their holders, the packages whose update a held provider stops,
+/// for a plan from a solver that records no missed update. It changes no plan.
+pub(crate) fn note_stopped_updates(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    if !ctx.update || result.held_back_no_route.is_empty() {
+        return;
+    }
+    let Some(consumers) = Consumers::new(ctx, &result.entries) else {
+        return;
+    };
+    let mut rows: Vec<SkippedMissingDep> = Vec::new();
+    for old in consumers.installed.iter() {
+        let cp = (old.category.clone(), old.package.clone());
+        let named = ctx.atoms.iter().find(|a| {
+            parse_dep_atom(a, "co_upgrade")
+                .is_some_and(|p| (&p.category, &p.package) == (&cp.0, &cp.1))
+        });
+        let wanted = named.is_some()
+            || (consumers.reached(old) && request_updates(ctx.atoms, ctx.update, &ctx.deep, &cp));
+        let key = (&old.category, &old.package, &old.slot);
+        let said = result
+            .skipped_missing_deps
+            .iter()
+            .map(|r| (&r.category, &r.package, &r.slot))
+            .chain(
+                result
+                    .skipped_updates
+                    .iter()
+                    .map(|r| (&r.category, &r.package, &r.slot)),
+            )
+            .any(|k| k == key);
+        if !wanted || said {
+            continue;
+        }
+        let Some((version, _)) = consumers.final_instance(old) else {
+            continue;
+        };
+        let any = format!("{}/{}", cp.0, cp.1);
+        let Some((newest, _)) = newest_wanted(ctx, old, &version, named.unwrap_or(&any)) else {
+            continue;
+        };
+        // Only a hold the notes already name.
+        let Some(held) = consumers
+            .held_dependency(&format!("={any}-{newest}"))
+            .filter(|h| {
+                parse_dep_atom(&h.needs, "co_upgrade").is_some_and(|p| {
+                    result
+                        .held_back_no_route
+                        .iter()
+                        .any(|n| (&n.category, &n.package) == (&p.category, &p.package))
+                })
+            })
+        else {
+            continue;
+        };
+        rows.push(SkippedMissingDep {
+            category: cp.0,
+            package: cp.1,
+            slot: old.slot.clone(),
+            version: newest,
+            atom: held.needs.clone(),
+            held: Some(held),
+        });
+    }
+    result.skipped_missing_deps.extend(rows);
 }
 
 /// Adds to the skipped-update rows the installed consumers that hold the same

@@ -17,6 +17,9 @@ pub(crate) struct KeptInstalled {
     /// Changed USE flags per rebuilt cpv (`--newuse`/`--changed-use` drift),
     /// carried into the `R` row's `Reinstall.changed_flags`.
     pub(crate) use_drift: HashMap<String, Vec<String>>,
+    /// Why a cpv is rebuilt for `--changed-deps`, `--changed-slot` or
+    /// `--newrepo`.
+    pub(crate) tree_drift: HashMap<String, TreeDrift>,
     /// `--autounmask-use` flips a rebuilt cpv is planned with (`(flag, enabled)`):
     /// Portage shows the package with the flipped USE and expands its deps
     /// with it, while the change itself stays a suggestion.
@@ -37,6 +40,87 @@ pub(crate) struct KeptInstalled {
     /// Build-time deps are traversed (`--with-bdeps`, on unless `--usepkg`
     /// or `--with-bdeps=n`): gates the kept-buildtime fold below.
     pub(crate) with_bdeps: bool,
+}
+
+/// How an installed package differs from the ebuild of its version, for the
+/// options that ask for a rebuild then.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TreeDrift {
+    pub(crate) deps: bool,
+    pub(crate) slot: bool,
+    pub(crate) repo: bool,
+}
+
+/// The installed packages the run reaches (named, or walked by `--deep`) that
+/// `--changed-deps`, `--changed-slot` or `--newrepo` asks to rebuild. `walked`
+/// holds the cps within `--deep=N`; `pinned` the cpvs the holder pass named.
+// Portage: depgraph.py, _changed_deps, _changed_slot, _equiv_ebuild
+fn tree_drift_rebuilds(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    walked: &HashSet<String>,
+    pinned: &[&str],
+) -> HashMap<String, TreeDrift> {
+    let mut found = HashMap::new();
+    if req.empty || !(req.changed_deps || req.changed_slot || req.newrepo) {
+        return found;
+    }
+    let named: Vec<_> = req
+        .atoms
+        .iter()
+        .filter(|a| !a.strip_prefix('=').is_some_and(|c| pinned.contains(&c)))
+        .filter_map(|a| portage_solver::Dep::parse(a).ok())
+        .filter(|d| d.blocker.is_none())
+        .collect();
+    for inst in installed {
+        let cp = format!("{}/{}", inst.category, inst.package);
+        let reached = matches!(req.deep, Deep::Unlimited)
+            || walked.contains(&cp)
+            || named.iter().any(|d| {
+                d.cpn.to_string() == cp && target_slot(d).is_none_or(|slot| slot == inst.slot)
+            });
+        if !reached {
+            continue;
+        }
+        let (category, package) = (&inst.category, &inst.package);
+        let Ok(candidates) = lazy.gate().repo_candidates(category, package) else {
+            continue;
+        };
+        let Some(ebuild) = candidates
+            .iter()
+            .filter(|c| c.version == inst.version)
+            .filter(|c| crate::visibility::is_visible(c, category, package, &req.config))
+            .max_by_key(|c| c.repo_priority)
+        else {
+            continue;
+        };
+        let drift = TreeDrift {
+            deps: req.changed_deps
+                && crate::deps_changed(crate::DepsChangedArgs {
+                    root: &req.root,
+                    category,
+                    package,
+                    version: &inst.version,
+                    with_bdeps: req.with_bdeps,
+                    gate: lazy.gate(),
+                }),
+            slot: req.changed_slot
+                && crate::slot_changed(lazy.gate(), &req.root, category, package, &inst.version),
+            repo: req.newrepo
+                && crate::new_repo_changed(
+                    &req.root,
+                    category,
+                    package,
+                    &inst.version,
+                    &ebuild.repo_name,
+                ),
+        };
+        if drift.deps || drift.slot || drift.repo {
+            found.insert(inst.cpv(), drift);
+        }
+    }
+    found
 }
 
 /// The installed cpvs that are the best accepted version of a root target,
@@ -170,8 +254,7 @@ impl KeptInstalled {
         // before the provider is built. The adapter re-lists the repo
         // candidate for that cpv (`LoadedVersion` drops it); an installed
         // version gone from the repo has no candidate to compare, so it
-        // stays out. `--changed-deps`, `--changed-slot` and `--newrepo`
-        // triggers are out of scope (no corpus mode sets them).
+        // stays out.
         // Portage: depgraph.py, _reinstall_for_flags.
         let mut use_drift = HashMap::new();
         if req.newuse || req.changed_use {
@@ -309,6 +392,8 @@ impl KeptInstalled {
                     .collect()
             })
             .unwrap_or_default();
+        let tree_drift = tree_drift_rebuilds(req, lazy, installed, &bounded_reached, pinned);
+        rebuild.extend(tree_drift.keys().cloned());
         // #34 S5 G1: hoisted so the G2 pass below can skip children Portage
         // re-selects away from (their version changes; a USE atom against
         // the installed version no longer applies).
@@ -319,6 +404,7 @@ impl KeptInstalled {
             installed: all,
             rebuild,
             use_drift,
+            tree_drift,
             autounmask_use: HashMap::new(),
             deep,
             offers_installed_only: deep || (req.selective && !req.empty),

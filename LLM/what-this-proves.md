@@ -1704,3 +1704,5 @@ A held package stays explained and rebuildable: both solvers name the
 consumer that holds it and keep the rebuilds the request asks for, the
 fast plan names every version it passes over, in text and in JSON, and a
 note about one slot no longer mentions another.
+
+The held-package work now covers both solvers: pubgrub honours --changed-deps, --changed-slot and --newrepo, names the package whose update a holder stops, and the holder lines describe the version that was skipped. Tests that bypass the repos filter pin their repo set, so they no longer read the host configuration.

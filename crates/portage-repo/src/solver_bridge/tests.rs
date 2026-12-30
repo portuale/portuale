@@ -3374,6 +3374,7 @@ fn s6_kept(installed: &[&str], rebuild: &[&str], deep: bool) -> super::KeptInsta
         rebuild: rebuild.iter().map(|cpv| cpv.to_string()).collect(),
         downgrade: std::collections::HashSet::new(),
         use_drift: std::collections::HashMap::new(),
+        tree_drift: std::collections::HashMap::new(),
         autounmask_use: std::collections::HashMap::new(),
         deep,
         offers_installed_only: deep,

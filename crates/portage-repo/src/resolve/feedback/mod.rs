@@ -27,8 +27,8 @@ pub(crate) use circular_dead_end::*;
 pub(crate) use co_upgrade::{
     Followers, HolderRouteArgs, Route, WithheldProvider, co_upgrade_request, drop_menu_rows,
     explain_dropped_args, holder_has_route, holder_routes, name_other_holders,
-    note_held_requirements, note_part_way_updates, provider_atoms, recorded_runtime,
-    request_updates, tree_follow_atoms, tree_route_atoms,
+    note_held_requirements, note_part_way_updates, note_stopped_updates, provider_atoms,
+    recorded_runtime, request_updates, tree_follow_atoms, tree_route_atoms,
 };
 pub use co_upgrade::{
     HolderFollowArgs, hold_message, holder_follows, left_out_message, provider_atoms_accept,
