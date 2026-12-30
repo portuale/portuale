@@ -64,6 +64,18 @@ pub struct HeldBackNoRoute {
     pub holders: Vec<(String, String, String)>,
 }
 
+/// A set member left out of the plan because it needs a newer provider than
+/// installed packages accept. A note, never a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldArg {
+    /// The set member's atom.
+    pub atom: String,
+    /// The dependency atom, of it or of one of its dependencies, that is held.
+    pub needs: String,
+    /// `(category/package, version, recorded dependency atom)` per holder, sorted.
+    pub holders: Vec<(String, String, String)>,
+}
+
 /// A stale slot-operator binding the plan does not repair: an installed
 /// consumer whose recorded versioned dependency forbids the provider version
 /// the plan leaves behind, or that has no ebuild left to rebuild from. A note,

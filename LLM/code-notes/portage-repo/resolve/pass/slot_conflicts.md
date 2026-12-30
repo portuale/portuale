@@ -22,3 +22,7 @@ The installed instance must satisfy the `[flag]` dependency too (`installed_entr
 
 ## fn repoint_entry (#1459)
 - The row took the keeper's version and `use_flags_display` but kept the rendered USE columns of the removed instance, so `-pv` showed `USE="-foo"` for a `c-1` built with `foo`. `refresh_entry_use_display` renders them again.
+
+## fn keeper_use_changes
+The keeper of a solved conflict skipped `--newuse`/`--changed-use`, so a
+held package was not rebuilt under `-uDN` (#1506).

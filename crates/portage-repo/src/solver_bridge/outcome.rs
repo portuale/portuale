@@ -103,6 +103,7 @@ pub(crate) fn graph_result_from_order(
         skipped_missing_dep_full: Vec::new(),
         held_back_use: Vec::new(),
         held_back_no_route: Vec::new(),
+        held_args: Vec::new(),
         pin_holds: Vec::new(),
         breaks_installed: false,
         blocked_orphans: Vec::new(),

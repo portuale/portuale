@@ -149,3 +149,8 @@ Parameters a backtracking pass runs with.
 
 ## fn replaces_installed
 - Read by `apply_outcome_fallbacks` (`pass/outcome_fallbacks.rs`) for both flips (a `Reinstall` marked `slot_operator_rebuild`, an `AlreadyInstalled` turned into the rebuild).
+
+## fn slot_conflict_mask_choices (other slots' pullers)
+`slot_pullers` is keyed by package. A puller of another slot listed as a
+parent of this one became part of the "masked with" sibling set, so the
+branch that only drops the newer version was never searched (#1503).

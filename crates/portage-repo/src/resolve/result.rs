@@ -321,6 +321,9 @@ pub struct GraphResult {
     /// Updates withheld because an installed holder has no route to follow them
     /// (see [`HeldBackNoRoute`]); a note the renderer prints, rc untouched.
     pub held_back_no_route: Vec<HeldBackNoRoute>,
+    /// Set members left out because one of their dependencies is held (see
+    /// [`HeldArg`]); they are not in `missing_args`.
+    pub held_args: Vec<HeldArg>,
     /// `(consumer cat/pkg-ver, provider cat/pkg)` for each provider the plan
     /// keeps where it is for an installed consumer that cannot follow; the
     /// skip block adds the one action the user has (unmerge the consumer).

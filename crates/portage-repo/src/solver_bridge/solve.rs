@@ -729,7 +729,9 @@ pub(crate) fn resolve_pubgrub_at(
     // An atom the holder pass added only pins a version; it is not a request to
     // reinstall it, so it prints no `R` row.
     for atom in opts.extra_atoms.iter().filter(|a| !asked.contains(a)) {
-        if let Some(cpv) = atom.strip_prefix('=') {
+        if let Some(cpv) = atom.strip_prefix('=')
+            && !kept.use_drift.contains_key(cpv)
+        {
             kept.rebuild.remove(cpv);
         }
     }

@@ -140,6 +140,31 @@ pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) 
         .into_iter()
         .flatten()
         .map(|(pc, pp, pv, atom)| ((pc.clone(), pp.clone(), pv.clone()), atom.clone()));
+    // The pullers are keyed by package. One that accepts no instance here and
+    // names another slot, or takes an installed instance of one, is a parent
+    // of that slot.
+    let installed = installed_refs(root, &sc.category, &sc.package);
+    let other_slot = |atom: &str| {
+        let takes = |version: &str, slot: &str, sub: &str| {
+            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields
+            let cpv = format!("{}/{}-{version}:{slot}/{sub}", sc.category, sc.package);
+            portage_dep::match_from_list(portage_dep::without_use(atom), &[cpv.as_str()])
+                .is_some_and(|m| !m.is_empty())
+        };
+        let named = || {
+            parse_dep_atom(atom, "mask_choice_parents")
+                .and_then(|a| a.slot)
+                .is_some_and(|slot| slot != sc.slot)
+        };
+        !sc.instances
+            .iter()
+            .any(|i| takes(&i.version, &sc.slot, &i.sub_slot))
+            && (named()
+                || installed
+                    .iter()
+                    .any(|r| r.slot != sc.slot && takes(&r.version, &r.slot, &r.sub_slot)))
+    };
+    let puller_parents = puller_parents.filter(|(_, atom)| !other_slot(atom));
     for parent in puller_parents.chain(record_parents) {
         if !all_parents.contains(&parent) {
             all_parents.push(parent);

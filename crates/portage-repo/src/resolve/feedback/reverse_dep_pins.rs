@@ -495,15 +495,39 @@ pub(crate) fn or_branch_vdb_deselected_set(
     demoted
 }
 
-/// The `(neg, version)` masks this pass would create for `cp`: every merge-bound
-/// entry of the package whose atom the pin does not satisfy.
-fn masked_versions(pass: &PassResult, cp: &(String, String)) -> Vec<(String, String)> {
+/// Whether a merge into `slot` can break `pin`. A pin that accepts an installed
+/// instance holds that instance's slot and no other.
+pub(crate) fn pin_concerns_slot(installed: &[InstalledRef], pin: &RevDepPin, slot: &str) -> bool {
+    let mut held = installed
+        .iter()
+        .filter(|r| {
+            let cpv = format!(
+                // match-str-ok: partial form (no ::repo) built from the installed record
+                "{}/{}-{}:{}/{}",
+                pin.cp.0, pin.cp.1, r.version, r.slot, r.sub_slot
+            );
+            portage_dep::match_from_list(portage_dep::without_use(&pin.atom), &[cpv.as_str()])
+                .is_some_and(|m| !m.is_empty())
+        })
+        .peekable();
+    held.peek().is_none() || held.any(|r| r.slot == slot)
+}
+
+/// The `(neg, version)` masks this pass would create for the pin: every
+/// merge-bound entry of its package in a slot the pin holds.
+fn masked_versions(root: &Path, pass: &PassResult, pin: &RevDepPin) -> Vec<(String, String)> {
+    let installed = installed_refs(root, &pin.cp.0, &pin.cp.1);
     pass.entries
         .iter()
-        .filter(|e| e.category == cp.0 && e.package == cp.1)
+        .filter(|e| e.category == pin.cp.0 && e.package == pin.cp.1)
+        .filter(|e| {
+            e.slot
+                .as_deref()
+                .is_none_or(|slot| pin_concerns_slot(&installed, pin, slot))
+        })
         .filter_map(|e| {
             let version = merge_bound_version(&e.outcome)?.clone();
-            Some((format!("!={}/{}-{version}", cp.0, cp.1), version))
+            Some((format!("!={}/{}-{version}", pin.cp.0, pin.cp.1), version))
         })
         .collect()
 }
@@ -561,13 +585,19 @@ fn merge_candidate(entries: &[GraphEntry], cp: &(String, String), version: &str)
 /// one slot whose merge entry it breaks, so the constraint leaves the other
 /// slots of the package alone. Two broken slots (or none) keep it unscoped.
 // Portage: depgraph.py, _slot_operator_check_reverse_dependencies (the slot node's parents)
-pub(crate) fn slot_scoped_pin_atom(entries: &[GraphEntry], pin: &RevDepPin) -> String {
+pub(crate) fn slot_scoped_pin_atom(root: &Path, entries: &[GraphEntry], pin: &RevDepPin) -> String {
     if parse_dep_atom(&pin.atom, "pin_scope").is_none_or(|a| a.slot.is_some()) {
         return pin.atom.clone();
     }
+    let installed = installed_refs(root, &pin.cp.0, &pin.cp.1);
     let broken_slots: HashSet<&str> = entries
         .iter()
         .filter(|e| e.category == pin.cp.0 && e.package == pin.cp.1)
+        .filter(|e| {
+            e.slot
+                .as_deref()
+                .is_none_or(|slot| pin_concerns_slot(&installed, pin, slot))
+        })
         .filter_map(|e| {
             let version = merge_bound_version(&e.outcome)?;
             let candidate = merge_candidate(entries, &pin.cp, version)?;
@@ -643,7 +673,7 @@ pub(crate) fn apply_enforced_pin(
             .map(|built| (pin.consumer.clone(), built.clone()))
             .chain(std::iter::once((pin.consumer.clone(), pin.atom.clone())))
             .collect();
-        for (neg, ver) in masked_versions(pass, &pin.cp) {
+        for (neg, ver) in masked_versions(root, pass, pin) {
             let candidate = merge_candidate(&pass.entries, &pin.cp, &ver);
             if candidate.as_deref().is_some_and(|candidate| {
                 portage_dep::match_from_list(&pin.atom, &[candidate]).is_some_and(|m| !m.is_empty())
@@ -693,7 +723,7 @@ pub(crate) fn apply_enforced_pin(
     if fresh_atom {
         // Enforced pins are positive enforcement atoms, not masks -- exactly like
         // the solvable-conflict wants above.
-        let atom = slot_scoped_pin_atom(&pass.entries, pin);
+        let atom = slot_scoped_pin_atom(root, &pass.entries, pin);
         grown
             .target_pin_filed
             .insert((pin.cp.clone(), atom.clone()));
@@ -751,7 +781,7 @@ pub(crate) fn step_reverse_dep_pins(
         )) {
             continue;
         }
-        for (neg, ver) in masked_versions(pass, &pin.cp) {
+        for (neg, ver) in masked_versions(ctx.root, pass, &pin) {
             let candidate = merge_candidate(&pass.entries, &pin.cp, &ver);
             if candidate.as_deref().is_some_and(|candidate| {
                 portage_dep::match_from_list(&pin.atom, &[candidate]).is_some_and(|m| !m.is_empty())

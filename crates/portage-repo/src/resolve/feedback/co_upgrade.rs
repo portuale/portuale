@@ -252,25 +252,30 @@ pub(crate) fn co_upgrade_request(
     if ctx.config.complete_seed_atoms.is_empty() && ctx.config.blocker_retry_seed_atoms.is_empty() {
         return (None, Vec::new());
     }
-    let mut providers: Vec<(String, String)> = first
+    let mut slots: Vec<(String, String, String)> = first
         .skipped_updates
         .iter()
-        .map(|row| (row.category.clone(), row.package.clone()))
+        .map(|row| (row.category.clone(), row.package.clone(), row.slot.clone()))
         .collect();
-    providers.sort();
-    providers.dedup();
+    slots.sort();
+    slots.dedup();
     let installed = all_installed_packages(ctx.root);
     let mut extra = req.clone();
     let mut followers: Vec<Followers> = Vec::new();
     let mut notes: Vec<HeldBackNoRoute> = Vec::new();
-    for cp in providers {
+    for (category, package, slot) in slots {
+        let cp = (category, package);
         if !request_updates(&req.atoms, req.update, &req.deep, &cp) {
             continue;
         }
+        let old = installed
+            .iter()
+            .find(|i| (&i.category, &i.package, &i.slot) == (&cp.0, &cp.1, &slot))
+            .map(|i| i.version.as_str());
         let rows: Vec<&SkippedUpdate> = first
             .skipped_updates
             .iter()
-            .filter(|r| (&r.category, &r.package) == (&cp.0, &cp.1))
+            .filter(|r| (&r.category, &r.package, &r.slot) == (&cp.0, &cp.1, &slot))
             .collect();
         let Some(new) = rows.first().map(|r| {
             format!(
@@ -318,11 +323,8 @@ pub(crate) fn co_upgrade_request(
             with_bdeps: ctx.with_bdeps,
             provider: &cp,
             new: &new,
-            slot: &rows[0].slot,
-            installed_version: installed
-                .iter()
-                .find(|i| (&i.category, &i.package, &i.slot) == (&cp.0, &cp.1, &rows[0].slot))
-                .map_or("", |i| i.version.as_str()),
+            slot: &slot,
+            installed_version: old.unwrap_or_default(),
             skipped_version: &rows[0].skipped_version,
             holders: &holders,
         });
@@ -421,6 +423,32 @@ pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphRes
         notes.extend(consumers.note(old, (&end, &new), &newest));
     }
     result.held_back_no_route.extend(notes);
+}
+
+/// Takes out of `missing_args` the set members that are not missing: those
+/// installed from a visible ebuild, and those that need a provider a kept
+/// consumer holds. The latter go to `held_args`. It changes no plan.
+pub(crate) fn explain_dropped_args(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    if result.missing_args.is_empty() {
+        return;
+    }
+    let Some(consumers) = Consumers::new(ctx, &result.entries) else {
+        return;
+    };
+    let held_args = &mut result.held_args;
+    result.missing_args.retain(|atom| {
+        let kept = installed_matches(ctx.root, atom)
+            .unwrap_or_default()
+            .iter()
+            .any(|cpv| can_merge(ctx.gate(), ctx.config, &format!("={cpv}")));
+        if kept {
+            return false;
+        }
+        let held = consumers.held_dependency(atom);
+        let missing = held.is_none();
+        held_args.extend(held);
+        missing
+    });
 }
 
 /// Adds to the skipped-update rows the installed consumers that hold the same
@@ -652,6 +680,107 @@ impl<'c, 'a> Consumers<'c, 'a> {
         });
         holders.retain(|((c, p, v), _)| kept.contains(&format!("{c}/{p}-{v}")));
         holders
+    }
+
+    /// The first dependency under `arg` that needs a newer provider than a
+    /// kept consumer accepts.
+    fn held_dependency(&self, arg: &str) -> Option<HeldArg> {
+        let mut queue = vec![arg.to_string()];
+        let mut seen = HashSet::new();
+        while let Some(atom) = queue.pop() {
+            for needs in self.newest_dependencies(&atom) {
+                if needs.starts_with('!')
+                    || !seen.insert(needs.clone())
+                    || atom_matches_installed(self.ctx.root, &needs, self.ctx.config)
+                {
+                    continue;
+                }
+                let Some(parsed) = parse_dep_atom(&needs, "co_upgrade") else {
+                    continue;
+                };
+                let provider = (parsed.category, parsed.package);
+                let mut holders: Vec<(String, String, String)> = self
+                    .installed
+                    .iter()
+                    .filter(|i| (&i.category, &i.package) == (&provider.0, &provider.1))
+                    .filter_map(|old| {
+                        let (_, new) = newest_wanted(self.ctx, old, &old.version, &needs)?;
+                        Some(self.holders(&provider, (&old.match_str(self.ctx.root), &new)))
+                    })
+                    .flatten()
+                    .map(|((c, p, v), pin)| (format!("{c}/{p}"), v, pin))
+                    .collect();
+                if !holders.is_empty() {
+                    holders.sort();
+                    holders.dedup();
+                    return Some(HeldArg {
+                        atom: arg.to_string(),
+                        needs,
+                        holders,
+                    });
+                }
+                queue.push(needs);
+            }
+        }
+        None
+    }
+
+    /// The dependency atoms of the newest visible ebuild that matches `atom`,
+    /// reduced with its configured USE; sorted.
+    fn newest_dependencies(&self, atom: &str) -> Vec<String> {
+        let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
+            return Vec::new();
+        };
+        let (cat, pkg) = (&parsed.category, &parsed.package);
+        let Ok(candidates) = self.ctx.gate().repo_candidates(cat, pkg) else {
+            return Vec::new();
+        };
+        let Some(c) = candidates
+            .iter()
+            .filter(|c| {
+                let found = c.match_str(cat, pkg);
+                crate::visibility::is_visible(c, cat, pkg, self.ctx.config)
+                    && portage_dep::match_from_list(
+                        portage_dep::without_use(atom),
+                        &[found.as_str()],
+                    )
+                    .is_some_and(|m| !m.is_empty())
+            })
+            .max_by(|a, b| vercmp_ordering(&a.version, &b.version))
+        else {
+            return Vec::new();
+        };
+        let pf = format!("{pkg}-{}", c.version);
+        let Ok(meta) = repo_aux_metadata(&c.repo_location, cat, &pf) else {
+            return Vec::new();
+        };
+        let use_flags = effective_use_flags(EffectiveUseFlagsArgs {
+            config: self.ctx.config,
+            iuse: &c.iuse,
+            keywords: &c.keywords,
+            candidate_str: &c.match_str(cat, pkg),
+            build_id: c.build_id.as_deref(),
+            category: cat,
+            package: pkg,
+            eapi: &c.eapi,
+            masked_use: &c.masked_use,
+            restrict: &c.restrict,
+            properties: &c.properties,
+        });
+        let build: &[&str] = if self.ctx.with_bdeps {
+            &["DEPEND", "BDEPEND"]
+        } else {
+            &[]
+        };
+        let mut atoms: Vec<String> = ["RDEPEND", "PDEPEND", "IDEPEND"]
+            .iter()
+            .chain(build)
+            .filter_map(|key| meta.get(*key))
+            .filter_map(|text| flat_dep_atoms(text, &use_flags))
+            .flatten()
+            .collect();
+        atoms.sort();
+        atoms
     }
 
     /// The note for the provider `installed` kept below `new` (version

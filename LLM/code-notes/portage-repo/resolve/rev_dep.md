@@ -187,3 +187,9 @@ Constraints that installed reverse dependencies put on an upgrade.
 
 ## fn or_menu_keeps_installed
 - Backlog numbers removed from the comment (original text): Whether the installed consumer's recorded deps hold a `||` group with an arm matching an installed instance of `provider`: the merge keeps that instance alongside the upgrade (the keep-both outcome), so a built pin the upgrade breaks is a real conflict, not a report-only row. Without such an arm the merge supersedes the instance and the atom stays report-only. Host-verified both ways (backlog #641): p569virt's `=5.42*` menu arm keeps installed 5.42 while 5.44 merges (Portage rebuilds both with `r`), while a plain built pin with no keeping menu (slotbind's `:2/2=`, the kept-instance unit twin) merges with a plain `U` and no rebuild. Mirrors the walk's own `||` choice the way `dep_zapdeps` arm selection does, evaluated against the installed db.
+
+## fn rev_dep_pin_holdable (hard atoms of another slot)
+A slotless hard atom such as `=cat/p-2.1` used to make a pin on `p:1` look
+jointly unsatisfiable, so the pin was dropped and the run ended in a slot
+conflict. It now counts only for a slot it has a candidate in, or for all
+slots when no slot has one.

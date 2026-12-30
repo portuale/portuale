@@ -158,20 +158,8 @@ pub(crate) fn rev_dep_pin_holdable(args: RevDepPinHoldableArgs<'_>) -> bool {
     if constrained.is_empty() {
         return true;
     }
-    // Installed instances count too (withholding keeps them).
-    let holds_for = |slot: &String, cands: &[String]| {
-        cands.iter().any(|s| {
-            let refs = [s.as_str()];
-            if portage_dep::match_from_list(pin, &refs).is_none_or(|m| m.is_empty()) {
-                return false;
-            }
-            hard_parsed.iter().all(|(text, h)| {
-                if h.slot.is_some() && h.slot.as_deref() != Some(slot.as_str()) {
-                    return true;
-                }
-                portage_dep::match_from_list(text, &refs).is_some_and(|m| !m.is_empty())
-            })
-        })
+    let matches = |atom: &str, cpv: &str| {
+        portage_dep::match_from_list(atom, &[cpv]).is_some_and(|m| !m.is_empty())
     };
     constrained.iter().any(|slot| {
         let repo_cands: Vec<String> = cands
@@ -179,10 +167,7 @@ pub(crate) fn rev_dep_pin_holdable(args: RevDepPinHoldableArgs<'_>) -> bool {
             .filter(|c| &c.slot == *slot)
             .map(|c| c.match_str(&cp.0, &cp.1))
             .collect();
-        if holds_for(slot, &repo_cands) {
-            return true;
-        }
-        // Installed instances at this slot (withholding keeps them).
+        // Installed instances count too (withholding keeps them).
         let inst_cands: Vec<String> = all_installed_packages(root)
             .iter()
             .filter(|p| p.category == cp.0 && p.package == cp.1)
@@ -203,7 +188,29 @@ pub(crate) fn rev_dep_pin_holdable(args: RevDepPinHoldableArgs<'_>) -> bool {
                 })
             })
             .collect();
-        holds_for(slot, &inst_cands)
+        // A hard atom that only another slot can meet asks nothing of this one.
+        let asked: Vec<&str> = hard_parsed
+            .iter()
+            .filter(|(text, h)| match h.slot.as_deref() {
+                Some(named) => named == slot.as_str(),
+                None => {
+                    repo_cands
+                        .iter()
+                        .chain(&inst_cands)
+                        .any(|s| matches(text, s))
+                        || !cands
+                            .iter()
+                            .any(|c| matches(text, &c.match_str(&cp.0, &cp.1)))
+                }
+            })
+            .map(|(text, _)| *text)
+            .collect();
+        let holds_for = |cands: &[String]| {
+            cands
+                .iter()
+                .any(|s| matches(pin, s) && asked.iter().all(|text| matches(text, s)))
+        };
+        holds_for(&repo_cands) || holds_for(&inst_cands)
     })
 }
 

@@ -84,3 +84,13 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 ## fn left_out_message (#1510)
 
 `hold_message` without the `drop X from the request` action, for a package the fast plan leaves out on its own. `refusal_text` takes `request: Option<&str>` for this.
+
+## fn explain_dropped_args
+A set member the backtracking drops lands in `missing_args`, printed as
+"masked or don't exist". That is false for one installed from a visible ebuild
+and for one that only needs a held provider. Runs after
+`note_held_requirements`; the search itself still reads `missing_args`.
+
+## fn co_upgrade_request (per slot)
+Skip rows are grouped by `(package, slot)`: the consumer of one slot must not
+withhold the co-upgrade of another (#1505).

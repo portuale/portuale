@@ -154,6 +154,7 @@ pub(crate) fn assemble_result(
         skipped_missing_dep_full,
         held_back_use,
         held_back_no_route: Vec::new(),
+        held_args: Vec::new(),
         pin_holds: Vec::new(),
         breaks_installed: false,
         blocked_orphans: Vec::new(),

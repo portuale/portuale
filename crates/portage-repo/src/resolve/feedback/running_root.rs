@@ -225,7 +225,7 @@ pub(crate) fn step_running_reverse_pins(
             .running_constraints
             .entry(pin.cp.clone())
             .or_default()
-            .insert(slot_scoped_pin_atom(&entries, pin));
+            .insert(slot_scoped_pin_atom(running_root, &entries, pin));
     }
     grew.then(|| {
         PassDecision::Feedback(BacktrackFeedback::RevDep {

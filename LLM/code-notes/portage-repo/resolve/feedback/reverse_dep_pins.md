@@ -112,3 +112,9 @@ The slot was appended to the whole atom, so `<c/p-2:=` became `<c/p-2:=:0` and `
 
 ## fn drop_abandoned_pins (#1472)
 2026-12-28: `live_reachable_consumers` follows every `||` arm, so a package that is only the unused second arm of a needed package's group pinned its provider. The depclean walk (`kept_at_end`) runs only when some enforced, holder-open or dropped pin rejects a version the pass merges.
+
+## fn pin_concerns_slot
+A pin is recorded on a package, not on a slot. `=cat/p-1.0` on installed
+`p:1` used to mask and constrain the `p:2` merge too (#1503), and the
+missed-update rows then named the other slot's consumer (#1505). When no
+installed instance matches the pin, every slot is still judged.

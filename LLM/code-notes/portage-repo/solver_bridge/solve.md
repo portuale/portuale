@@ -95,3 +95,7 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 
 ## fn kept_requests (#1501)
 - A consumer pin (its own atom, or the holder pass's) can keep a requested package below its best version. `KeptInstalled::of` only rebuilds the installed best version of a root target, and `resolve_pubgrub_at` drops a holder pin from the rebuild set, so such a package printed no row. The next round adds it to the rebuild set. Selective runs add nothing.
+
+## fn resolve_pubgrub_at (holder pin and USE drift)
+A `=cpv` atom the holder pass adds is not a request to reinstall, but it
+must not cancel a `--newuse`/`--changed-use` rebuild of that version (#1506).

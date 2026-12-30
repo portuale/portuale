@@ -70,26 +70,34 @@ pub(crate) fn constraint_withheld_updates(
         if !seen.insert(key.clone()) {
             continue;
         }
+        let installed = installed_refs(root, &pin.cp.0, &pin.cp.1);
+        let held: Vec<&GraphEntry> = entries
+            .iter()
+            .filter(|e| (&e.category, &e.package) == (&pin.cp.0, &pin.cp.1))
+            .filter(|e| {
+                // A kept entry may name no slot: its installed record does.
+                let slot = e.slot.clone().or_else(|| match &e.outcome {
+                    PretendOutcome::AlreadyInstalled { version } => {
+                        Some(read_vdb_slot(root, &pin.cp.0, &pin.cp.1, version).0)
+                    }
+                    _ => None,
+                });
+                slot.is_none_or(|slot| pin_concerns_slot(&installed, pin, &slot))
+            })
+            .collect();
         // An upgrade went through: nothing was withheld.
-        if entries.iter().any(|e| {
-            (e.category.clone(), e.package.clone()) == pin.cp
-                && matches!(
-                    e.outcome,
-                    PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. }
-                )
+        if held.iter().any(|e| {
+            matches!(
+                e.outcome,
+                PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. }
+            )
         }) {
             continue;
         }
-        let settled = entries.iter().find_map(|e| {
-            if (e.category.clone(), e.package.clone()) == pin.cp {
-                match &e.outcome {
-                    PretendOutcome::AlreadyInstalled { version }
-                    | PretendOutcome::Reinstall { version, .. } => Some(version.clone()),
-                    _ => None,
-                }
-            } else {
-                None
-            }
+        let settled = held.iter().find_map(|e| match &e.outcome {
+            PretendOutcome::AlreadyInstalled { version }
+            | PretendOutcome::Reinstall { version, .. } => Some(version.clone()),
+            _ => None,
         });
         let (settled_ver, settled_slot, settled_sub) = match settled {
             Some(v) => {

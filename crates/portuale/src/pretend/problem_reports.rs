@@ -31,6 +31,22 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
     // list names every missing arg in requested order. Neither carries a
     // `--quiet` gate; `--json` returns above, and `--columns` has no gate.
     // Portage: depgraph.py, display_problems
+    if !result.held_args.is_empty() {
+        println!();
+        println!("!!! Left out, an installed package holds back a dependency:");
+        println!();
+        for h in &result.held_args {
+            for (holder, version, pin) in &h.holders {
+                println!(
+                    "  {}: it needs {}, and {holder}-{version} needs {pin}",
+                    h.atom, h.needs
+                );
+            }
+            let mut holders: Vec<&str> = h.holders.iter().map(|(n, _, _)| n.as_str()).collect();
+            holders.dedup();
+            println!("  To let it move: {}", unmerge_hint(&holders));
+        }
+    }
     if !result.missing_args.is_empty() {
         let world_atoms: HashSet<String> = read_world_atoms(root)
             .unwrap_or_default()

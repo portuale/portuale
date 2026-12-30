@@ -39,3 +39,8 @@ Updates withheld by constraints, and missed updates to backtrack on.
 
 ## fn constraint_withheld_updates (rebuilds)
 - A package settled as a rebuild of the installed version counts as settled too: `-e --backtrack=0` kept `l-1` because an installed package refuses `l-2` and did not say so (backlog #1230).
+
+## fn constraint_withheld_updates (per slot)
+The settled entry and the "an upgrade went through" test are taken from the
+slots the pin concerns (`pin_concerns_slot`). An `AlreadyInstalled` entry
+may carry no slot, so the vdb is asked.
