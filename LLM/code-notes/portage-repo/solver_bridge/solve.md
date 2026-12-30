@@ -92,3 +92,6 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 
 ## fn stale_installed_consumer_rebuilds (#1218, #1219)
 - After a round, an installed consumer whose recorded built slot-operator dep the solved plan leaves stale and whose offered binary record's atoms accept the plan provider is requested in `fix.rebuild`; the next round adds it to `opts.extra_rebuild` and `KeptInstalled.rebuild` selects the newer binary build. This covers the bridge's public `g3_slotop` shape where the single-pass solver had kept the installed consumer and its stale binding (including `--usepkgonly`, where no ebuild exists).
+
+## fn kept_requests (#1501)
+- A consumer pin (its own atom, or the holder pass's) can keep a requested package below its best version. `KeptInstalled::of` only rebuilds the installed best version of a root target, and `resolve_pubgrub_at` drops a holder pin from the rebuild set, so such a package printed no row. The next round adds it to the rebuild set. Selective runs add nothing.

@@ -1685,3 +1685,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1493 and #1494 (2026-12-30).** With `FEATURES=fail-clean` a failed build still shows its `die` message and names the saved log: `a_failed_build_with_fail_clean_still_logs_the_die_message`, `a_cleaned_build_still_reports_the_log_under_the_logdir`, `test_1493_fail_clean_keeps_the_die_message.py`.
 
 **#1495 (2026-12-30).** `test_1495_both_held_slots_are_named`: with two installed slots of one provider, each held by its own consumer, the default solver names both slots and both consumers.
+
+**#1501 (2026-12-30).** `test_1501_requested_reinstall.py`: a requested package held by a pin is reinstalled under both solvers, and `--update`, `--noreplace` and an unasked atom leave it alone.

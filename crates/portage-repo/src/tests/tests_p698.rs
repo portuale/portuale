@@ -114,10 +114,11 @@ fn holders_with_a_route_join_the_upgrade() {
     ];
     let root = p698_root(&world);
     let held = resolve_with(SolverKind::PubGrub, &root, &world);
-    assert!(merged(&held).is_empty(), "pubgrub: {:?}", merged(&held));
+    // The request names the provider, so the held 5.42 is reinstalled.
+    assert_eq!(merged(&held), ["dev-libs/p569prov-5.42"]);
     assert_eq!(held.held_back_no_route, expected_no_route());
     let held = resolve_with(SolverKind::Portage, &root, &world);
-    // The request names the provider, so a reinstall of 5.42 may appear.
+    // Here too a reinstall of 5.42 may appear.
     assert!(
         !merged(&held).contains(&"dev-libs/p569prov-5.44".to_string()),
         "default: {:?}",

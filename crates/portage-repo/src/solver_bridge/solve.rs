@@ -544,6 +544,45 @@ pub(crate) fn drop_unrequired_pins(result: &mut GraphResult, asked: &[String], p
     });
 }
 
+/// Installed cpvs the plan keeps although the user asked to merge them. This
+/// happens when a consumer's pin keeps the package below its best version.
+/// `--emptytree` asks for every package.
+fn kept_requests(
+    req: &ResolveRequest,
+    asked: &[String],
+    installed: &[super::InstalledPackage],
+    entries: &[GraphEntry],
+) -> Vec<String> {
+    if req.selective && !req.empty {
+        return Vec::new();
+    }
+    let asked: Vec<_> = asked
+        .iter()
+        .filter_map(|a| portage_solver::Dep::parse(a).ok())
+        .filter(|d| d.blocker.is_none())
+        .collect();
+    let named = |inst: &super::InstalledPackage| {
+        req.empty
+            || asked.iter().any(|d| {
+                inst.is_cp(&d.cpn.to_string())
+                    && target_slot(d).is_none_or(|slot| slot == inst.slot)
+            })
+    };
+    entries
+        .iter()
+        .filter_map(|e| {
+            let PretendOutcome::AlreadyInstalled { version } = &e.outcome else {
+                return None;
+            };
+            let cpv = format!("{}/{}-{version}", e.category, e.package);
+            installed
+                .iter()
+                .any(|i| i.cpv() == cpv && named(i))
+                .then_some(cpv)
+        })
+        .collect()
+}
+
 /// A holder that joins the plan only because its provider moves names that
 /// provider as its parent, so the plan says why it is there (, as does
 /// for the default solver). A holder the plan rebuilds also files the
@@ -827,6 +866,11 @@ pub(crate) fn resolve_pubgrub_at(
         record_relaxed_changes(req, &lazy, &order, &mut result);
     }
     let mut fix = holder_fix(req, asked, &lazy, &installed, &result.entries);
+    for cpv in kept_requests(req, asked, &installed, &result.entries) {
+        if !fix.rebuild.contains(&cpv) {
+            fix.rebuild.push(cpv);
+        }
+    }
     for cpv in stale_installed_consumer_rebuilds(req, &lazy, &result.entries) {
         if !fix.rebuild.contains(&cpv) {
             fix.rebuild.push(cpv);
