@@ -662,3 +662,21 @@ when a claim turns out false.
 - **First seen**: 3.0.84 (only this version checked).
 - **Status**: suspect, not reported upstream.
 - **Portuale**: not copied. The row is dropped with a message.
+
+## Q43. `package.provided` for a new-style virtual is ignored while the tree has a version of it (suspect)
+
+- **What it does**: `_expand_new_virtuals` (`portage/dep/dep_check.py`)
+  replaces `virtual/x` with `=virtual/x-<tree version>` before `package.provided`
+  is consulted, and looks at the provided list for the virtual's name only when
+  there is no tree candidate (`if not a and mychoices`). A provided
+  `virtual/x-999` does not match the exact-version atom.
+- **Observed**: Portage 3.0.83-r2, `emerge -p -uDN --with-bdeps=y @world` with
+  `virtual/linux-sources-999` and `sys-kernel/gentoo-sources-6.1.999` in
+  `/etc/portage/profile/package.provided`: `virtual/linux-sources-3-r8` is
+  listed as new, for the installed `app-admin/ryzen_smu` `DEPEND`
+  (`/Portuale/2026-12-30T18:00:04-00:00/seed-metal/portage.plan.emerge.log`).
+- **Why it looks wrong**: the user declared the virtual as provided.
+- **First seen**: 3.0.83-r2 (run only there; the code is the same shape in the
+  vendored `3rdparty/portage`).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied. The provided virtual satisfies the atom.
