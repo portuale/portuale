@@ -59,8 +59,11 @@ of a slot the plan leaves alone. Installed versions come from the installed
 records, not from `world.slots`: the other branch's package need not be in the
 walk. USE dependencies are not checked against an installed version, as in
 `lost_pins`. When no branch is met, the old ranking decides, capped below the
-met rank, so one branch is still picked. The stale `:=` path still reduces
-with `branch_preference`.
+met rank, so one branch is still picked. `Scan::judge` reduces every recorded
+text once with this ranking (#1497): before, the stale `:=` path still used
+`branch_preference`, so a consumer with a stale binding was held for a `||`
+branch that no longer mattered. The tree texts and `tree_names_provider` keep
+`reduced_recorded_atoms`.
 
 ## struct StaleBindings, field abandoned_pins (#1484)
 

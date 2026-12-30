@@ -1689,3 +1689,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1501 (2026-12-30).** `test_1501_requested_reinstall.py`: a requested package held by a pin is reinstalled under both solvers, and `--update`, `--noreplace` and an unasked atom leave it alone.
 
 **#1498 (2026-12-30).** `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out`: `mrg --plan-world` keeps the provider, drops a world package no version of which can live with it, together with what needs it, names both and leaves no unmet dependency.
+
+**#1497 (2026-12-30).** `test_1485_another_or_branch_still_met_holds_nothing[beside-stale-binding]`: a consumer with a stale `:=` binding is not held for a `||` branch that another installed package already meets.

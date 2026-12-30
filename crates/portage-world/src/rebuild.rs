@@ -727,12 +727,23 @@ impl Scan<'_> {
         // hold-back atom: the tree ebuild decides.
         let use_flags = recorded_use(&self.db, &key);
         let mut reduced: Vec<String> = Vec::new();
+        let mut reduced_runtime: Vec<String> = Vec::new();
         let mut unreduced: Vec<String> = Vec::new();
-        for text in texts.iter().filter(|t| !t.trim().is_empty()) {
-            match reduced_recorded_atoms(text, &use_flags, self.memos, self.config) {
-                Some(atoms) => reduced.extend(atoms),
-                None => unreduced.extend(self.stale_atoms(std::slice::from_ref(text))),
+        for (dep, text) in keys.iter().zip(&texts) {
+            if text.trim().is_empty() {
+                continue;
             }
+            let atoms = reduced_atoms_by(text, &use_flags, &mut |branch| {
+                self.end_preference(branch, &use_flags)
+            });
+            let Some(atoms) = atoms else {
+                unreduced.extend(self.stale_atoms(std::slice::from_ref(text)));
+                continue;
+            };
+            if OUTSIDE_WALK_KEYS.contains(dep) {
+                reduced_runtime.extend(atoms.iter().cloned());
+            }
+            reduced.extend(atoms);
         }
         let active: HashSet<&str> = reduced.iter().map(String::as_str).collect();
         let stale: Vec<&String> = raw
@@ -746,18 +757,7 @@ impl Scan<'_> {
                     )
             })
             .collect();
-        let lost = {
-            let atoms: Vec<String> = runtime
-                .iter()
-                .filter_map(|t| {
-                    reduced_atoms_by(t, &use_flags, &mut |branch| {
-                        self.end_preference(branch, &use_flags)
-                    })
-                })
-                .flatten()
-                .collect();
-            self.lost_pins(installed, &atoms)
-        };
+        let lost = self.lost_pins(installed, &reduced_runtime);
         let Some(first) = stale
             .first()
             .map(|tok| (*tok).clone())
