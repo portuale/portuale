@@ -1,6 +1,30 @@
 //! Build logs.
 
 use crate::emerge_build::*;
+use std::collections::BTreeMap;
+
+/// Log paths of builds whose directory `FEATURES=fail-clean` removed, by `${T}`.
+static CLEANED_LOGS: std::sync::Mutex<BTreeMap<PathBuf, PathBuf>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Keeps the log path of a build whose `t_dir` is about to be removed.
+pub(crate) fn remember_cleaned_log(t_dir: &Path, log: &Path) {
+    CLEANED_LOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(t_dir.to_path_buf(), log.to_path_buf());
+}
+
+/// The log to report for a failed build: the one kept before its directory was
+/// removed, else `derive()`.
+pub(crate) fn failure_log_path(t_dir: &Path, derive: impl FnOnce() -> PathBuf) -> PathBuf {
+    let kept = CLEANED_LOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(t_dir)
+        .cloned();
+    kept.unwrap_or_else(derive)
+}
 
 /// Also used by the binary-merge digest-failure path, which logs to the
 /// same `PORTAGE_LOG_FILE`.

@@ -28,3 +28,14 @@ Same atom list and procedure as above.
 - redb: `l1-20261222T064237Z`, re-merge `l1-20261222T071539Z`.
 
 All six: rc 0, 0 hard findings, 0 failures in the installed state.
+
+## Elog and log path survive `fail-clean` (#1493, #1494, 2026-12-30)
+
+The change touches `emerge_build/` and `ebuild_merge/mod.rs`, only on the path
+of a failed build with `FEATURES=fail-clean`. No merge, unmerge or VDB write
+logic changed. Same atom list as above (sys-libs/glibc and app-shells/bash).
+
+- files, first merge only: `l1-20261230T091510Z`, rc 0, merged_count 2 on both
+  sides, 0 hard findings, 0 failures in the installed state.
+
+The re-merge and the sqlite and redb runs were skipped by the owner's choice.

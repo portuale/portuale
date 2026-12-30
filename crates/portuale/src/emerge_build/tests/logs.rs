@@ -388,3 +388,24 @@ fn a_new_build_log_directory_is_closed_to_other_users() {
     assert_eq!(mode(&logdir) & 0o2707, 0o2700);
     assert_eq!(mode(&logdir.join("build/dev-libs")) & 0o2000, 0o2000);
 }
+
+/// `FEATURES=fail-clean` removes `${T}/build.log`; the failure report must
+/// still name the log under the log directory, and must not rebuild the
+/// removed build directory to find it.
+#[test]
+fn a_cleaned_build_still_reports_the_log_under_the_logdir() {
+    let tmp = tempdir();
+    let builddir = tmp.join("portage/dev-libs/cleaned-1.0");
+    let t_dir = builddir.join("temp");
+    std::fs::create_dir_all(&t_dir).unwrap();
+    let real = tmp.join("logs/dev-libs:cleaned-1.0:x.log");
+
+    remember_cleaned_log(&t_dir, &real);
+    std::fs::remove_dir_all(&builddir).unwrap();
+    let reported = failure_log_path(&t_dir, || {
+        panic!("the path must not be derived from the removed directory")
+    });
+
+    assert_eq!(reported, real);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

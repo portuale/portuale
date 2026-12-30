@@ -177,6 +177,15 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
         // `PORTAGE_LOGDIR` when one is set, so it survives the clean.
         let features = entry_features(&build_env, options);
         if feature_in(features, "fail-clean") && !feature_in(features, "noclean") {
+            if let Ok(env) = ebuild_phases::compute_environment(&path, portage_tmpdir) {
+                crate::ebuild_merge::elog_before_fail_clean(
+                    format!("{cp}-{version}"),
+                    entry_cpv_slot(entry, &version),
+                    env.t(),
+                    root,
+                    feature_in(features, "split-elog"),
+                );
+            }
             let _ = ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
                 ebuild_path: &path,
                 root,

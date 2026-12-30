@@ -128,18 +128,20 @@ pub(crate) fn source_paths_for(
     } else {
         entry_portage_tmpdir(options, entry, version, portage_tmpdir).ok()?
     };
-    let log = build_log_path(
-        &tmp,
-        &entry.category,
-        &entry.package,
-        version,
-        &resolved_features(options),
-    );
     let t_dir = tmp
         .join("portage")
         .join(&entry.category)
         .join(format!("{}-{version}", entry.package))
         .join("temp");
+    let log = failure_log_path(&t_dir, || {
+        build_log_path(
+            &tmp,
+            &entry.category,
+            &entry.package,
+            version,
+            &resolved_features(options),
+        )
+    });
     Some(SourcePaths { log, t_dir })
 }
 

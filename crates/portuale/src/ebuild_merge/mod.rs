@@ -300,6 +300,31 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
     Ok(outcome)
 }
 
+/// Hands a failed build's messages to elog while `${T}` still exists, then
+/// drops them so the end-of-run pass cannot report them twice.
+/// Portage: _emerge/EbuildPhase.py, `_fail_clean`
+pub(crate) fn elog_before_fail_clean(
+    cpv: String,
+    cpv_slot: String,
+    t_dir: PathBuf,
+    root: &Path,
+    split_elog: bool,
+) {
+    if let Some(log) = crate::elog::echo_logfile_for(&t_dir) {
+        crate::emerge_build::remember_cleaned_log(&t_dir, Path::new(&log));
+    }
+    let logging = t_dir.join("logging");
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(cpv, t_dir, Some(cpv_slot))],
+        phases: None,
+        split_elog,
+    });
+    // `FEATURES=keeptemp` would otherwise leave them for a second pass.
+    let _ = std::fs::remove_dir_all(logging);
+}
+
 /// After a failed build, `FEATURES=fail-clean` removes the build directory;
 /// without it the directory stays for inspection. `noclean` wins.
 /// Portage: _emerge/EbuildPhase.py, `_die_hooks_exit`
@@ -312,6 +337,11 @@ fn fail_clean(
     if !feature_enabled(options, "fail-clean") || feature_enabled(options, "noclean") {
         return Ok(());
     }
+    let env = ebuild_phases::compute_environment(ebuild_path, portage_tmpdir)?;
+    let cpv = format!("{}/{}", env.category, env.split.pf);
+    let cpv_slot = installed_cpv_slot(root, &env.category, &env.split.pf);
+    let split_elog = feature_enabled(options, "split-elog");
+    elog_before_fail_clean(cpv, cpv_slot, env.t(), root, split_elog);
     ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
         ebuild_path,
         root,
