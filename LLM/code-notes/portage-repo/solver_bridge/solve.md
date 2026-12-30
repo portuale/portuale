@@ -42,12 +42,14 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 
 ## fn holder_fix
 - Backlog numbers removed from the comment (original text): Only holders the plan or the world reaches matter, like the default solver's reverse scan. The plan's own dependencies always seed it: a world atom that is not installed yet reaches nothing installed (#700, #781).
-- Backlog numbers removed from the comment (original text): A holder the plan moves is judged by the version it moves to (its tree dependencies), a kept one by what the vdb recorded. A rebuild the bridge synthesised for the new sub-slot is at the installed version only because nothing chose another: it counts as kept, so its recorded pin is judged and the holder may move to a newer version (#728).
 - Backlog numbers removed from the comment (original text): A holder cannot follow, or nothing asks for or requires the provider's move (#727, #781): the provider stays where it is.
 
 - 2026-12-28 (#1472): only a holder a depclean keeps may withhold a move (`kept_after_contains`, computed for the first broken holder only). Another reached holder follows when it has a route and more than the replaced packages reached it; it never withholds. `tree_refusal_fix` likewise withholds only for a kept consumer. This corrects the older lines here and under `tree_refusal_fix` that hold a provider for a consumer outside the world (`a10pin`, `pull`).
 
 - 2026-12-30: a withheld move no longer means the installed version. When the request wants the provider and a route-less holder rejects the proposed version, the next round asks `<=cat/pkg-best:slot`, the newest version between the installed and the proposed one that every broken holder accepts (`newest_between`; root `i1477w`, `<p1477prov-3` takes 2). It is an upper bound, not `=best`, because the requests accumulate over rounds: a later round that must hold the installed version adds `=old`, which agrees with `<=best` and would contradict `=best` (then the run is refused by `hold_failure`). The note still names the newest version, filed by the round that withheld it.
+
+## fn broken_holders
+- Backlog numbers removed from the comment (original text): A holder the plan moves is judged by the version it moves to (its tree dependencies), a kept one by what the vdb recorded. A rebuild the bridge synthesised for the new sub-slot is at the installed version only because nothing chose another: it counts as kept, so its recorded pin is judged and the holder may move to a newer version (#728).
 
 ## fn kept_back_updates
 

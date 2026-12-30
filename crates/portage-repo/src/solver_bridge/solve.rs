@@ -881,7 +881,7 @@ pub(crate) fn holder_fix(
     installed: &[super::InstalledPackage],
     entries: &[GraphEntry],
 ) -> HolderFix {
-    use super::{provider_atoms, provider_atoms_accept};
+    use super::provider_atoms_accept;
     let bound = |e: &GraphEntry| super::merge_bound_version(&e.outcome).cloned();
     let keys = dep_keys(req);
     let mut fix = HolderFix::default();
@@ -951,76 +951,10 @@ pub(crate) fn holder_fix(
             continue;
         };
         let old_str = old.match_str(&req.root);
-        let mut broken: Vec<((String, String, String), String)> = Vec::new();
-        // Every atom each of those holders has on the provider.
-        let mut bound_by: HashMap<(String, String, String), Vec<String>> = HashMap::new();
-        for holder in installed {
-            if !reachable.contains(&(holder.category.clone(), holder.package.clone()))
-                || (holder.category == category && holder.package == package)
-            {
-                continue;
-            }
-            // A holder the plan moves is judged by the version it moves to
-            // (its tree dependencies), a kept one by what the vdb recorded.
-            // A rebuild the bridge synthesised for the new sub-slot is at the installed
-            // version only because nothing chose another: it counts as kept, so its
-            // recorded pin is judged and the holder may move to a newer version.
-            let planned = entries.iter().find_map(|h| {
-                (h.category == holder.category
-                    && h.package == holder.package
-                    && !matches!(
-                        h.outcome,
-                        PretendOutcome::Reinstall {
-                            slot_operator_rebuild: true,
-                            ..
-                        }
-                    ))
-                .then(|| bound(h))
-                .flatten()
-            });
-            let deps: [String; 5] = match &planned {
-                Some(ver) => {
-                    let Some(rec) = lazy
-                        .load_versions(&format!("{}/{}", holder.category, holder.package))
-                        .ok()
-                        .and_then(|vs| vs.iter().find(|v| &v.version == ver).cloned())
-                    else {
-                        continue;
-                    };
-                    rec.raw_deps.clone()
-                }
-                None => {
-                    lazy.installed_dep_strings(&holder.category, &holder.package, &holder.version)
-                }
-            };
-            let texts: Vec<&str> = keys.iter().map(|k| deps[*k].as_str()).collect();
-            let use_flags = super::read_vdb_flag_set(
-                &req.root,
-                &holder.category,
-                &holder.package,
-                &holder.version,
-                "USE",
-            );
-            let atoms = provider_atoms(&texts, &use_flags, &provider);
-            if !atoms.is_empty()
-                && provider_atoms_accept(&atoms, &old_str)
-                && !provider_atoms_accept(&atoms, &new)
-            {
-                let pin = atoms
-                    .iter()
-                    .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), &new));
-                let id = (
-                    holder.category.clone(),
-                    holder.package.clone(),
-                    holder.version.clone(),
-                );
-                broken.push((
-                    id.clone(),
-                    pin.or(atoms.first()).cloned().unwrap_or_default(),
-                ));
-                bound_by.insert(id, atoms);
-            }
-        }
+        let BrokenHolders {
+            mut broken,
+            bound_by,
+        } = broken_holders(&solved, &reachable, &provider, &old_str, &new);
         if broken.is_empty() {
             continue;
         }
@@ -1118,6 +1052,101 @@ pub(crate) fn holder_fix(
         }
     }
     fix
+}
+
+/// The holders of one provider that a move breaks.
+struct BrokenHolders {
+    /// `((category, package, version), atom)`: each holder and an atom the move breaks.
+    broken: Vec<((String, String, String), String)>,
+    /// Every atom each of those holders has on the provider.
+    bound_by: HashMap<(String, String, String), Vec<String>>,
+}
+
+/// The reached installed holders that accept `old_str` of `provider` but not `new`.
+fn broken_holders(
+    plan: &PlanView<'_>,
+    reachable: &HashSet<(String, String)>,
+    provider: &(String, String),
+    old_str: &str,
+    new: &str,
+) -> BrokenHolders {
+    use super::{provider_atoms, provider_atoms_accept};
+    let PlanView {
+        req,
+        lazy,
+        installed,
+        entries,
+        keys,
+    } = *plan;
+    let bound = |e: &GraphEntry| super::merge_bound_version(&e.outcome).cloned();
+    let mut broken: Vec<((String, String, String), String)> = Vec::new();
+    let mut bound_by: HashMap<(String, String, String), Vec<String>> = HashMap::new();
+    for holder in installed {
+        if !reachable.contains(&(holder.category.clone(), holder.package.clone()))
+            || (holder.category == provider.0 && holder.package == provider.1)
+        {
+            continue;
+        }
+        // A holder the plan moves is judged by the version it moves to
+        // (its tree dependencies), a kept one by what the vdb recorded.
+        // A rebuild the bridge synthesised for the new sub-slot is at the installed
+        // version only because nothing chose another: it counts as kept, so its
+        // recorded pin is judged and the holder may move to a newer version.
+        let planned = entries.iter().find_map(|h| {
+            (h.category == holder.category
+                && h.package == holder.package
+                && !matches!(
+                    h.outcome,
+                    PretendOutcome::Reinstall {
+                        slot_operator_rebuild: true,
+                        ..
+                    }
+                ))
+            .then(|| bound(h))
+            .flatten()
+        });
+        let deps: [String; 5] = match &planned {
+            Some(ver) => {
+                let Some(rec) = lazy
+                    .load_versions(&format!("{}/{}", holder.category, holder.package))
+                    .ok()
+                    .and_then(|vs| vs.iter().find(|v| &v.version == ver).cloned())
+                else {
+                    continue;
+                };
+                rec.raw_deps.clone()
+            }
+            None => lazy.installed_dep_strings(&holder.category, &holder.package, &holder.version),
+        };
+        let texts: Vec<&str> = keys.iter().map(|k| deps[*k].as_str()).collect();
+        let use_flags = super::read_vdb_flag_set(
+            &req.root,
+            &holder.category,
+            &holder.package,
+            &holder.version,
+            "USE",
+        );
+        let atoms = provider_atoms(&texts, &use_flags, provider);
+        if !atoms.is_empty()
+            && provider_atoms_accept(&atoms, old_str)
+            && !provider_atoms_accept(&atoms, new)
+        {
+            let pin = atoms
+                .iter()
+                .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), new));
+            let id = (
+                holder.category.clone(),
+                holder.package.clone(),
+                holder.version.clone(),
+            );
+            broken.push((
+                id.clone(),
+                pin.or(atoms.first()).cloned().unwrap_or_default(),
+            ));
+            bound_by.insert(id, atoms);
+        }
+    }
+    BrokenHolders { broken, bound_by }
 }
 
 /// The newest version of `provider`'s slot above `old` and below `new` that `accepts`.
