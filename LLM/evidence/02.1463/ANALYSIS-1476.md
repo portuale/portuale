@@ -92,3 +92,9 @@ would have to move to the next release.
 > Separately, a smaller patch: `VersionData` stores each dependency set twice
 > (`merged` and `by_class`). Building `merged` on demand saved 155 MB of peak
 > RSS with identical results.
+
+## Measured after #1475 (2026-12-30)
+
+Host `ABI_X86=64 -puDN @world --solver=pubgrub`, peak RSS 1.56 GB (three
+runs: 1.57, 1.56, 1.56 GB), down from 2.65 GB. The default solver peaks at
+0.54 GB. How much of the 1.56 GB is the engine's was not profiled again.
