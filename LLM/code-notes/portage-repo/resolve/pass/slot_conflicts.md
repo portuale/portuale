@@ -23,6 +23,10 @@ The installed instance must satisfy the `[flag]` dependency too (`installed_entr
 ## fn repoint_entry (#1459)
 - The row took the keeper's version and `use_flags_display` but kept the rendered USE columns of the removed instance, so `-pv` showed `USE="-foo"` for a `c-1` built with `foo`. `refresh_entry_use_display` renders them again.
 
-## fn keeper_use_changes
-The keeper of a solved conflict skipped `--newuse`/`--changed-use`, so a
-held package was not rebuilt under `-uDN` (#1506).
+## fn keeper_rebuilds
+The keeper of a solved conflict is never walked, so it lost every requested
+rebuild: `--newuse`/`--changed-use` (#1506), then `--rebuilt-binaries`,
+`--changed-deps`, `--changed-slot` and `--newrepo` (#1507). Instead of
+repainting the row, `keeper_lacks_something` now asks for a walk: the driver
+masks the removed version and the normal selection builds the row, with its
+reason and its binary source.

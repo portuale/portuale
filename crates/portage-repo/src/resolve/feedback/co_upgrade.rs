@@ -427,9 +427,10 @@ pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphRes
 
 /// Takes out of `missing_args` the set members that are not missing: those
 /// installed from a visible ebuild, and those that need a provider a kept
-/// consumer holds. The latter go to `held_args`. It changes no plan.
+/// consumer holds. The latter go to `held_args`. Each update listed in
+/// `skipped_missing_deps` for that reason gets its holder. It changes no plan.
 pub(crate) fn explain_dropped_args(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
-    if result.missing_args.is_empty() {
+    if result.missing_args.is_empty() && result.skipped_missing_deps.is_empty() {
         return;
     }
     let Some(consumers) = Consumers::new(ctx, &result.entries) else {
@@ -449,6 +450,10 @@ pub(crate) fn explain_dropped_args(ctx: &ResolveCtx<'_>, result: &mut GraphResul
         held_args.extend(held);
         missing
     });
+    for row in &mut result.skipped_missing_deps {
+        let slot = format!("{}/{}:{}", row.category, row.package, row.slot);
+        row.held = consumers.held_dependency(&slot);
+    }
 }
 
 /// Adds to the skipped-update rows the installed consumers that hold the same
@@ -654,9 +659,14 @@ impl<'c, 'a> Consumers<'c, 'a> {
             {
                 continue;
             }
+            let accepts = |atom: &String, provider: &str| {
+                provider_atoms_accept(std::slice::from_ref(atom), provider)
+            };
+            // Name the atom in use: another `||` arm may reject both.
             let pin = atoms
                 .iter()
-                .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), new));
+                .find(|a| accepts(a, old) && !accepts(a, new))
+                .or_else(|| atoms.iter().find(|a| !accepts(a, new)));
             let id = (
                 holder.category.clone(),
                 holder.package.clone(),

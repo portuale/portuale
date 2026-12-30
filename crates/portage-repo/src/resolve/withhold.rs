@@ -519,6 +519,7 @@ pub(crate) fn backtrack_missed_updates(
                         package: pkg.clone(),
                         slot: slot.clone(),
                         atom: atom.clone(),
+                        held: None,
                     });
                 } else if let Some(row) = missing_dep_full_row(MissingDepFullRowArgs {
                     root,

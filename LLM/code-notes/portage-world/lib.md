@@ -179,4 +179,4 @@ consumer with a `||` arm that accepts the new version (the fixture's
 
 ## struct PassedOver, field World.passed_over (#1509)
 
-The `dependants` rounds after the hold loop ban a version that needs a left-out package. When an older one is left, the plan takes or keeps it, so the banned one is recorded and named. Packages with no version left are filtered out: `left_out` names them. The movers of the hold loop itself (they need the held provider, not a left-out package) are not recorded.
+The `dependants` rounds after the hold loop ban a version that needs a left-out package. When an older one is left, the plan takes or keeps it, so the banned one is recorded and named. Packages with no version left are filtered out: `left_out` names them. The movers of the hold loop itself need the held provider; they are recorded too, with `held` set, and `needs` naming the provider (#1512).

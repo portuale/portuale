@@ -124,16 +124,29 @@ impl KeptInstalled {
 }
 
 impl KeptInstalled {
+    /// [`Self::of_pinned`] with no pins.
+    #[cfg(test)]
+    pub(crate) fn of(
+        req: &ResolveRequest,
+        lazy: &LazyRepo,
+        installed: &[super::InstalledPackage],
+    ) -> Self {
+        Self::of_pinned(req, lazy, installed, &[])
+    }
+
     /// The kept/rebuild set for one request: every installed cpv when `empty`;
     /// else the installed cpv that is the best accepted version of a root target
     /// (after S1's slot choice) when the resolve is not selective. A kept named
     /// argument under `-pvu` is a leaf too: Portage sends the deps of an installed
     /// node selected at depth 0 without deep to `_ignored_deps`.
     // Portage: depgraph.py:3815-3824 (`_ignored_deps`), :7359-7375 (`_too_deep`)
-    pub(crate) fn of(
+    /// Atoms of the request that only pin the installed versions `pinned` rebuild
+    /// nothing by themselves.
+    pub(crate) fn of_pinned(
         req: &ResolveRequest,
         lazy: &LazyRepo,
         installed: &[super::InstalledPackage],
+        pinned: &[&str],
     ) -> Self {
         let mut all = HashSet::new();
         for inst in installed {
@@ -144,7 +157,12 @@ impl KeptInstalled {
         if req.empty {
             rebuild.extend(all.iter().cloned());
         } else if !(req.selective && !req.empty) {
-            rebuild.extend(installed_root_targets(req, lazy, installed, &all));
+            let targets = installed_root_targets(req, lazy, installed, &all);
+            rebuild.extend(
+                targets
+                    .into_iter()
+                    .filter(|cpv| !pinned.contains(&cpv.as_str())),
+            );
         }
         // #34 S4: USE-drift `Rebuild`. Under `--newuse`/`--changed-use` an
         // installed cpv whose effective USE drifted from the vdb rebuilds

@@ -725,16 +725,15 @@ pub(crate) fn resolve_pubgrub_at(
     // The kept/rebuild set is computed before the provider exists (deps are
     // converted inside `new_for_targets`).
     let installed = all_installed_packages(&req.root);
-    let mut kept = KeptInstalled::of(req, &lazy, &installed);
     // An atom the holder pass added only pins a version; it is not a request to
-    // reinstall it, so it prints no `R` row.
-    for atom in opts.extra_atoms.iter().filter(|a| !asked.contains(a)) {
-        if let Some(cpv) = atom.strip_prefix('=')
-            && !kept.use_drift.contains_key(cpv)
-        {
-            kept.rebuild.remove(cpv);
-        }
-    }
+    // reinstall it, so by itself it prints no `R` row.
+    let pinned: Vec<&str> = opts
+        .extra_atoms
+        .iter()
+        .filter(|a| !asked.contains(a))
+        .filter_map(|a| a.strip_prefix('='))
+        .collect();
+    let mut kept = KeptInstalled::of_pinned(req, &lazy, &installed, &pinned);
     kept.rebuild.extend(opts.extra_rebuild.iter().cloned());
     // Root-target cps for the `||` pass: an alternative naming the probe
     // target itself is in-graph trivially (the texinfo/emacs shape).
@@ -935,7 +934,10 @@ pub(crate) fn holder_fix(
     // solver's reverse scan. The plan's own dependencies always seed it: a
     // world atom that is not installed yet reaches nothing installed.
     let mut seeds = req.config.complete_seed_atoms.clone();
-    if !seeds.is_empty() {
+    // An unbounded `--deep` reaches everything the request does, also before the
+    // world is fed in as seeds.
+    let deep_world = req.deep == Deep::Unlimited && !req.config.blocker_retry_seed_atoms.is_empty();
+    if !seeds.is_empty() || deep_world {
         seeds.extend(req.atoms.iter().cloned());
     }
     seeds.extend(super::merge_bound_dep_atoms(entries));

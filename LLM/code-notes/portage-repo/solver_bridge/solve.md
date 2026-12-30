@@ -96,6 +96,16 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 ## fn kept_requests (#1501)
 - A consumer pin (its own atom, or the holder pass's) can keep a requested package below its best version. `KeptInstalled::of` only rebuilds the installed best version of a root target, and `resolve_pubgrub_at` drops a holder pin from the rebuild set, so such a package printed no row. The next round adds it to the rebuild set. Selective runs add nothing.
 
-## fn resolve_pubgrub_at (holder pin and USE drift)
+## fn resolve_pubgrub_at (holder pin and own rebuild reasons)
 A `=cpv` atom the holder pass adds is not a request to reinstall, but it
-must not cancel a `--newuse`/`--changed-use` rebuild of that version (#1506).
+must not cancel a rebuild of that version wanted for another reason: USE
+drift (#1506), `--rebuilt-binaries` or `buildpkg-proactive` (#1507). Only the
+root-target block of `KeptInstalled::of_pinned` skips the pinned versions.
+The earlier code removed them from the finished set.
+
+## fn holder_fix (`--deep` seeds, #1502)
+The first walk carries no `complete_seed_atoms`, and with nothing to change no
+complete walk follows. `holder_fix` then reached only what the merges depend
+on, so `-uD @world` named no consumer of a provider outside `@world`. Under an
+unbounded `--deep` with a world (`blocker_retry_seed_atoms`) the request atoms
+seed the reach, which is what the walk itself visits.

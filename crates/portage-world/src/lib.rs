@@ -782,14 +782,16 @@ pub struct HoldRefusal {
     pub provider: String,
 }
 
-/// A version the plan passes over for an older one: it needs a package the
-/// plan leaves out.
+/// A version the plan passes over for an older one: it needs a held provider,
+/// or a package the plan leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassedOver {
     /// `cat/pkg-ver` passed over.
     pub cpv: String,
-    /// `cat/pkg` it needs, left out.
+    /// `cat/pkg` it needs.
     pub needs: String,
+    /// Whether `needs` is the held provider itself, else it is left out.
+    pub held: bool,
     /// `cat/pkg-ver` of the installed consumer behind that.
     pub consumer: String,
 }
@@ -837,6 +839,7 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
     };
     let mut refusals: Vec<HoldRefusal> = Vec::new();
     let mut left_out: Vec<HoldRefusal> = Vec::new();
+    let mut passed_over: Vec<PassedOver> = Vec::new();
     let mut world = analyse_with(opts, ctx, &pins)?;
     // Whether some visible version of `consumer` lives with the newest
     // version of `slot`.
@@ -885,6 +888,12 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
                 break;
             }
             pins.banned.extend(conflict.movers.iter().cloned());
+            passed_over.extend(conflict.movers.iter().map(|cpv| PassedOver {
+                cpv: cpv.clone(),
+                needs: conflict.provider.clone(),
+                consumer: next.consumer.clone(),
+                held: true,
+            }));
             world = analyse_with(opts, ctx, &pins)?;
             for cp in gone_packages(&world, &conflict.movers) {
                 if is_target(opts, &cp) {
@@ -903,7 +912,6 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
     }
     // What needs a left-out package moves to a version that does not, or is
     // left out too: the plan never carries the unmet dependency.
-    let mut passed_over: Vec<PassedOver> = Vec::new();
     while refusals.is_empty() {
         let movers: Vec<(BTreeSet<String>, HoldRefusal)> = left_out
             .iter()
@@ -921,6 +929,7 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
                 cpv: cpv.clone(),
                 needs: why.dropped.clone(),
                 consumer: why.consumer.clone(),
+                held: false,
             }));
             for cp in gone_packages(&world, &movers) {
                 let refusal = HoldRefusal {

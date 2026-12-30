@@ -36,15 +36,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
         println!("!!! Left out, an installed package holds back a dependency:");
         println!();
         for h in &result.held_args {
-            for (holder, version, pin) in &h.holders {
-                println!(
-                    "  {}: it needs {}, and {holder}-{version} needs {pin}",
-                    h.atom, h.needs
-                );
-            }
-            let mut holders: Vec<&str> = h.holders.iter().map(|(n, _, _)| n.as_str()).collect();
-            holders.dedup();
-            println!("  To let it move: {}", unmerge_hint(&holders));
+            show_holders(&format!("{}: it", h.atom), h);
         }
     }
     if !result.missing_args.is_empty() {
@@ -207,6 +199,9 @@ pub(crate) fn show_skipped_missing_deps(
         println!();
         for s in &result.skipped_missing_deps {
             println!("{}/{}:{}{root_suffix}", s.category, s.package, s.slot);
+            if let Some(held) = &s.held {
+                show_holders("it", held);
+            }
         }
     }
 }
@@ -239,6 +234,19 @@ pub(crate) fn show_held_back_use(quiet: bool, debug: bool, result: &GraphResult,
             h.changes.join(" ")
         );
     }
+}
+
+/// Who holds back what `subject` needs, and the command that lets it move.
+fn show_holders(subject: &str, held: &portage_repo::HeldArg) {
+    for (holder, version, pin) in &held.holders {
+        println!(
+            "  {subject} needs {}, and {holder}-{version} needs {pin}",
+            held.needs
+        );
+    }
+    let mut holders: Vec<&str> = held.holders.iter().map(|(n, _, _)| n.as_str()).collect();
+    holders.dedup();
+    println!("  To let it move: {}", unmerge_hint(&holders));
 }
 
 /// The one action that lets a held provider move: unmerge the packages

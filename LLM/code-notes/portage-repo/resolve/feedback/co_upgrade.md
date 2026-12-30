@@ -90,6 +90,15 @@ A set member the backtracking drops lands in `missing_args`, printed as
 "masked or don't exist". That is false for one installed from a visible ebuild
 and for one that only needs a held provider. Runs after
 `note_held_requirements`; the search itself still reads `missing_args`.
+It also gives each `skipped_missing_deps` row whose newer version needs a held
+provider its holders (`SkippedMissingDep::held`): the bare row named no cause
+(#1514). The row stays where Portage lists it; the cause and the command follow
+under it.
+
+## fn Consumers::holders (atom named)
+The atom shown is one the installed provider meets and the new one does not.
+The first atom that rejects the new one can be an unused `||` arm
+(`=p569prov-5.38*` with 5.42 installed).
 
 ## fn co_upgrade_request (per slot)
 Skip rows are grouped by `(package, slot)`: the consumer of one slot must not

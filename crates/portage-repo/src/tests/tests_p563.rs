@@ -112,14 +112,19 @@ fn p563_pull_heals_with_skip_block_and_backtrack_notice() {
         (row.consumer_cpv.as_str(), true),
         "both rows name the same installed pinner"
     );
+    let listed: Vec<_> = (result.skipped_missing_deps.iter())
+        .map(|r| {
+            (
+                r.category.as_str(),
+                r.package.as_str(),
+                r.slot.as_str(),
+                r.atom.as_str(),
+            )
+        })
+        .collect();
     assert_eq!(
-        result.skipped_missing_deps,
-        vec![SkippedMissingDep {
-            category: "dev-libs".to_string(),
-            package: "p563pull".to_string(),
-            slot: "0".to_string(),
-            atom: "=dev-libs/p563prov-5.44*".to_string(),
-        }],
+        listed,
+        [("dev-libs", "p563pull", "0", "=dev-libs/p563prov-5.44*")],
         "the `triggered by backtracking` notice names the puller slot"
     );
     assert!(

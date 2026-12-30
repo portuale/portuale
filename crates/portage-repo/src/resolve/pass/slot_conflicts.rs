@@ -53,7 +53,7 @@ pub(crate) fn solve_pass_slot_conflicts(
         // from the plan or refused by it.
         for (c, p, removed, keeper) in &solved.removed {
             if !keeper.is_empty()
-                && keeper_lacks_something(state, ctx, config, (c, p, removed, keeper))
+                && keeper_lacks_something(state, ctx, bp, config, (c, p, removed, keeper))
             {
                 state
                     .keeper_needs_walk
@@ -198,16 +198,21 @@ fn refresh_repointed_keeper_deps(args: RefreshKeeperDepsArgs<'_>) {
 fn keeper_lacks_something(
     state: &PassState,
     ctx: &ResolveCtx<'_>,
+    bp: &BacktrackParams,
     config: &Config,
     (category, package, removed, version): (&str, &str, &str, &str),
 ) -> bool {
     let kept_as_installed = installed_candidates(ctx.root, category, package)
         .iter()
-        .any(|(v, _, _)| v == version)
-        && (removed == version
-            || keeper_use_changes(ctx, config, category, package, version).is_empty());
-    if ctx.nodeps || kept_as_installed {
+        .any(|(v, _, _)| v == version);
+    if ctx.nodeps {
         return false;
+    }
+    // A keeper the request rebuilds is walked as such. A dropped rebuild of
+    // this same version is not brought back.
+    if kept_as_installed {
+        return removed != version
+            && keeper_rebuilds(ctx, bp, config, (category, package, version));
     }
     let Some(candidate) = keeper_ebuild(ctx, category, package, version) else {
         return false;
@@ -301,30 +306,37 @@ fn keeper_ebuild(
     })
 }
 
-/// The flags for which `--newuse` or `--changed-use` rebuilds the installed
-/// `version` a dropped instance gives way to; empty when it stays as it is.
-fn keeper_use_changes(
+/// Whether the request rebuilds the installed `version` a dropped instance
+/// gives way to (`--newuse`, `--rebuilt-binaries` and the like).
+fn keeper_rebuilds(
     ctx: &ResolveCtx<'_>,
+    bp: &BacktrackParams,
     config: &Config,
-    category: &str,
-    package: &str,
-    version: &str,
-) -> Vec<String> {
-    if !(ctx.newuse || ctx.changed_use) {
-        return Vec::new();
-    }
-    keeper_ebuild(ctx, category, package, version)
-        .and_then(|candidate| {
-            reinstall_flags_for_use_change(ReinstallFlagsForUseChangeArgs {
-                root: ctx.root,
-                category,
-                package,
-                candidate: &candidate,
-                config,
-                newuse: ctx.newuse,
-            })
-        })
-        .unwrap_or_default()
+    (category, package, version): (&str, &str, &str),
+) -> bool {
+    let Some(candidate) = keeper_ebuild(ctx, category, package, version) else {
+        return false;
+    };
+    let Some(atom) = parse_dep_atom(&format!("{category}/{package}"), "keeper_rebuilds") else {
+        return false;
+    };
+    let source = SelectSource {
+        root: ctx.root,
+        config,
+        local_binpkg: &ctx.local_binpkg,
+        gate: ctx.gate(),
+    };
+    let binaries = ctx.usable_candidates(category, package, config);
+    matches!(
+        already_installed_or_reinstall(
+            &source,
+            &ctx.select_options(bp),
+            &atom,
+            &candidate,
+            best_binary_build_time(&binaries, version),
+        ),
+        Ok(PretendOutcome::Reinstall { .. })
+    )
 }
 
 /// Turns the row of a dropped instance into the row of its keeper `version`: no
@@ -343,29 +355,9 @@ fn repoint_entry(entry: &mut GraphEntry, ctx: &ResolveCtx<'_>, config: &Config, 
             .into_iter()
             .map(|flag| (flag.clone(), enabled.contains(&flag)))
             .collect();
-        // A dropped rebuild of this same version is not brought back.
-        let changed_flags = if merge_bound_version(&entry.outcome).is_some_and(|v| v == version) {
-            Vec::new()
-        } else {
-            keeper_use_changes(ctx, config, &cp.0, &cp.1, version)
-        };
-        if changed_flags.is_empty() {
-            entry.outcome = PretendOutcome::AlreadyInstalled {
-                version: version.to_string(),
-            };
-            return;
-        }
-        entry.outcome = PretendOutcome::Reinstall {
+        entry.outcome = PretendOutcome::AlreadyInstalled {
             version: version.to_string(),
-            changed_flags,
-            deps_changed: false,
-            slot_changed: false,
-            rebuilt_binary: false,
-            new_repo: false,
-            slot_operator_rebuild: false,
         };
-        let row = std::slice::from_mut(entry);
-        refresh_entry_use_display(ctx.gate(), row, ctx.root, &cp, config);
         return;
     }
     let (sub_slot, repo, slot) = slot_conflict_meta(ctx.gate(), &cp.0, &cp.1, version);

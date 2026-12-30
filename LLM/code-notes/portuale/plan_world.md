@@ -156,5 +156,5 @@
 ## fn run (#1508, #1509, #1510)
 
 - #1508: the fast plan and `--check-world` always start from `@world`, so `check_world::options` refuses any other positional (rc 2) instead of ignoring it. That also catches `--plan-world emptytree`, which `join_optional_values` leaves as an atom.
-- #1509: one line per `World::passed_over` entry. Not in `--json`.
+- #1509, #1512: one line per `World::passed_over` entry (`passed_over_line`), and `"passed-over":[{package,needs,consumer,held}]` in `--json`, only when not empty.
 - #1510: a left-out package was not named by the user, so `left_out_message` gives the unmerge action only. `hold_refusals` and both solvers keep `hold_message`.

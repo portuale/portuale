@@ -1699,3 +1699,8 @@ solver: each keeps its own consumers, neither ends in a slot conflict, a
 package that needs a held provider is named with its holder instead of
 being called masked, and a held package still gets the USE rebuild asked
 for.
+
+A held package stays explained and rebuildable: both solvers name the
+consumer that holds it and keep the rebuilds the request asks for, the
+fast plan names every version it passes over, in text and in JSON, and a
+note about one slot no longer mentions another.

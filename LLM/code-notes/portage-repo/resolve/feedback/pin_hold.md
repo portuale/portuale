@@ -3,6 +3,11 @@
 ## module (#1457)
 Split out of `co_upgrade.rs`. Older sections below name `pin_hold_request`: it is `PinHold::new` + `PinHold::extend` now. Charter property 1: every package that stays installed has its runtime dependencies at the end of a plan. An order of tries: the consumer follows (its own update or rebuild joins), the provider is held, the plan is refused.
 
+## fn note_orphaned / fn replaced_instance (#1513)
+A provider with two upgraded slots has two moves. Each consumer atom is paired
+only with the move that replaces an instance it accepted, else the note said
+`=p-1.0 is not satisfied by p-2.1`.
+
 ## struct BrokenPackages / fn InstalledCheck::breaking_moves (#1457)
 Looks at every installed package of the target root that stays. A move breaks a consumer when the installed versions met its recorded `RDEPEND`/`PDEPEND`/`IDEPEND` and the versions left at the end do not; what was unmet already is not the plan's fault. All slots left at the end count, and a `||` group is judged as a tree. A stale `:=` binding counts when `--rebuild-if-new-slot` is on, `--ignore-built-slot-operator-deps` is off and the consumer still has a visible ebuild; without one it only gets a NOTE (owner, #768, #778).
 Which of them must keep working: see the 2026-12-28 note below (#1472); it replaces the older "reached only through a replaced package" split, decided for `@world` in #490, #1068 and #1071.

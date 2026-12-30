@@ -139,10 +139,7 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         );
     }
     for p in &world.passed_over {
-        eprintln!(
-            "plan-world: not {}: it needs {}, left out because of {}",
-            p.cpv, p.needs, p.consumer
-        );
+        eprintln!("{}", passed_over_line(p));
     }
     for consumer in &world.abandoned {
         eprintln!(
@@ -161,6 +158,16 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
 /// The message for a package no version of which lives with a held provider.
 fn hold_line(r: &portage_world::HoldRefusal) -> String {
     portage_repo::hold_message(&r.dropped, &r.consumer, &r.provider)
+}
+
+/// The line for a version the plan passes over, and why.
+fn passed_over_line(p: &portage_world::PassedOver) -> String {
+    let (cpv, needs, consumer) = (&p.cpv, &p.needs, &p.consumer);
+    if p.held {
+        format!("plan-world: not {cpv}: it needs a {needs} that {consumer} does not accept")
+    } else {
+        format!("plan-world: not {cpv}: it needs {needs}, left out because of {consumer}")
+    }
 }
 
 /// The line naming the build cycle a bootstrap row breaks, when the plan has one.
@@ -332,8 +339,26 @@ fn plan_json(
     } else {
         format!("\"left-out\":[{}],", left_out.join(","))
     };
+    let passed_over: Vec<String> = world
+        .passed_over
+        .iter()
+        .map(|p| {
+            format!(
+                "{{\"package\":{},\"needs\":{},\"consumer\":{},\"held\":{}}}",
+                q(&p.cpv),
+                q(&p.needs),
+                q(&p.consumer),
+                p.held
+            )
+        })
+        .collect();
+    let passed_over = if passed_over.is_empty() {
+        String::new()
+    } else {
+        format!("\"passed-over\":[{}],", passed_over.join(","))
+    };
     format!(
-        "{{\"entries\":[{}],\"kept\":[{}],{}{left_out}\"request\":[\"@world\"],\"aborted\":null}}",
+        "{{\"entries\":[{}],\"kept\":[{}],{}{left_out}{passed_over}\"request\":[\"@world\"],\"aborted\":null}}",
         entries.join(","),
         kept.join(","),
         stale

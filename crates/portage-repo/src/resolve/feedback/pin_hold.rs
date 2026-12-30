@@ -132,6 +132,18 @@ pub(crate) fn breaks_installed(ctx: &ResolveCtx<'_>, result: &GraphResult) -> bo
         .is_empty()
 }
 
+/// The installed instance of `provider` in the slot of `new`, as a match string.
+fn replaced_instance(root: &Path, provider: &(String, String), new: &str) -> Option<String> {
+    let slot = new.split(':').nth(1)?.split('/').next()?;
+    all_installed_packages(root)
+        .iter()
+        .find(|i| {
+            (&i.category, &i.package) == (&provider.0, &provider.1)
+                && i.slot.split('/').next() == Some(slot)
+        })
+        .map(|i| i.match_str(root))
+}
+
 /// Names in the plan's notes the abandoned packages it leaves broken.
 pub(crate) fn note_orphaned(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
     let target = BrokenPackages::of(ctx, &result.entries);
@@ -144,7 +156,16 @@ pub(crate) fn note_orphaned(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
         let (texts, use_flags) = recorded_runtime(root, &consumer);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         for (provider, new) in moves {
-            let atoms = provider_atoms(&texts, &use_flags, &provider);
+            let mut atoms = provider_atoms(&texts, &use_flags, &provider);
+            // Only the atoms the replaced slot met are about this move.
+            if let Some(old) = replaced_instance(root, &provider, &new)
+                && !atoms.is_empty()
+            {
+                atoms.retain(|a| provider_atoms_accept(std::slice::from_ref(a), &old));
+                if atoms.is_empty() {
+                    continue;
+                }
+            }
             let refused = atoms
                 .into_iter()
                 .find(|a| !provider_atoms_accept(std::slice::from_ref(a), &new));
