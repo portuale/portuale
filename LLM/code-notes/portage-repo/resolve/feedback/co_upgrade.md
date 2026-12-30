@@ -80,3 +80,7 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 ## fn name_other_holders
 
 - 2026-12-29: under `-u` without `--deep` a skip row can come from a backtracking mask alone, which records only the parent the walk met (root `dual`: `p569virt-1`; `p838dual-1` never gets a pin, since the provider is masked before its pins matter). The extra rows are copies of the provider's first row with the other consumer and atom. They are added in `settle_plan`, after every comparison between plans, and before `drop_menu_rows`, which then drops the `||` menu atoms. Only installed consumers are added, and only for a plain `--update`: with `--deep` the reverse-dependency pins already list them.
+
+## fn left_out_message (#1510)
+
+`hold_message` without the `drop X from the request` action, for a package the fast plan leaves out on its own. `refusal_text` takes `request: Option<&str>` for this.

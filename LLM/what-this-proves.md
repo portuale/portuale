@@ -1691,3 +1691,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1498 (2026-12-30).** `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out`: `mrg --plan-world` keeps the provider, drops a world package no version of which can live with it, together with what needs it, names both and leaves no unmet dependency.
 
 **#1497 (2026-12-30).** `test_1485_another_or_branch_still_met_holds_nothing[beside-stale-binding]`: a consumer with a stale `:=` binding is not held for a `||` branch that another installed package already meets.
+
+**#1508-#1511 (2026-12-30).** `mrg --plan-world` and `--check-world` refuse a package atom; the fast plan names a version it passes over and words the left-out message without a request to drop from; a `:=` binding the plan breaks rebuilds its consumer even when the tree no longer names the provider (`test_plan_world.py`).

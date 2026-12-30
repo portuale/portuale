@@ -829,13 +829,26 @@ impl Scan<'_> {
             self.held_back(installed, &reduced)
         };
         let pinned = !hits.is_empty();
+        // A runtime binding this plan breaks needs the rebuild even when the
+        // tree no longer names the provider.
+        let bound: Vec<&String> = stale
+            .iter()
+            .copied()
+            .filter(|tok| {
+                runtime
+                    .iter()
+                    .any(|text| text.split_whitespace().any(|t| t == tok.as_str()))
+            })
+            .collect();
+        let breaks = !self.still_met(installed, &bound).is_empty();
+        let needed = || pinned || breaks || tree_names_provider(tree_args);
         // An abandoned consumer holds nothing: it is built again only when
         // its tree accepts every version the plan chooses.
         if self.abandoned(node, installed) {
             let free = tree_reduced_atoms(tree_args, keys)
                 .is_some_and(|atoms| self.held_back(installed, &atoms).is_empty());
             if free {
-                return Ok(pinned || tree_names_provider(tree_args));
+                return Ok(needed());
             }
             return Err(match hits.into_iter().next() {
                 Some(hit) => Refusal {
@@ -878,7 +891,7 @@ impl Scan<'_> {
                 }
             }
         }
-        Ok(pinned || tree_names_provider(tree_args))
+        Ok(needed())
     }
 }
 

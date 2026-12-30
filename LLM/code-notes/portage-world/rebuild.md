@@ -85,3 +85,6 @@ nothing: keeping the provider would not mend it. The hold is built from the
 lost pins and these atoms together, because a consumer can record a pin on one
 provider and a binding on another.
 
+## fn Scan::judge, a binding this plan breaks (#1511)
+
+The tree gate (`tree_names_provider`) holds for a binding that was already stale. A runtime `:=` that the installed provider still meets and this plan breaks (`still_met`) is rebuilt even when the tree dropped the provider: the installed build is linked against the old sub-slot, and both solvers rebuild it (pmtest root `vdrop`). Without that, charter property 1 was broken with no line. DEPEND/BDEPEND bindings are left to the tree gate.

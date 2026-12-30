@@ -61,11 +61,26 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
 
 /// The `portage-world` options both `--check-world` and `--plan-world` take
 /// from the command line and the future options, with the resolved future
-/// options; `who` names the command in an error. Exit 2 on a bad value.
+/// options; `who` names the command in an error. Exit 2 on a bad value, or on
+/// a package atom: both commands always start from `@world`.
 pub(crate) fn options(
     matches: &ArgMatches,
     who: &str,
 ) -> Result<(Options, crate::future_options::FutureOptions), ExitCode> {
+    let extra = matches
+        .get_many::<String>("package")
+        .and_then(|mut atoms| atoms.find(|a| *a != "@world"));
+    if let Some(atom) = extra {
+        let hint = if who == "plan-world" {
+            " (a mode is written --plan-world=MODE)"
+        } else {
+            ""
+        };
+        eprintln!(
+            "{who}: it always starts from @world and takes no package atom, got {atom}{hint}"
+        );
+        return Err(ExitCode::from(2));
+    }
     let path = |id: &str, fallback: PathBuf| {
         matches
             .get_one::<String>(id)

@@ -30,7 +30,9 @@ pub(crate) use co_upgrade::{
     note_part_way_updates, provider_atoms, recorded_runtime, request_updates, tree_follow_atoms,
     tree_route_atoms,
 };
-pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
+pub use co_upgrade::{
+    HolderFollowArgs, hold_message, holder_follows, left_out_message, provider_atoms_accept,
+};
 pub(crate) use merge_needs::unmet_merge;
 pub(crate) use missing_dep::*;
 pub(crate) use missing_dep_similar::*;

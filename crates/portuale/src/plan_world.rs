@@ -133,7 +133,16 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         eprintln!("{line}");
     }
     for r in &world.left_out {
-        eprintln!("{}", hold_line(r));
+        eprintln!(
+            "{}",
+            portage_repo::left_out_message(&r.dropped, &r.consumer, &r.provider)
+        );
+    }
+    for p in &world.passed_over {
+        eprintln!(
+            "plan-world: not {}: it needs {}, left out because of {}",
+            p.cpv, p.needs, p.consumer
+        );
     }
     for consumer in &world.abandoned {
         eprintln!(

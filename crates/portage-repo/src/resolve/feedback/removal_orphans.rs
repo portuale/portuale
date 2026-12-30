@@ -787,7 +787,7 @@ pub fn blocker_refusal(kept: &[(String, String, String)]) -> Option<String> {
             );
             refusal_text(
                 blocker,
-                &cp,
+                Some(&cp),
                 consumers,
                 provider,
                 &format!("{blocker} blocks it, which a depclean would keep"),

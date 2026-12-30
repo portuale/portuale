@@ -176,3 +176,7 @@ package's version or refuses. `stuck` names the kept consumers of a slot held
 below its newest version. Both ask `portage_repo::holder_follows`, so a
 consumer with a `||` arm that accepts the new version (the fixture's
 `p569virt`) is neither a holder nor named.
+
+## struct PassedOver, field World.passed_over (#1509)
+
+The `dependants` rounds after the hold loop ban a version that needs a left-out package. When an older one is left, the plan takes or keeps it, so the banned one is recorded and named. Packages with no version left are filtered out: `left_out` names them. The movers of the hold loop itself (they need the held provider, not a left-out package) are not recorded.

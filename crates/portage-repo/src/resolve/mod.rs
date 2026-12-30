@@ -76,8 +76,8 @@ pub use entry::*;
 pub(crate) use feedback::*;
 pub use feedback::{
     HolderFollowArgs, Orphan, PlanEndFacts, PlanRemovals, RemovalOrphans, blocker_refusal,
-    hold_message, holder_follows, installed_blockers, kept_at_end_of, plan_removal_orphans,
-    provider_atoms_accept, removal_order,
+    hold_message, holder_follows, installed_blockers, kept_at_end_of, left_out_message,
+    plan_removal_orphans, provider_atoms_accept, removal_order,
 };
 pub use graph_lookup::*;
 pub(crate) use greedy_slots::*;

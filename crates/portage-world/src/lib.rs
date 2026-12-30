@@ -607,6 +607,8 @@ pub struct World {
     /// The packages the plan goes on without, because no version of theirs
     /// accepts a held provider, directly or through what they need.
     pub left_out: Vec<HoldRefusal>,
+    /// The versions the plan passes over because they need a left-out package.
+    pub passed_over: Vec<PassedOver>,
     /// `cat/pkg:slot` -> the enabled USE flags of the version a plan would
     /// install there, for each reached slot with a change.
     pub planned_use: BTreeMap<String, BTreeSet<String>>,
@@ -780,6 +782,18 @@ pub struct HoldRefusal {
     pub provider: String,
 }
 
+/// A version the plan passes over for an older one: it needs a package the
+/// plan leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassedOver {
+    /// `cat/pkg-ver` passed over.
+    pub cpv: String,
+    /// `cat/pkg` it needs, left out.
+    pub needs: String,
+    /// `cat/pkg-ver` of the installed consumer behind that.
+    pub consumer: String,
+}
+
 /// A slot held below its newest version by a rebuilt consumer
 /// ([`World::held_by_rebuilds`]).
 #[derive(Debug, PartialEq, Eq)]
@@ -889,6 +903,7 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
     }
     // What needs a left-out package moves to a version that does not, or is
     // left out too: the plan never carries the unmet dependency.
+    let mut passed_over: Vec<PassedOver> = Vec::new();
     while refusals.is_empty() {
         let movers: Vec<(BTreeSet<String>, HoldRefusal)> = left_out
             .iter()
@@ -902,6 +917,11 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
             .extend(movers.iter().flat_map(|(m, _)| m.iter().cloned()));
         world = analyse_with(opts, ctx, &pins)?;
         for (movers, why) in movers {
+            passed_over.extend(movers.iter().map(|cpv| PassedOver {
+                cpv: cpv.clone(),
+                needs: why.dropped.clone(),
+                consumer: why.consumer.clone(),
+            }));
             for cp in gone_packages(&world, &movers) {
                 let refusal = HoldRefusal {
                     dropped: cp,
@@ -915,6 +935,16 @@ fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, St
             }
         }
     }
+    // A package with no version left is named as left out instead.
+    passed_over.retain(|p| {
+        !left_out.iter().any(|l| {
+            p.cpv
+                .strip_prefix(l.dropped.as_str())
+                .and_then(|v| v.strip_prefix('-'))
+                .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    });
+    world.passed_over = passed_over;
     world.stuck = world.stuck_consumers(&follows);
     world.holds = pins.holds;
     world.hold_refusals = refusals;
@@ -1269,6 +1299,7 @@ fn walk(
         holdable: Vec::new(),
         hold_refusals: Vec::new(),
         left_out: Vec::new(),
+        passed_over: Vec::new(),
         planned_use,
         bootstrap: None,
         unreadable,

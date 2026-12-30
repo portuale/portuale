@@ -754,7 +754,20 @@ pub(crate) fn recorded_runtime(
 pub fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
     refusal_text(
         dropped,
+        Some(dropped),
+        &[consumer],
+        provider,
+        &format!("no visible version of {dropped} works with it"),
+    )
+}
+
+/// [`hold_message`] for a package the user did not name: nothing to drop from
+/// the request.
+#[must_use]
+pub fn left_out_message(dropped: &str, consumer: &str, provider: &str) -> String {
+    refusal_text(
         dropped,
+        None,
         &[consumer],
         provider,
         &format!("no visible version of {dropped} works with it"),
@@ -763,20 +776,22 @@ pub fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
 
 /// The one form of every refusal that leaves installed `consumers` unmet: what
 /// cannot be installed, the consumers, the provider they need, why, and the
-/// action. `request` is what to drop from the request. Several consumers are
+/// action. `request` is what to drop from the request, `None` when the user
+/// named nothing to drop. Several consumers are
 /// listed once, one per line, and share the provider and the action line.
 pub(crate) fn refusal_text(
     subject: &str,
-    request: &str,
+    request: Option<&str>,
     consumers: &[&str],
     provider: &str,
     why: &str,
 ) -> String {
+    let or_drop = request.map_or_else(String::new, |r| format!(", or drop {r} from the request"));
     if let [consumer] = consumers {
         return format!(
             "!!! Cannot install {subject} without leaving {consumer} unsatisfied: it needs the installed\n\
              !!! {provider} and {why}.\n\
-             !!! Unmerge {consumer} to allow the move, or drop {request} from the request."
+             !!! Unmerge {consumer} to allow the move{or_drop}."
         );
     }
     let list: String = consumers.iter().map(|c| format!("!!!   {c}\n")).collect();
@@ -784,7 +799,7 @@ pub(crate) fn refusal_text(
         "!!! Cannot install {subject} without leaving these installed packages unsatisfied:\n\
          {list}\
          !!! They need the installed {provider} and {why}.\n\
-         !!! Unmerge all of them to allow the move, or drop {request} from the request."
+         !!! Unmerge all of them to allow the move{or_drop}."
     )
 }
 

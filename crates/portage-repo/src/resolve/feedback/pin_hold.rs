@@ -688,7 +688,7 @@ fn held_conflict_message(
     (!consumers.is_empty() && !wanted_by.is_empty()).then(|| {
         refusal_text(
             &wanted_by,
-            &wanted_by,
+            Some(&wanted_by),
             &consumers,
             &provider,
             &format!("{wanted_by} asks for another version"),

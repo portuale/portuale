@@ -144,7 +144,7 @@
 
 ## fn run (#841, #837)
 - A `World::hold_refusals` entry (a package the user names has no version that lives with a held provider, or a world atom names the new provider) prints `portage_repo::hold_message` on stderr and exits 1 before any row.
-- #1498: a `World::left_out` entry prints the same message after the summary, the plan's rows stand and the exit code is 0. `plan_json` adds `"left-out":[{package,consumer,provider}]`, only when not empty, so other documents are byte-identical. `unmerge_line` still follows with the `emerge --unmerge` command. Tests: `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out` (pmtest), `a_world_package_with_no_version_*` and `a_target_with_no_version_*` (`portage-world`).
+- #1498: a `World::left_out` entry prints the same message after the summary (since #1510 without the `drop ... from the request` part: `left_out_message`), the plan's rows stand and the exit code is 0. `plan_json` adds `"left-out":[{package,consumer,provider}]`, only when not empty, so other documents are byte-identical. `unmerge_line` still follows with the `emerge --unmerge` command. Tests: `test_841_a_package_with_no_version_that_accepts_the_hold_is_left_out` (pmtest), `a_world_package_with_no_version_*` and `a_target_with_no_version_*` (`portage-world`).
 - `unmerge_line` (#837): after `held_line`, one line `plan-world: to let dev-libs/p569prov:0 move: emerge --unmerge dev-libs/p573virt` for the consumers the plan keeps (`HeldByRebuild::kept`); none when the plan rebuilds every holder (root `a10`), because unmerging is not the way out there. Text only; `--json` is unchanged.
 
 ## fn run, plan_json, uninstall_row (#845)
@@ -152,3 +152,9 @@
 
 ## fn not_checked (#850)
 - The "not checked" line no longer names "blockers of installed packages": the fast plan reads the blockers recorded by installed packages and checks them against the rows (`portage-world/src/blockers.rs`). It still says REQUIRED_USE, slot conflicts and (for `update` without `--newuse`) USE rebuilds. Pins moved: pmtest `test_plan_world.py` header lines (two), unit `plan_world.rs` header test (one), `docs/world-check-and-plan.md`.
+
+## fn run (#1508, #1509, #1510)
+
+- #1508: the fast plan and `--check-world` always start from `@world`, so `check_world::options` refuses any other positional (rc 2) instead of ignoring it. That also catches `--plan-world emptytree`, which `join_optional_values` leaves as an atom.
+- #1509: one line per `World::passed_over` entry. Not in `--json`.
+- #1510: a left-out package was not named by the user, so `left_out_message` gives the unmerge action only. `hold_refusals` and both solvers keep `hold_message`.
