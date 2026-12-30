@@ -7,7 +7,9 @@ use std::sync::Arc;
 use portage_dep::SlotOperator;
 use portage_profile::Config;
 use portage_repo::EffectiveUseFlagsArgs;
-use portage_use_reduce::{MatchMode, UseReduceFlatDisjunctiveArgs, use_reduce_flat_disjunctive};
+use portage_use_reduce::{
+    AltPreference, MatchMode, UseReduceFlatDisjunctiveArgs, use_reduce_flat_disjunctive,
+};
 use portage_vdb::EntryKey;
 
 use crate::{DEP_KEYS, Memos, World};
@@ -180,6 +182,17 @@ fn reduced_recorded_atoms(
     memos: &Memos,
     config: &Config,
 ) -> Option<Vec<String>> {
+    reduced_atoms_by(text, use_flags, &mut |branch| {
+        memos.branch_preference(branch, config)
+    })
+}
+
+/// [`reduced_recorded_atoms`] with the caller's ranking of `||` branches.
+fn reduced_atoms_by(
+    text: &str,
+    use_flags: &HashSet<String>,
+    preference: &mut impl FnMut(&[String]) -> AltPreference,
+) -> Option<Vec<String>> {
     let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
     let mut first = |_: &[Vec<String>]| 0usize;
     let flat = use_reduce_flat_disjunctive(
@@ -190,7 +203,7 @@ fn reduced_recorded_atoms(
             empty_groups_always_true: true,
             tie_break: &mut first,
         },
-        &mut |branch| memos.branch_preference(branch, config),
+        preference,
     )
     .ok()?;
     Some(
@@ -391,6 +404,64 @@ impl Scan<'_> {
         // equal to the slot; an empty read means the entry is gone.
         let sub = raw.split_once('/').map_or(raw.as_str(), |(_, sub)| sub);
         (!sub.is_empty()).then(|| (sub.to_string(), format!("{cp}-{version}")))
+    }
+
+    /// Whether an installed or newly merged version matches `atom` once the
+    /// plan is done. A blocker needs no match.
+    fn met_at_end(&self, atom: &str, use_flags: &HashSet<String>) -> bool {
+        let evaluated = portage_dep::evaluate_atom_conditionals(atom, use_flags);
+        let atom = evaluated.as_deref().unwrap_or(atom);
+        let Some(a) = portage_repo::parse_dep_atom(atom, "rebuild_met") else {
+            return false;
+        };
+        if a.blocker != portage_dep::Blocker::None {
+            return true;
+        }
+        let cp = format!("{}/{}", a.category, a.package);
+        let changed = || {
+            self.world
+                .slots
+                .iter()
+                .filter(|s| s.cp == cp && s.change().is_some())
+        };
+        if changed().any(|s| {
+            s.chosen().is_some_and(|next| {
+                self.memos
+                    .atom_matches(atom, next, (&a.category, &a.package), self.config)
+            })
+        }) {
+            return true;
+        }
+        // USE dependencies are not checked against an installed version.
+        let bare = portage_dep::without_use(atom);
+        let bare = bare.split("::").next().unwrap_or(bare);
+        self.installed
+            .keys()
+            .filter(|(category, package, slot)| {
+                *category == a.category
+                    && *package == a.package
+                    && !changed().any(|s| s.slot == *slot)
+            })
+            .any(|(category, package, slot)| {
+                self.final_provider((category, package, slot))
+                    .is_some_and(|(sub, cpv)| {
+                        let have = format!("{cpv}:{slot}/{sub}");
+                        portage_dep::match_from_list(bare, &[have.as_str()])
+                            .is_some_and(|m| !m.is_empty())
+                    })
+            })
+    }
+
+    /// How a recorded `||` branch ranks when looking for lost pins: a branch
+    /// still met at the end of the plan wins over every other.
+    fn end_preference(&self, branch: &[String], use_flags: &HashSet<String>) -> AltPreference {
+        if branch.iter().all(|a| self.met_at_end(a, use_flags)) {
+            AltPreference::BestVisibleInstalled
+        } else {
+            self.memos
+                .branch_preference(branch, self.config)
+                .min(AltPreference::BestVisibleAvailable)
+        }
     }
 
     /// The recorded `:=` atoms in `texts` naming a sub-slot the final
@@ -623,7 +694,11 @@ impl Scan<'_> {
         let lost = {
             let atoms: Vec<String> = runtime
                 .iter()
-                .filter_map(|t| reduced_recorded_atoms(t, &use_flags, self.memos, self.config))
+                .filter_map(|t| {
+                    reduced_atoms_by(t, &use_flags, &mut |branch| {
+                        self.end_preference(branch, &use_flags)
+                    })
+                })
                 .flatten()
                 .collect();
             self.lost_pins(installed, &atoms)

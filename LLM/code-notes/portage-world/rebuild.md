@@ -46,3 +46,19 @@ new slot, so it does not start rebuilds for atoms another slot still meets.
 `names_replaced` keeps the reduction of recorded text off packages that name
 nothing the plan replaces. A consumer with no visible ebuild and a lost pin now
 holds too, as both solvers do; one with only a stale `:=` atom is unchanged.
+
+## fn Scan::met_at_end, fn Scan::end_preference, fn reduced_atoms_by (#1485)
+
+`lost_pins` judged a recorded `||` group on the branch `branch_preference`
+picks, which looks at the current state. The fast plan then held, or rebuilt,
+for that branch although another installed branch still met the record after
+the upgrade (charter properties 1 and 3). For the lost-pin atoms only, a
+branch whose atoms are all met at the end of the plan now ranks first. Met
+means: the chosen version of a changing slot matches, or the installed version
+of a slot the plan leaves alone. Installed versions come from the installed
+records, not from `world.slots`: the other branch's package need not be in the
+walk. USE dependencies are not checked against an installed version, as in
+`lost_pins`. When no branch is met, the old ranking decides, capped below the
+met rank, so one branch is still picked. The stale `:=` path still reduces
+with `branch_preference`.
+
