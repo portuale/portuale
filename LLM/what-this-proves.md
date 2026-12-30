@@ -1673,3 +1673,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1485 (2026-12-30).** `test_1485_another_or_branch_still_met_holds_nothing` (`test_plan_world.py`): a consumer recorded `|| ( =p569prov-5.42* =p838b-1* )` and `p838b-1` stays installed. `mrg --plan-world` now takes `p569prov-5.44`, names no hold and leaves the consumer alone, both outside the walk and in `@world`.
 
 **#1484 (2026-12-30).** `test_1479_an_abandoned_pin_consumer_holds_nothing`: a consumer nothing needs, with only a version pin, is no longer reported as a stale slot-operator binding, with an ebuild left or without one. `test_1484_an_abandoned_stale_binding_is_still_reported`: one with a stale `:=` binding still is.
+
+**#1483 (2026-12-30).** `test_1483_a_binding_without_an_ebuild_holds_the_provider`: a world consumer with a `:=` binding and no ebuild left keeps `p569prov` at 5.42 under `mrg --plan-world`, as under both solvers, and is named; with a pin on one provider and a binding on another, both providers stay.

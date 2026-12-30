@@ -191,7 +191,11 @@ once, with the atom and the reason -- a kept consumer whose recorded
 `:slot/sub-slot=` no longer matches the final provider version (the chosen
 one when the plan changes the provider's slot, else the installed one) but
 whose rebuild would hold a changed provider back (a recorded versioned pin
-forbids the chosen version), or which has no visible ebuild to rebuild to:
+forbids the chosen version), or which has no visible ebuild to rebuild to.
+A consumer with no ebuild left that a depclean keeps, and that the installed
+provider still satisfies, holds that provider instead: the plan does not move
+it and says which package keeps it. A consumer nothing needs that records
+only a version pin is not listed on this line:
 
 ```
 plan-world: 1 stale slot-operator binding(s) not rebuilt: dev-libs/w741user (=dev-libs/w741prov-1* not satisfied by dev-libs/w741prov-2)

@@ -394,6 +394,16 @@ impl Scan<'_> {
             let chosen = s.chosen()?;
             return Some((chosen.sub_slot.clone(), format!("{cp}-{}", chosen.version)));
         }
+        self.installed_provider((category, package, slot))
+    }
+
+    /// The sub-slot and `cat/pkg-ver` installed in `(category, package,
+    /// slot)`.
+    fn installed_provider(
+        &self,
+        (category, package, slot): (&str, &str, &str),
+    ) -> Option<(String, String)> {
+        let cp = format!("{category}/{package}");
         let key = (category.to_string(), package.to_string(), slot.to_string());
         let version = self.installed.get(&key)?;
         let raw = self
@@ -530,20 +540,60 @@ impl Scan<'_> {
                     .memos
                     .atom_matches(tok, next, (&a.category, &a.package), self.config)
                 {
-                    let provider = self
-                        .final_provider((&a.category, &a.package, &s.slot))
-                        .map(|(_, cpv)| cpv);
-                    hits.push(HoldBack {
-                        refusal: refuse(installed, tok, provider),
-                        provider: (a.category.clone(), a.package.clone()),
-                        // match-str-ok: partial form (no ::repo) built from the chosen candidate's fields
-                        new: format!("{cp}-{}:{}/{}", next.version, s.slot, next.sub_slot),
-                    });
+                    hits.push(self.hold_back(installed, tok, &a, (s, next)));
                     break;
                 }
             }
         }
         hits
+    }
+
+    /// The [`HoldBack`] of the recorded `tok`, parsed as `a`, against the
+    /// version `next` the plan chooses in slot `s`.
+    fn hold_back(
+        &self,
+        installed: &portage_repo::InstalledPackage,
+        tok: &str,
+        a: &portage_dep::Atom,
+        (s, next): (&crate::SlotSet, &portage_repo::Candidate),
+    ) -> HoldBack {
+        let provider = self
+            .final_provider((&a.category, &a.package, &s.slot))
+            .map(|(_, cpv)| cpv);
+        HoldBack {
+            refusal: refuse(installed, tok, provider),
+            provider: (a.category.clone(), a.package.clone()),
+            // match-str-ok: partial form (no ::repo) built from the chosen candidate's fields
+            new: format!("{}-{}:{}/{}", s.cp, next.version, s.slot, next.sub_slot),
+        }
+    }
+
+    /// The stale `:=` atoms the installed provider still meets: the plan
+    /// would break them by changing its slot. An atom already broken is left
+    /// out.
+    fn still_met(
+        &self,
+        installed: &portage_repo::InstalledPackage,
+        stale: &[&String],
+    ) -> Vec<HoldBack> {
+        stale
+            .iter()
+            .filter_map(|tok| {
+                let a = portage_repo::parse_dep_atom(tok, "rebuild_stale")?;
+                let slot = a.slot.as_deref()?;
+                let (sub, _) = self.installed_provider((&a.category, &a.package, slot))?;
+                if a.sub_slot.as_deref() != Some(sub.as_str()) {
+                    return None;
+                }
+                let cp = format!("{}/{}", a.category, a.package);
+                let s = self
+                    .world
+                    .slots
+                    .iter()
+                    .find(|s| s.cp == cp && s.slot == slot && s.change().is_some())?;
+                Some(self.hold_back(installed, tok, &a, (s, s.chosen()?)))
+            })
+            .collect()
     }
 
     /// Whether any token of `texts` names a package whose installed version
@@ -733,18 +783,23 @@ impl Scan<'_> {
                 self.config,
             )
         }) else {
-            // Nothing to build it from: its recorded pins stay as they are.
+            // Nothing to build it from: what it records stays as it is.
             let held = !walked && !self.abandoned(node, installed);
-            return Err(match lost.first() {
-                Some(hit) if held => Refusal {
-                    hold: self.hold_of(installed, &lost).map(Box::new),
-                    binding: hit.refusal.clone(),
-                    pin_only: false,
-                },
-                _ => Refusal {
-                    pin_only: stale.is_empty(),
-                    ..refuse(installed, &first, None).into()
-                },
+            let binding = match lost.first() {
+                Some(hit) if held => hit.refusal.clone(),
+                _ => refuse(installed, &first, None),
+            };
+            let hold = held
+                .then(|| {
+                    let mut hits = lost;
+                    hits.extend(self.still_met(installed, &stale));
+                    self.hold_of(installed, &hits)
+                })
+                .flatten();
+            return Err(Refusal {
+                pin_only: stale.is_empty(),
+                hold: hold.map(Box::new),
+                binding,
             });
         };
         // A rebuild re-records the chosen ebuild's live dependencies: when
@@ -836,7 +891,8 @@ impl Scan<'_> {
 ///
 /// A stale consumer is rebuilt only when no other recorded atom forbids it. One
 /// the walk does not reach is judged by its best visible ebuild and on its
-/// runtime variables only; one with no visible ebuild is refused.
+/// runtime variables only; one with no visible ebuild keeps what it records
+/// still met, or is refused.
 ///
 /// PMS `dependencies.tex`, `sec:slot-dep`: `:=` binds the consumer to the
 /// slot and sub-slot it was built against.

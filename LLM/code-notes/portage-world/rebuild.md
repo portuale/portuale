@@ -21,7 +21,7 @@ rebuilds over the kept set.
 - A4 is kept on purpose (owner Q5(c)): the fast plan reads `DEPEND`/`BDEPEND` of a consumer in the walk, the resolver under `--usepkg` does not. `--usepkg` can mix prebuilt and to-be-built packages, so a clean rule would hold only for `--usepkgonly`. The resolver now names a consumer with no ebuild too (#768, `rebuild_scan.md`), so A1 no longer differs at the consumer key.
 
 ## struct Hold (#827)
-- Out-of-walk consumer with a recorded pin and no route (plan `02.827`, residue of #823, owner Q2 (c)): `Scan::judge` returns a `Refusal` (the `RefusedBinding` plus, for a consumer outside the walk whose every `held_back` hit has no route, a `Hold`). The route is `portage_repo::holder_follows`, the resolver's `holder_has_route` (the #823 rule): any visible version of the consumer in its installed slot, not older, whose tree accepts the new provider. One hit with a route makes the consumer a plain refusal, as before (`outpin`: its tree accepts, so the pin is named, not held). `no visible ebuild` (`gone`) never holds: it returns before the hits are read.
+- Out-of-walk consumer with a recorded pin and no route (plan `02.827`, residue of #823, owner Q2 (c)): `Scan::judge` returns a `Refusal` (the `RefusedBinding` plus, for a consumer outside the walk whose every `held_back` hit has no route, a `Hold`). The route is `portage_repo::holder_follows`, the resolver's `holder_has_route` (the #823 rule): any visible version of the consumer in its installed slot, not older, whose tree accepts the new provider. One hit with a route makes the consumer a plain refusal, as before (`outpin`: its tree accepts, so the pin is named, not held). A consumer with no visible ebuild holds too when a depclean keeps it and it is outside the walk: for a lost pin (#1479) and, since #1483, for a `:=` binding the installed provider still meets (`still_met`). It did not before #1483. An abandoned one (`gone`) holds nothing.
 - `slot_operator` returns the holds as `StaleBindings::holdable`; `analyse` tries each one (see `lib.md`, `fn analyse`). A refusal stays in `refused` until a hold is accepted; once it is, the provider does not move, so the binding is not stale and the consumer is no longer refused.
 - `World::held_by_rebuilds` names a hold through `HeldByRebuild::kept`; `plan_world::held_line` prints "which the plan keeps". No rebuild row, no `R`: the consumer's own text is not stale (charter property 3), and the hold is on the header (property 5, #777's rule that a hold is never silent).
 - `slot_operator` takes `(root, config_root)` because the route reads the tree through `Categories::load_quiet`.
@@ -45,7 +45,7 @@ package left at the end. That is narrower than `held_back`, which also counts a
 new slot, so it does not start rebuilds for atoms another slot still meets.
 `names_replaced` keeps the reduction of recorded text off packages that name
 nothing the plan replaces. A consumer with no visible ebuild and a lost pin now
-holds too, as both solvers do; one with only a stale `:=` atom is unchanged.
+holds too, as both solvers do.
 
 ## fn Scan::met_at_end, fn Scan::end_preference, fn reduced_atoms_by (#1485)
 
@@ -70,4 +70,15 @@ call stale, and the "nothing needs" line already names it. `judge` marks them
 (`Refusal::pin_only`), because the refused atom does not say it: a consumer
 with a stale binding and a pin is refused on the pin, and its binding line must
 stay. The JSON row is unchanged.
+
+## fn Scan::still_met, fn Scan::hold_back (#1483)
+
+A consumer with no visible ebuild cannot be rebuilt, so moving the provider of
+its `:=` binding breaks it for good (charter property 1). Both solvers keep the
+provider; the fast plan did not, unless a version pin was also lost. It now
+holds for each stale atom whose recorded sub-slot the installed provider still
+has, in a slot the plan changes. A binding that was already broken holds
+nothing: keeping the provider would not mend it. The hold is built from the
+lost pins and these atoms together, because a consumer can record a pin on one
+provider and a binding on another.
 
