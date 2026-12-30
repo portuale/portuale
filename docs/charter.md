@@ -94,6 +94,14 @@ checked by a program:
 5. **Messages help.** Every error names the cause (which package, which atom,
    which flag) and says at least one thing the user can do about it.
 
+**Reproducibility.** A system rebuilt from a stage3 with only the
+configuration and the `@world` file should end up as the current one. An
+installed package whose ebuild is gone cannot be rebuilt that way, so
+portuale prefers plans that bring the system back to a reproducible state.
+This is not absolute: it never justifies breaking the running system. Where
+reproducibility and the running system pull apart, the case is decided on its
+own (owner, 2026-12-30).
+
 Until such checks exist for a behaviour, code that merely copies Portage stays.
 It is removed gradually, once a check shows that doing without it is at least
 as good.
