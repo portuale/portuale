@@ -1667,3 +1667,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1492 (2026-12-29).** `test_1492_a_same_slot_sub_slot_update_is_taken.py`: with the provider's revision bump inside the bound sub-slot also visible, `-puD @world` still takes the newer sub-slot as a plain upgrade and rebuilds the `:=` consumer, on both solvers.
 
 **#1486, #1488 (2026-12-29).** `test_1477_every_held_provider_is_named.py`: the default solver's skip warning on root `dual` names both `p569virt-1` and `p838dual-1`, and `-puD` on root `i1477` names `p1477user-1` for the `p1477prov-3` it leaves out.
+
+A consumer that accepts only an intermediate version of its provider no longer pins it at the installed one (2026-12-30). On root `i1477w` under `-u`, `--solver=pubgrub` kept `p1477prov-1` although `p1477user-1` accepts 2. Both solvers now merge 2 and say that 3 is not merged because of `p1477user-1`. Test: `test_1487_a_shallow_update_takes_the_intermediate_version_the_consumer_accepts`.

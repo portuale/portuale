@@ -128,6 +128,9 @@ fn settle_plan(
             name_other_holders(ctx, &mut result);
         }
         drop_menu_rows(ctx.root, &mut result.skipped_updates);
+        if !result_failed(&result) {
+            note_part_way_updates(ctx, &mut result);
+        }
     }
     if !result_failed(&result) {
         note_orphaned(ctx, &mut result);

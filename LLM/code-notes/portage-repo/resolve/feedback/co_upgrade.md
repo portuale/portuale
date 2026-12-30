@@ -66,6 +66,10 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 - 2026-12-29: under `-u` without `--deep` installed packages are not walked. A world update that needs a newer provider was only listed as "skipped due to unsatisfied dependencies" (`skipped_missing_deps`), with nothing on the provider or on the consumer keeping it (charter property 1). The provider comes from the missed atom; holders are installed packages a depclean keeps whose record accepts the installed version and not the wanted one; `holder_routes` builds the same note pubgrub prints. It runs after the plan is chosen and adds no request. A provider already named by a skip row is left alone. The CLI carries the note into the complete-graph second walk, which reports no missed updates of its own.
 
+## fn note_part_way_updates
+
+- 2026-12-30: under `-u` without `--deep` on root `i1477w` the plan takes `p1477prov-2` and listed 3 only as a skipped update, while pubgrub printed the "not merged" note. The rows of a provider slot are replaced by that note only when the plan moves the slot to another version and `holder_routes` finds no route for any consumer in the rows; otherwise the skip block stays (root `dual`). It runs after every comparison between plans. Under `--deep` the default solver still prints the skip block for this root.
+
 ## struct Consumers
 
 - 2026-12-29: one view of "who holds this provider" for `note_held_requirements` and `name_other_holders`: installed packages the plan leaves alone, that a depclean keeps, whose recorded runtime atoms accept the end version and reject the newer one. The reverse index is built once, on the first question; the depclean closure only when some holder exists. Host `-puDN @world` cost about 0.2 s on 14 s.

@@ -26,8 +26,9 @@ pub(crate) use autounmask::*;
 pub(crate) use circular_dead_end::*;
 pub(crate) use co_upgrade::{
     Followers, HolderRouteArgs, Route, WithheldProvider, co_upgrade_request, drop_menu_rows,
-    holder_has_route, holder_routes, name_other_holders, note_held_requirements, provider_atoms,
-    recorded_runtime, request_updates, tree_follow_atoms, tree_route_atoms,
+    holder_has_route, holder_routes, name_other_holders, note_held_requirements,
+    note_part_way_updates, provider_atoms, recorded_runtime, request_updates, tree_follow_atoms,
+    tree_route_atoms,
 };
 pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
 pub(crate) use merge_needs::unmet_merge;

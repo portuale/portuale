@@ -470,6 +470,61 @@ pub(crate) fn name_other_holders(ctx: &ResolveCtx<'_>, result: &mut GraphResult)
     result.skipped_updates.extend(extra);
 }
 
+/// Turns the skipped-update rows of a provider the plan moves part of the way
+/// into the note, when no consumer in them can follow. It changes no plan.
+pub(crate) fn note_part_way_updates(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    if result.skipped_updates.is_empty() {
+        return;
+    }
+    let Some(consumers) = Consumers::new(ctx, &result.entries) else {
+        return;
+    };
+    let mut notes: Vec<HeldBackNoRoute> = Vec::new();
+    for row in &result.skipped_updates {
+        let provider = (row.category.clone(), row.package.clone());
+        let Some(old) = consumers.instance(&provider, &row.slot) else {
+            continue;
+        };
+        let Some((version, end)) = consumers.final_instance(old) else {
+            continue;
+        };
+        if version == old.version {
+            continue;
+        }
+        let new = format!(
+            // match-str-ok: skipped-update row (separate slot/sub-slot fields), not a Candidate
+            "{}/{}-{}:{}/{}",
+            row.category, row.package, row.skipped_version, row.slot, row.skipped_sub_slot
+        );
+        let Some(note) = consumers.note(old, (&end, &new), &row.skipped_version) else {
+            continue;
+        };
+        let all_named = result
+            .skipped_updates
+            .iter()
+            .filter(|r| {
+                (&r.category, &r.package, &r.slot) == (&row.category, &row.package, &row.slot)
+            })
+            .all(|r| {
+                r.skipped_version == note.skipped_version
+                    && note.holders.iter().any(|(cp, v, _)| {
+                        r.consumer_cpv
+                            .strip_prefix(&format!("{cp}-{v}"))
+                            .is_some_and(|rest| rest.starts_with([':', '-']))
+                    })
+            });
+        if all_named && !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
+    result.skipped_updates.retain(|r| {
+        !notes
+            .iter()
+            .any(|n| (&n.category, &n.package, &n.slot) == (&r.category, &r.package, &r.slot))
+    });
+    result.held_back_no_route.extend(notes);
+}
+
 /// For each package, who names it: the installed package's index and its atoms.
 type Users = HashMap<(String, String), Vec<(usize, Vec<String>)>>;
 

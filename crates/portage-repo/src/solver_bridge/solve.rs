@@ -952,6 +952,8 @@ pub(crate) fn holder_fix(
         };
         let old_str = old.match_str(&req.root);
         let mut broken: Vec<((String, String, String), String)> = Vec::new();
+        // Every atom each of those holders has on the provider.
+        let mut bound_by: HashMap<(String, String, String), Vec<String>> = HashMap::new();
         for holder in installed {
             if !reachable.contains(&(holder.category.clone(), holder.package.clone()))
                 || (holder.category == category && holder.package == package)
@@ -1007,14 +1009,16 @@ pub(crate) fn holder_fix(
                 let pin = atoms
                     .iter()
                     .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), &new));
+                let id = (
+                    holder.category.clone(),
+                    holder.package.clone(),
+                    holder.version.clone(),
+                );
                 broken.push((
-                    (
-                        holder.category.clone(),
-                        holder.package.clone(),
-                        holder.version.clone(),
-                    ),
+                    id.clone(),
                     pin.or(atoms.first()).cloned().unwrap_or_default(),
                 ));
+                bound_by.insert(id, atoms);
             }
         }
         if broken.is_empty() {
@@ -1064,19 +1068,32 @@ pub(crate) fn holder_fix(
             }
             continue;
         }
-        let required = || plan_requires_move(&solved, &provider, &old_str);
-        if note.is_some()
-            || !(super::request_updates(asked, req.update, &req.deep, &provider) || required())
-        {
+        let wanted = super::request_updates(asked, req.update, &req.deep, &provider)
+            || plan_requires_move(&solved, &provider, &old_str);
+        if note.is_some() || !wanted {
             // A holder cannot follow, or nothing asks for or requires the provider's
             // move: the provider stays where it is.
             if !needed {
                 continue;
             }
             fix.no_route.extend(note);
+            // A version between the two may suit every holder. The request is
+            // an upper bound, so a later round can still ask for the installed one.
+            let part_way = wanted
+                .then(|| {
+                    newest_between(lazy, &provider, (slot, &old.version, &new_ver), |m| {
+                        broken
+                            .iter()
+                            .all(|(h, _)| provider_atoms_accept(&bound_by[h], m))
+                    })
+                })
+                .flatten();
             fix.withheld.push(provider.clone());
-            fix.atoms
-                .push(format!("={category}/{package}-{}", old.version));
+            fix.atoms.push(match part_way {
+                // match-str-ok: a request atom, not a candidate
+                Some(best) => format!("<={category}/{package}-{best}:{slot}"),
+                None => format!("={category}/{package}-{}", old.version),
+            });
         } else {
             for (((c, p, v), _), route) in broken.iter().zip(routes) {
                 fix.parents.push(((c.clone(), p.clone()), provider.clone()));
@@ -1101,6 +1118,29 @@ pub(crate) fn holder_fix(
         }
     }
     fix
+}
+
+/// The newest version of `provider`'s slot above `old` and below `new` that `accepts`.
+fn newest_between(
+    lazy: &LazyRepo,
+    (category, package): &(String, String),
+    (slot, old, new): (&str, &str, &str),
+    accepts: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let parse = |v: &str| portage_solver::Version::parse(v).ok();
+    let (old, new) = (parse(old)?, parse(new)?);
+    let records = lazy.load_versions(&format!("{category}/{package}")).ok()?;
+    records
+        .iter()
+        .filter(|r| r.slot == slot)
+        .filter_map(|r| Some((parse(&r.version)?, r)))
+        .filter(|(v, r)| {
+            // match-str-ok: loaded record (separate slot fields), not a Candidate
+            let m = format!("{category}/{package}-{}:{slot}/{}", r.version, r.sub_slot);
+            *v > old && *v < new && accepts(&m)
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, r)| r.version.clone())
 }
 
 /// One provider the holder pass judges: a version the plan moves it to, or
