@@ -593,6 +593,48 @@ fn run_merge_post_cleans_the_builddir_unless_noclean() {
     );
 }
 
+/// `FEATURES=fail-clean` removes `${T}`, so the `die` message has to reach
+/// elog before the clean.
+#[test]
+fn a_failed_build_with_fail_clean_still_logs_the_die_message() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let portage_tmpdir = tmp.join("tmp");
+    let package = tmp.join("repo/dev-libs/failcleanpkg");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&portage_tmpdir).unwrap();
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::create_dir_all(tmp.join("repo/profiles")).unwrap();
+    std::fs::write(tmp.join("repo/profiles/repo_name"), "failclean\n").unwrap();
+    let ebuild = package.join("failcleanpkg-1.0.ebuild");
+    std::fs::write(
+        &ebuild,
+        "EAPI=8\nSLOT=0\nS=${WORKDIR}\nsrc_compile(){ die \"fail-clean-die-marker\"; }\n",
+    )
+    .unwrap();
+    let options = MergeOptions {
+        features: "fail-clean".to_string(),
+        ..MergeOptions::default()
+    };
+
+    let status = run_merge(&ebuild, &root, &portage_tmpdir, &options, None).expect("phases run");
+
+    assert_ne!(status, 0);
+    assert!(
+        !portage_tmpdir
+            .join("portage/dev-libs/failcleanpkg-1.0/temp/logging")
+            .exists(),
+        "fail-clean removes the elog scratch files"
+    );
+    let summary = crate::elog::logdir(&root).join("elog/summary.log");
+    let text = std::fs::read_to_string(&summary).unwrap_or_default();
+    assert!(
+        text.contains("fail-clean-die-marker"),
+        "die message missing from {}: {text}",
+        summary.display()
+    );
+}
+
 #[test]
 fn real_merge_protects_a_locally_modified_etc_file_via_the_full_cli_path() {
     let tmp = tempdir();

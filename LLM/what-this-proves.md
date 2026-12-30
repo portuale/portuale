@@ -1653,3 +1653,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
 
 **#1489 (2026-12-29).** `run_build_scheduler_keep_going_builds_dependents_the_installed_copy_serves`: with `--keep-going` and two jobs, a dependent that the installed copy serves is built after the upgrade it waited on fails.
+
+**#1493 and #1494 (2026-12-30).** With `FEATURES=fail-clean` a failed build still shows its `die` message and names the saved log: `a_failed_build_with_fail_clean_still_logs_the_die_message`, `a_cleaned_build_still_reports_the_log_under_the_logdir`, `test_1493_fail_clean_keeps_the_die_message.py`.
