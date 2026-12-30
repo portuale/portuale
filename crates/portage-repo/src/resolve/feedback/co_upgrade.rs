@@ -7,7 +7,8 @@
 
 use crate::resolve::cycle_report::DepTree;
 use crate::resolve::feedback::*;
-use std::collections::HashSet;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 
 /// Arguments of [`holder_has_route`].
 pub(crate) struct HolderRouteArgs<'a> {
@@ -353,120 +354,311 @@ pub(crate) fn co_upgrade_request(
     (request, notes)
 }
 
-/// Names the consumers that hold a provider which a missed update requires.
-/// The missed-dependency rows name only the package that wanted the move; this
-/// adds the note about who keeps the provider where it is. It changes no plan.
+/// Names the consumers that hold a provider the plan leaves behind: one that a
+/// missed update requires, or, under `--deep`, one the plan reached and leaves
+/// below the newest version of its slot. It changes no plan.
 pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
-    let mut seeds = ctx.config.complete_seed_atoms.clone();
-    seeds.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
-    // Without a world nobody is protected, as in `co_upgrade_request`.
-    if seeds.is_empty() || result.skipped_missing_deps.is_empty() {
+    let Some(consumers) = Consumers::new(ctx, &result.entries) else {
         return;
-    }
-    seeds.extend(ctx.atoms.iter().cloned());
-    let rows = entries_of_root(ctx, &result.entries, false);
-    let planned: Vec<&GraphEntry> = rows.iter().collect();
-    let installed = all_installed_packages(ctx.root);
-    let kept = std::cell::OnceCell::new();
+    };
     let mut notes: Vec<HeldBackNoRoute> = Vec::new();
+    let said = |notes: &[HeldBackNoRoute], c: &str, p: &str| {
+        result
+            .skipped_updates
+            .iter()
+            .any(|r| (r.category.as_str(), r.package.as_str()) == (c, p))
+            || result
+                .held_back_no_route
+                .iter()
+                .chain(notes)
+                .any(|n| (n.category.as_str(), n.package.as_str()) == (c, p))
+    };
     for atom in result.skipped_missing_deps.iter().map(|s| &s.atom) {
         let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
             continue;
         };
         let provider = (parsed.category, parsed.package);
-        let named = |c: &str, p: &str| (c, p) == (provider.0.as_str(), provider.1.as_str());
-        if result
-            .skipped_updates
-            .iter()
-            .any(|r| named(&r.category, &r.package))
-            || result
-                .held_back_no_route
-                .iter()
-                .chain(&notes)
-                .any(|n| named(&n.category, &n.package))
-        {
+        if said(&notes, &provider.0, &provider.1) {
             continue;
         }
-        for old in installed.iter().filter(|i| named(&i.category, &i.package)) {
-            let Some((version, new)) = newest_wanted(ctx, old, atom) else {
+        for old in consumers
+            .installed
+            .iter()
+            .filter(|i| (&i.category, &i.package) == (&provider.0, &provider.1))
+        {
+            let Some((version, new)) = newest_wanted(ctx, old, &old.version, atom) else {
                 continue;
             };
-            if !stays(&planned, old) {
+            if !consumers.stays(old) {
                 continue;
             }
             let old_str = old.match_str(ctx.root);
-            let mut holders = holders_of(ctx, &installed, &planned, &provider, (&old_str, &new));
-            if holders.is_empty() {
-                continue;
-            }
-            let kept = kept.get_or_init(|| {
-                kept_at_end(RemovalOrphansArgs {
-                    root: ctx.root,
-                    config: ctx.config,
-                    repos: &ctx.repos,
-                    dynamic_deps: ctx.dynamic_deps,
-                    ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
-                    seeds: &seeds,
-                    entries: &rows,
-                })
-            });
-            holders.retain(|((c, p, v), _)| kept.contains(&format!("{c}/{p}-{v}")));
-            let (_, note) = holder_routes(WithheldProvider {
-                gate: ctx.gate(),
-                config: ctx.config,
-                root: ctx.root,
-                with_bdeps: ctx.with_bdeps,
-                provider: &provider,
-                new: &new,
-                slot: &old.slot,
-                installed_version: &old.version,
-                skipped_version: &version,
-                holders: &holders,
-            });
-            notes.extend(note);
+            notes.extend(consumers.note(old, (&old_str, &new), &version));
         }
+    }
+    for old in consumers.installed.iter() {
+        let provider = (old.category.clone(), old.package.clone());
+        if ctx.deep == Deep::NotRequested
+            || !consumers.reached(old)
+            || !request_updates(ctx.atoms, ctx.update, &ctx.deep, &provider)
+            || said(&notes, &provider.0, &provider.1)
+        {
+            continue;
+        }
+        let Some((version, end)) = consumers.final_instance(old) else {
+            continue;
+        };
+        let any = format!("{}/{}", provider.0, provider.1);
+        let Some((newest, new)) = newest_wanted(ctx, old, &version, &any) else {
+            continue;
+        };
+        notes.extend(consumers.note(old, (&end, &new), &newest));
     }
     result.held_back_no_route.extend(notes);
 }
 
-/// The installed packages the plan leaves alone whose recorded dependency on
-/// `provider` accepts `old` and rejects `new`, each with the atom that does.
-fn holders_of(
-    ctx: &ResolveCtx<'_>,
-    installed: &[InstalledPackage],
-    planned: &[&GraphEntry],
-    provider: &(String, String),
-    (old, new): (&str, &str),
-) -> Vec<((String, String, String), String)> {
-    let mut holders = Vec::new();
-    for holder in installed.iter().filter(|i| stays(planned, i)) {
-        let (texts, use_flags) = recorded_runtime(ctx.root, holder);
-        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        let atoms = provider_atoms(&texts, &use_flags, provider);
-        if atoms.is_empty()
-            || !provider_atoms_accept(&atoms, old)
-            || provider_atoms_accept(&atoms, new)
-        {
+/// Adds to the skipped-update rows the installed consumers that hold the same
+/// version back but were no parent in the walk.
+pub(crate) fn name_other_holders(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    if result.skipped_updates.is_empty() {
+        return;
+    }
+    let Some(consumers) = Consumers::new(ctx, &result.entries) else {
+        return;
+    };
+    let mut slots: HashSet<(&str, &str, &str)> = HashSet::new();
+    let mut extra: Vec<SkippedUpdate> = Vec::new();
+    for row in &result.skipped_updates {
+        if !slots.insert((&row.category, &row.package, &row.slot)) {
             continue;
         }
-        let pin = atoms
-            .iter()
-            .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), new));
-        let id = (
-            holder.category.clone(),
-            holder.package.clone(),
-            holder.version.clone(),
+        let provider = (row.category.clone(), row.package.clone());
+        let Some(old) = consumers.instance(&provider, &row.slot) else {
+            continue;
+        };
+        let Some((_, end)) = consumers.final_instance(old) else {
+            continue;
+        };
+        let new = format!(
+            // match-str-ok: skipped-update row (separate slot/sub-slot fields), not a Candidate
+            "{}/{}-{}:{}/{}",
+            row.category, row.package, row.skipped_version, row.slot, row.skipped_sub_slot
         );
-        holders.push((id, pin.or(atoms.first()).cloned().unwrap_or_default()));
+        for ((cat, pkg, version), atom) in consumers.holders(&provider, (&end, &new)) {
+            let prefix = format!("{cat}/{pkg}-{version}");
+            let named = result.skipped_updates.iter().any(|r| {
+                (&r.category, &r.package, &r.slot) == (&row.category, &row.package, &row.slot)
+                    && r.consumer_cpv
+                        .strip_prefix(&prefix)
+                        .is_some_and(|rest| rest.starts_with([':', '-']))
+            });
+            if named {
+                continue;
+            }
+            let (consumer_cpv, consumer_use) =
+                installed_consumer(ctx.root, ctx.config, &cat, &pkg, &version);
+            extra.push(SkippedUpdate {
+                atom,
+                consumer_cpv,
+                consumer_use,
+                consumer_build_id: None,
+                consumer_installed: true,
+                ..row.clone()
+            });
+        }
     }
-    holders
+    result.skipped_updates.extend(extra);
 }
 
-/// The newest visible version of `old`'s slot that is newer than it and meets
-/// `atom`, with its `cat/pkg-ver:slot/sub` form.
+/// For each package, who names it: the installed package's index and its atoms.
+type Users = HashMap<(String, String), Vec<(usize, Vec<String>)>>;
+
+/// The installed packages of the target root seen as consumers of one plan.
+struct Consumers<'c, 'a> {
+    ctx: &'c ResolveCtx<'a>,
+    /// The world and the requested atoms: what a depclean keeps from.
+    seeds: Vec<String>,
+    /// The plan's rows of the target root.
+    rows: Vec<GraphEntry>,
+    installed: std::sync::Arc<Vec<InstalledPackage>>,
+    /// Who records a runtime dependency on each package.
+    users: OnceCell<Users>,
+    kept: OnceCell<HashSet<String>>,
+}
+
+impl<'c, 'a> Consumers<'c, 'a> {
+    /// `None` without a world: nobody is protected, as in `co_upgrade_request`.
+    fn new(ctx: &'c ResolveCtx<'a>, entries: &[GraphEntry]) -> Option<Self> {
+        let mut seeds = ctx.config.complete_seed_atoms.clone();
+        seeds.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+        if seeds.is_empty() {
+            return None;
+        }
+        seeds.extend(ctx.atoms.iter().cloned());
+        Some(Self {
+            ctx,
+            seeds,
+            rows: entries_of_root(ctx, entries, false).into_owned(),
+            installed: all_installed_packages(ctx.root),
+            users: OnceCell::new(),
+            kept: OnceCell::new(),
+        })
+    }
+
+    fn instance(&self, cp: &(String, String), slot: &str) -> Option<&InstalledPackage> {
+        self.installed
+            .iter()
+            .find(|i| (&i.category, &i.package) == (&cp.0, &cp.1) && i.slot == slot)
+    }
+
+    fn stays(&self, pkg: &InstalledPackage) -> bool {
+        let rows: Vec<&GraphEntry> = self.rows.iter().collect();
+        stays(&rows, pkg)
+    }
+
+    /// Whether the plan has a row for this installed package's slot.
+    fn reached(&self, pkg: &InstalledPackage) -> bool {
+        self.rows.iter().any(|e| {
+            (&e.category, &e.package) == (&pkg.category, &pkg.package)
+                && e.slot.as_deref().is_none_or(|slot| slot == pkg.slot)
+        })
+    }
+
+    /// The version this slot holds once the plan is done, plain and as
+    /// `cat/pkg-ver:slot/sub`; `None` when the plan unmerges it.
+    fn final_instance(&self, pkg: &InstalledPackage) -> Option<(String, String)> {
+        let merged = self.rows.iter().find_map(|e| {
+            let version = merge_bound_version(&e.outcome)?;
+            let slot = e.slot.as_deref().unwrap_or("0");
+            let sub = e.sub_slot.as_deref().unwrap_or(slot);
+            ((&e.category, &e.package) == (&pkg.category, &pkg.package) && slot == pkg.slot).then(
+                || {
+                    // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+                    let new = format!("{}/{}-{version}:{slot}/{sub}", e.category, e.package);
+                    (version.clone(), new)
+                },
+            )
+        });
+        merged.or_else(|| {
+            self.stays(pkg)
+                .then(|| (pkg.version.clone(), pkg.match_str(self.ctx.root)))
+        })
+    }
+
+    /// The installed packages a depclean keeps, which the plan leaves alone,
+    /// whose recorded dependency on `provider` accepts `old` and rejects `new`,
+    /// each with the atom that does.
+    fn holders(
+        &self,
+        provider: &(String, String),
+        (old, new): (&str, &str),
+    ) -> Vec<((String, String, String), String)> {
+        let users = self
+            .users
+            .get_or_init(|| runtime_users(self.ctx.root, &self.installed));
+        let mut holders = Vec::new();
+        for (index, atoms) in users.get(provider).into_iter().flatten() {
+            let holder = &self.installed[*index];
+            if !self.stays(holder)
+                || !provider_atoms_accept(atoms, old)
+                || provider_atoms_accept(atoms, new)
+            {
+                continue;
+            }
+            let pin = atoms
+                .iter()
+                .find(|a| !provider_atoms_accept(std::slice::from_ref(*a), new));
+            let id = (
+                holder.category.clone(),
+                holder.package.clone(),
+                holder.version.clone(),
+            );
+            holders.push((id, pin.or(atoms.first()).cloned().unwrap_or_default()));
+        }
+        if holders.is_empty() {
+            return holders;
+        }
+        let kept = self.kept.get_or_init(|| {
+            kept_at_end(RemovalOrphansArgs {
+                root: self.ctx.root,
+                config: self.ctx.config,
+                repos: &self.ctx.repos,
+                dynamic_deps: self.ctx.dynamic_deps,
+                ignore_built_slot_operator_deps: self.ctx.ignore_built_slot_operator_deps,
+                seeds: &self.seeds,
+                entries: &self.rows,
+            })
+        });
+        holders.retain(|((c, p, v), _)| kept.contains(&format!("{c}/{p}-{v}")));
+        holders
+    }
+
+    /// The note for the provider `installed` kept below `new` (version
+    /// `skipped`), when a consumer of it cannot follow.
+    fn note(
+        &self,
+        installed: &InstalledPackage,
+        (old, new): (&str, &str),
+        skipped: &str,
+    ) -> Option<HeldBackNoRoute> {
+        let provider = (installed.category.clone(), installed.package.clone());
+        let holders = self.holders(&provider, (old, new));
+        if holders.is_empty() {
+            return None;
+        }
+        holder_routes(WithheldProvider {
+            gate: self.ctx.gate(),
+            config: self.ctx.config,
+            root: self.ctx.root,
+            with_bdeps: self.ctx.with_bdeps,
+            provider: &provider,
+            new,
+            slot: &installed.slot,
+            installed_version: &installed.version,
+            skipped_version: skipped,
+            holders: &holders,
+        })
+        .1
+    }
+}
+
+/// For each package, the installed packages (by index) whose recorded runtime
+/// dependencies name it, with the atoms they name it by.
+fn runtime_users(root: &Path, installed: &[InstalledPackage]) -> Users {
+    let mut users = Users::new();
+    for (index, pkg) in installed.iter().enumerate() {
+        let (texts, use_flags) = recorded_runtime(root, pkg);
+        let mut named: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for atom_str in texts
+            .iter()
+            .filter_map(|text| flat_dep_atoms(text, &use_flags))
+            .flatten()
+        {
+            let Some(atom) = parse_dep_atom(&atom_str, "co_upgrade") else {
+                continue;
+            };
+            if atom.blocker == portage_dep::Blocker::None {
+                named
+                    .entry((atom.category, atom.package))
+                    .or_default()
+                    .push(atom_str);
+            }
+        }
+        for (provider, mut atoms) in named {
+            atoms.sort();
+            atoms.dedup();
+            users.entry(provider).or_default().push((index, atoms));
+        }
+    }
+    users
+}
+
+/// The newest visible version of `old`'s slot that is newer than `above` and
+/// meets `atom`, with its `cat/pkg-ver:slot/sub` form.
 fn newest_wanted(
     ctx: &ResolveCtx<'_>,
     old: &InstalledPackage,
+    above: &str,
     atom: &str,
 ) -> Option<(String, String)> {
     let (cat, pkg) = (&old.category, &old.package);
@@ -475,7 +667,7 @@ fn newest_wanted(
         .iter()
         .filter(|c| {
             c.slot == old.slot
-                && vercmp(&c.version, &old.version).is_some_and(|o| o > 0)
+                && vercmp(&c.version, above).is_some_and(|o| o > 0)
                 && crate::visibility::is_visible(c, cat, pkg, ctx.config)
         })
         .map(|c| (c.version.clone(), c.match_str(cat, pkg)))

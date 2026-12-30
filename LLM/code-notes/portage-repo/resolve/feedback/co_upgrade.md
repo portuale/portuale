@@ -65,3 +65,13 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 ## fn note_held_requirements
 
 - 2026-12-29: under `-u` without `--deep` installed packages are not walked. A world update that needs a newer provider was only listed as "skipped due to unsatisfied dependencies" (`skipped_missing_deps`), with nothing on the provider or on the consumer keeping it (charter property 1). The provider comes from the missed atom; holders are installed packages a depclean keeps whose record accepts the installed version and not the wanted one; `holder_routes` builds the same note pubgrub prints. It runs after the plan is chosen and adds no request. A provider already named by a skip row is left alone. The CLI carries the note into the complete-graph second walk, which reports no missed updates of its own.
+
+## struct Consumers
+
+- 2026-12-29: one view of "who holds this provider" for `note_held_requirements` and `name_other_holders`: installed packages the plan leaves alone, that a depclean keeps, whose recorded runtime atoms accept the end version and reject the newer one. The reverse index is built once, on the first question; the depclean closure only when some holder exists. Host `-puDN @world` cost about 0.2 s on 14 s.
+- `co_upgrade_request` does not use it, on purpose. Adding these holders there was tried and stopped the second walk on the `tests_p698` root, and that walk is what files the skip row naming the route-less `p573virt-1`; the note is dropped because the provider already has a block, so the consumer went unnamed.
+- `note_held_requirements` has two sources. The missed-dependency rows need no `--deep`. The second one, under `--deep` and `request_updates`, judges every installed slot the plan has a row for and leaves below its newest visible version, also when the plan upgrades it to an intermediate one. Portage prints nothing there; charter property 1 asks for the consumer by name.
+
+## fn name_other_holders
+
+- 2026-12-29: under `-u` without `--deep` a skip row can come from a backtracking mask alone, which records only the parent the walk met (root `dual`: `p569virt-1`; `p838dual-1` never gets a pin, since the provider is masked before its pins matter). The extra rows are copies of the provider's first row with the other consumer and atom. They are added in `settle_plan`, after every comparison between plans, and before `drop_menu_rows`, which then drops the `||` menu atoms. Only installed consumers are added, and only for a plain `--update`: with `--deep` the reverse-dependency pins already list them.

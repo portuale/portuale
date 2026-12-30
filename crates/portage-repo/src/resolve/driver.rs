@@ -124,6 +124,9 @@ fn settle_plan(
     mut result: GraphResult,
 ) -> Result<GraphResult, Error> {
     if shallow_update(req) {
+        if !result_failed(&result) {
+            name_other_holders(ctx, &mut result);
+        }
         drop_menu_rows(ctx.root, &mut result.skipped_updates);
     }
     if !result_failed(&result) {

@@ -1665,3 +1665,5 @@ and the container beds, left for the end of the batch; a real ssh client.
 **#1481 (2026-12-29).** `test_1481_log_directories_are_closed.py` and `test_1465_*`: a log directory portuale creates is closed to other users, and so is the remote work directory.
 
 **#1492 (2026-12-29).** `test_1492_a_same_slot_sub_slot_update_is_taken.py`: with the provider's revision bump inside the bound sub-slot also visible, `-puD @world` still takes the newer sub-slot as a plain upgrade and rebuilds the `:=` consumer, on both solvers.
+
+**#1486, #1488 (2026-12-29).** `test_1477_every_held_provider_is_named.py`: the default solver's skip warning on root `dual` names both `p569virt-1` and `p838dual-1`, and `-puD` on root `i1477` names `p1477user-1` for the `p1477prov-3` it leaves out.

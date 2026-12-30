@@ -20,6 +20,31 @@ pub(crate) fn installed_version_with_build_id(
     }
 }
 
+/// How a skipped-update row names an installed consumer: `cat/pkg-ver:slot/sub::repo`
+/// and its shown USE flags.
+pub(crate) fn installed_consumer(
+    root: &Path,
+    config: &portage_profile::Config,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> (String, Vec<(String, String)>) {
+    let (slot, sub_slot, repo) = match installed_refs(root, category, package)
+        .into_iter()
+        .find(|r| r.version == version)
+    {
+        Some(r) => (r.slot, r.sub_slot, r.repo),
+        None => ("0".to_string(), "0".to_string(), "__unknown__".to_string()),
+    };
+    let cpv = format!(
+        // match-str-ok: slot_conflict_meta tuple, not a Candidate
+        "{category}/{package}-{}:{slot}/{sub_slot}::{repo}",
+        installed_version_with_build_id(root, category, package, version)
+    );
+    let flags = skipped_update_installed_use_display_for(root, config, category, package, version);
+    (cpv, flags)
+}
+
 /// An enforced holdable pin settling the installed version while a higher
 /// visible candidate exists is a withhold, reported with the removal rows
 /// (no slot conflict forms: the re-resolve picks installed up front). So is a
@@ -154,13 +179,7 @@ pub(crate) fn constraint_withheld_updates(
             .max_by(|x, y| vercmp_ordering(&x.0, &y.0))
         {
             let (cc, cp2, cv) = &pin.consumer;
-            let (cslot, csub, crepo) = match installed_refs(root, cc, cp2)
-                .into_iter()
-                .find(|r| &r.version == cv)
-            {
-                Some(r) => (r.slot, r.sub_slot, r.repo),
-                None => ("0".to_string(), "0".to_string(), "__unknown__".to_string()),
-            };
+            let (consumer_cpv, consumer_use) = installed_consumer(root, config, cc, cp2, cv);
             out.push(SkippedUpdate {
                 category: pin.cp.0.clone(),
                 package: pin.cp.1.clone(),
@@ -173,14 +192,10 @@ pub(crate) fn constraint_withheld_updates(
                     gate, config, &pin.cp.0, &pin.cp.1, &wver,
                 ),
                 atom: pin.raw_atom.clone(),
-                consumer_cpv: format!(
-                    // match-str-ok: slot_conflict_meta tuple, not a Candidate
-                    "{cc}/{cp2}-{}:{cslot}/{csub}::{crepo}",
-                    installed_version_with_build_id(root, cc, cp2, cv)
-                ),
+                consumer_cpv,
                 consumer_build_id: None,
                 consumer_installed: true,
-                consumer_use: skipped_update_installed_use_display_for(root, config, cc, cp2, cv),
+                consumer_use,
                 // Target-walk only (same walk's vdb and versions).
                 missed_targets_running_root: false,
                 consumer_targets_running_root: false,
