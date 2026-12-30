@@ -1000,13 +1000,55 @@ pub(crate) struct InstalledConsumerOrSelectionArgs<'a> {
     pub(crate) view: OrView<'a>,
 }
 
-/// The atoms `dep_zapdeps` selects from each `||` group of an installed consumer's
-/// dependency string, judged against `view`. A group that fails to flatten selects
-/// every arm.
+/// The groups of `args` with those that share a package joined into one, the
+/// alternatives adding fewer new slots first. `None` when no groups overlap.
+// Portage: dep_check.py, _overlap_dnf
+fn joined_or_groups(
+    args: &InstalledConsumerOrSelectionArgs<'_>,
+) -> Option<Vec<(Vec<String>, HashSet<String>)>> {
+    let tokens: Vec<Vec<String>> = args.split.groups.iter().map(|g| g.0.clone()).collect();
+    let mut specs = overlap_dnf_specs(OverlapDnfSpecsArgs {
+        groups: &tokens,
+        use_flags: args.use_flags,
+    })?;
+    let no_constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let groups = specs.iter_mut().map(|spec| {
+        if let NormalizedGroup::Or(alternatives) = spec {
+            alternatives.sort_by_cached_key(|atoms| {
+                count_new_slots(CountNewSlotsArgs {
+                    atoms,
+                    probe: OrProbe {
+                        gate: args.gate,
+                        root: args.root,
+                        config: args.config,
+                        update: args.update,
+                    },
+                    view: args.view,
+                    root: args.root,
+                    entries: args.entries,
+                    union_constraints: &no_constraints,
+                })
+            });
+        }
+        let tokens = serialize_normalized_group(spec);
+        let arms = tokens
+            .iter()
+            .filter(|t| !matches!(t.as_str(), "||" | "(" | ")"))
+            .cloned()
+            .collect();
+        (tokens, arms)
+    });
+    Some(groups.collect())
+}
+
+/// The atoms `dep_zapdeps` selects from the `||` groups of an installed consumer's
+/// dependency string, judged against `view`. Groups that share a package are
+/// chosen together. A group that fails to flatten selects every arm.
 // Portage: dep_check.py, dep_zapdeps
 pub(crate) fn installed_consumer_or_selection(
     args: InstalledConsumerOrSelectionArgs<'_>,
 ) -> HashSet<String> {
+    let joined = joined_or_groups(&args);
     let InstalledConsumerOrSelectionArgs {
         split,
         use_flags,
@@ -1024,7 +1066,7 @@ pub(crate) fn installed_consumer_or_selection(
     let no_circular: HashMap<RootCp, Vec<CircularDepChild>> = HashMap::new();
     let self_node: RootCp = (false, consumer.0.clone(), consumer.1.clone());
     let mut selected: HashSet<String> = HashSet::new();
-    for (group, arms) in &split.groups {
+    for (group, arms) in joined.as_deref().unwrap_or(&split.groups) {
         let flat = portage_use_reduce::use_reduce_flat_disjunctive(
             portage_use_reduce::UseReduceFlatDisjunctiveArgs {
                 tokens: group,

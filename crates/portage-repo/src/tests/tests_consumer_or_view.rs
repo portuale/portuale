@@ -621,3 +621,64 @@ fn q19_backtracks_five_times_after_masking_installed() {
     assert_eq!(result.backtrack_restarts, 5);
     assert_eq!(merges(&result), rows(&[("dev-libs/p590vpull", "1")]));
 }
+
+// ---- `||` groups that share a package are chosen together ----
+
+/// What `installed_consumer_or_selection` picks for `depstr` in `view`, no USE.
+fn selection_of(root: &Path, depstr: &str, view: OrView<'_>) -> HashSet<String> {
+    let req = request_in(root, &["dev-libs/p589apull"]);
+    let ctx = ResolveCtx::new(&req).expect("ctx");
+    let use_flags = HashSet::new();
+    let split = split_or_groups(depstr, &use_flags).expect("parses");
+    installed_consumer_or_selection(InstalledConsumerOrSelectionArgs {
+        split: &split,
+        use_flags: &use_flags,
+        consumer: &("dev-libs".to_string(), "q1462c".to_string()),
+        config: ctx.config,
+        root,
+        entries: &[],
+        update: false,
+        root_deps_running_root: None,
+        gate: ctx.gate(),
+        view,
+    })
+}
+
+#[test]
+fn overlapping_or_groups_of_an_installed_consumer_are_chosen_together() {
+    // Portage 3.0.84 (`ResolverPlayground`): `-uD @world` and `--complete-graph`
+    // make the consumer the parent of `x:1` and `x:2` (`_overlap_dnf`), not of `y`.
+    let root = hermetic_root(&[]);
+    for (pf, slot) in [("q1462x-1", "1"), ("q1462x-2", "2"), ("q1462y-1", "0")] {
+        let d = root.join("var/db/pkg/dev-libs").join(pf);
+        fs::create_dir_all(&d).unwrap();
+        for (name, value) in [("SLOT", slot), ("EAPI", "8"), ("repository", "testrepo")] {
+            fs::write(d.join(name), format!("{value}\n")).unwrap();
+        }
+    }
+    let set = PostMergeSet::build(&root, &[]);
+    assert_eq!(
+        selection_of(
+            &root,
+            "|| ( dev-libs/q1462x:1 dev-libs/q1462y ) || ( dev-libs/q1462y dev-libs/q1462x:2 )",
+            OrView::PostMerge(&set),
+        ),
+        set_of(&["dev-libs/q1462x:1", "dev-libs/q1462x:2"])
+    );
+}
+
+#[test]
+fn overlapping_or_groups_prefer_the_alternative_with_fewer_new_slots() {
+    // Nothing installed: the shared package alone satisfies both groups
+    // (Portage's `minimize_slots`, bug 632026).
+    let root = hermetic_root(&[]);
+    assert_eq!(
+        selection_of(
+            &root,
+            "|| ( dev-libs/p589acore dev-libs/p589apull ) \
+             || ( dev-libs/p589cpull dev-libs/p589apull )",
+            OrView::Normal,
+        ),
+        set_of(&["dev-libs/p589apull"])
+    );
+}

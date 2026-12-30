@@ -1679,3 +1679,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1482 (2026-12-30).** `test_1482_blocker_owner_slot.py`, both solvers: with `p1231x:2` in `@world`, the unneeded `p1231x:1` and its blocker are unmerged instead of stopping the run. When `q:2` merges, the `t` that the needed `q:1` depends on is no longer unmerged, whether `t` is the blocked package or the one that blocks.
 
 **#1475 (2026-12-30).** `candidates_with_equal_use_and_mask_sets_share_one_allocation`: two candidates with equal effective USE sets, or equal mask sets, hold the same allocation. On the host, `-puDN @world` peak memory fell from 2.65 to 1.56 GB with `--solver=pubgrub` and from 808 to 540 MB with the default solver, with the same plan.
+
+**#1462 (2026-12-30).** `overlapping_or_groups_of_an_installed_consumer_are_chosen_together`: an installed consumer with `|| ( x:1 y ) || ( y x:2 )` is counted as relying on `x:1` and `x:2`, as Portage 3.0.84 does, not on `x:1` and `y`. `overlapping_or_groups_prefer_the_alternative_with_fewer_new_slots`: with nothing installed, `|| ( a b ) || ( c b )` takes `b` alone.

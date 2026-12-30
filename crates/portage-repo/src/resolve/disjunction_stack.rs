@@ -569,7 +569,7 @@ fn flatten_atoms(tokens: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-fn serialize_normalized_group(spec: &NormalizedGroup) -> Vec<String> {
+pub(crate) fn serialize_normalized_group(spec: &NormalizedGroup) -> Vec<String> {
     match spec {
         NormalizedGroup::Plain(atoms) => atoms.clone(),
         NormalizedGroup::Or(alternatives) => {
@@ -624,6 +624,7 @@ fn alternative_new_slot_count(args: AlternativeNewSlotCountArgs<'_, '_>) -> usiz
             config,
             update: ctx.update,
         },
+        view: OrView::Normal,
         root: &scope.root,
         entries: entries_view,
         union_constraints,
@@ -693,18 +694,20 @@ fn group_root(entry: &DeferredDisjunction, ctx: &ResolveCtx<'_>, grp_running: bo
     }
 }
 
-struct CountNewSlotsArgs<'a> {
-    atoms: &'a [String],
-    probe: OrProbe<'a>,
-    root: &'a Path,
-    entries: &'a [GraphEntry],
-    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+pub(crate) struct CountNewSlotsArgs<'a> {
+    pub(crate) atoms: &'a [String],
+    pub(crate) probe: OrProbe<'a>,
+    pub(crate) view: OrView<'a>,
+    pub(crate) root: &'a Path,
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
 }
 
-fn count_new_slots(args: CountNewSlotsArgs<'_>) -> usize {
+pub(crate) fn count_new_slots(args: CountNewSlotsArgs<'_>) -> usize {
     let CountNewSlotsArgs {
         atoms,
         probe,
+        view,
         root,
         entries,
         union_constraints,
@@ -721,8 +724,7 @@ fn count_new_slots(args: CountNewSlotsArgs<'_>) -> usize {
         let extra = union_constraints
             .get(&(atom.category.clone(), atom.package.clone()))
             .map_or(&[][..], Vec::as_slice);
-        let Some((_, slot)) = OrView::Normal.highest_available(probe, &atom, atom_str, extra)
-        else {
+        let Some((_, slot)) = view.highest_available(probe, &atom, atom_str, extra) else {
             continue;
         };
         let key = (atom.category.clone(), atom.package.clone(), slot);

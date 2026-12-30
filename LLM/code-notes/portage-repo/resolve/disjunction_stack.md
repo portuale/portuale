@@ -50,6 +50,7 @@ Deferred `||` resolution for the default solver (02.359 S5, backlog #369).
   see `pop_disjunction` below. The scope helper mirrors the per-group
   cross-root selection used by `resolve_target_scope_group`; installed and
   pass graph entries are searched in that root, virtual-category atoms skipped.
+- #1462: `count_new_slots` takes the view its candidates come from. The walk passes `Normal`; `or_preference.rs::joined_or_groups` passes the installed consumer's view and reuses `overlap_dnf_specs` and `serialize_normalized_group`.
 
 ## fn pop_disjunction
 - Portage: `_create_graph` (`while dep_stack or dep_disjunctive_stack` with
