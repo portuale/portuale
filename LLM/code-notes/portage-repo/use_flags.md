@@ -1,6 +1,12 @@
 # crates/portage-repo/src/use_flags.rs
 Effective USE and USE mask/force resolution.
 
+## fn shared
+- #1475 (2026-12-30): `EUF_CACHE` and `RUMF_CACHE` kept one `HashSet<String>` per candidate, 789 MB and 341 MB of the `--solver=pubgrub` heap (`LLM/evidence/02.1463/NOTES.txt`). Most candidates have a set equal to another's, so both memos now pass their result through `shared`, which keeps one allocation per distinct set. The bucket key is the set length plus the sum of the flag hashes (independent of iteration order); equality is checked within the bucket.
+- The table is thread-local and never cleared, like the two memos that hold the same `Rc`s.
+- Callers must not tell candidates apart by `Rc` identity, and no caller mutates these sets.
+- Host `-puDN @world`, peak RSS: pubgrub 2.65 -> 1.56 GB, default solver 808 -> 540 MB, same plans. Interning the flag strings would be a separate entry.
+
 ## fn effective_use_flags
 - Portage `config.py::regenerate()` over the reversed `uvlist`; `USE_ORDER` default `env:pkg:conf:defaults:pkginternal:features:repo:env.d`.
 - The "Config depth" slice (SCOPE_BACKLOG Part 2.C) split the earlier flat model ("IUSE seed, then `use_tokens`, then one flat `package.use` list") so each `package.use` source sits at its own Portage position.

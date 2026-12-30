@@ -759,7 +759,15 @@ fn effective_use_flags_matches_a_wildcard_package_use_entry() {
 /// identical call shares the allocation.
 #[test]
 fn resolved_use_mask_or_force_memo_shares_the_allocation() {
-    let config = portage_profile::Config::default();
+    // A masked flag, so the mask and force answers differ: equal sets
+    // share one allocation whatever their key.
+    let config = portage_profile::Config {
+        use_mask_force_levels: vec![portage_profile::UseMaskForceLevel {
+            use_mask: vec!["masked".to_string()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
     let a = resolved_use_mask_or_force(ResolvedUseMaskOrForceArgs {
         which: MaskOrForce::Mask,
         config: &config,
@@ -1454,4 +1462,45 @@ fn masked_use_decision_reports_conditional_mask_and_reasons() {
     let decision = candidate_masked_use_decision(&c, "dev-vcs", "git", &config);
     assert!(!decision.reasons.contains_key(py));
     assert!(decision.conditional_usemask.contains(py));
+}
+
+#[test]
+fn candidates_with_equal_use_and_mask_sets_share_one_allocation() {
+    let mut config = test_config();
+    config.conf_use_tokens = vec!["shared".to_string()];
+    let keywords = ["amd64".to_string()];
+    let euf = |package: &str| {
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config: &config,
+            iuse: "shared other",
+            keywords: &keywords,
+            candidate_str: &format!("dev-libs/{package}-1.0:0/0::testrepo"),
+            build_id: None,
+            category: "dev-libs",
+            package,
+            eapi: "",
+            masked_use: "",
+            restrict: "",
+            properties: "",
+        })
+    };
+    let (first, second) = (euf("sharea"), euf("shareb"));
+    assert_eq!(*first, HashSet::from(["shared".to_string()]));
+    assert!(Rc::ptr_eq(&first, &second), "equal effective USE sets");
+
+    let mask = |package: &str| {
+        resolved_use_mask_or_force(ResolvedUseMaskOrForceArgs {
+            which: MaskOrForce::Mask,
+            config: &config,
+            candidate_str: &format!("dev-libs/{package}-1.0:0/0::testrepo"),
+            build_id: None,
+            category: "dev-libs",
+            package,
+            stable: false,
+        })
+    };
+    assert!(
+        Rc::ptr_eq(&mask("sharea"), &mask("shareb")),
+        "equal mask sets"
+    );
 }

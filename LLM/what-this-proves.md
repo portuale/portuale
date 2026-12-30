@@ -1677,3 +1677,5 @@ A consumer that accepts only an intermediate version of its provider no longer p
 **#1483 (2026-12-30).** `test_1483_a_binding_without_an_ebuild_holds_the_provider`: a world consumer with a `:=` binding and no ebuild left keeps `p569prov` at 5.42 under `mrg --plan-world`, as under both solvers, and is named; with a pin on one provider and a binding on another, both providers stay.
 
 **#1482 (2026-12-30).** `test_1482_blocker_owner_slot.py`, both solvers: with `p1231x:2` in `@world`, the unneeded `p1231x:1` and its blocker are unmerged instead of stopping the run. When `q:2` merges, the `t` that the needed `q:1` depends on is no longer unmerged, whether `t` is the blocked package or the one that blocks.
+
+**#1475 (2026-12-30).** `candidates_with_equal_use_and_mask_sets_share_one_allocation`: two candidates with equal effective USE sets, or equal mask sets, hold the same allocation. On the host, `-puDN @world` peak memory fell from 2.65 to 1.56 GB with `--solver=pubgrub` and from 808 to 540 MB with the default solver, with the same plan.

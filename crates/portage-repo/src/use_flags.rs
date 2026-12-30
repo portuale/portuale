@@ -26,6 +26,31 @@ pub struct EffectiveUseFlagsArgs<'a> {
     pub properties: &'a str,
 }
 
+/// One allocation per distinct flag set. Many candidates have equal
+/// sets, and both memos keep theirs for the whole run.
+fn shared(set: HashSet<String>) -> Rc<HashSet<String>> {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static SETS: RefCell<HashMap<u64, Vec<Rc<HashSet<String>>>>> = RefCell::default();
+    }
+    // A sum of the flag hashes does not depend on iteration order.
+    let key = set.iter().fold(set.len() as u64, |sum, flag| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        flag.hash(&mut hasher);
+        sum.wrapping_add(hasher.finish())
+    });
+    SETS.with(|sets| {
+        let mut sets = sets.borrow_mut();
+        let bucket = sets.entry(key).or_default();
+        if let Some(hit) = bucket.iter().find(|candidate| ***candidate == set) {
+            return Rc::clone(hit);
+        }
+        let rc = Rc::new(set);
+        bucket.push(Rc::clone(&rc));
+        rc
+    })
+}
+
 /// The USE flags in effect for one package: one continuous incremental
 /// walk over the modelled `USE_ORDER` layers, weakest first: `env.d`,
 /// `repo`, `features`, `pkginternal` (IUSE `+`/`-` markers), `defaults`
@@ -94,7 +119,7 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         // clone was ~14 M `String` clones on a deep `emerge -pu`).
         return hit;
     }
-    let result = Rc::new(effective_use_flags_uncached(
+    let result = shared(effective_use_flags_uncached(
         EffectiveUseFlagsUncachedArgs {
             config,
             iuse,
@@ -688,7 +713,7 @@ pub(crate) fn resolved_use_mask_or_force(
     if let Some(hit) = RUMF_CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
-    let result = Rc::new(resolved_use_mask_or_force_uncached(
+    let result = shared(resolved_use_mask_or_force_uncached(
         ResolvedUseMaskOrForceUncachedArgs {
             which,
             config,
