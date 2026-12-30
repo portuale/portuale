@@ -31,7 +31,6 @@ one tarball).
 | [`ARCHIVE.md`](ARCHIVE.md) | What left the tree on 2026-11-08, where it went, and how to restore it. Per-item status, residues and deliberate cuts for closed items are in the archived `recap-of-backlog-ops-2026-10-03.md`. |
 | [`what-this-proves.md`](what-this-proves.md) | Append-only per-slice record with Portage source grounding and a runnable example. |
 | `<tier>.<item>-<slug>.opus.md` | Per-item implementation plans (AGENTS.md rule 11). |
-| [`plans/`](plans/) | Plans for cross-cutting work (e.g. the #336 readability refactor) with their reviews and decision logs. |
 | archived `glep-compliance-review.md` | Per-GLEP compliance audit, source of backlog #55, #56, #58. |
 | archived `feat-157-authoritative-vdb-database.md` | Design notes for the authoritative VDB database (#157). |
 | archived `Paragone_solver_portage.md` | Why Portage's merge order is not a topological sort (Italian); distilled into skill `portuale-resolver`. |
