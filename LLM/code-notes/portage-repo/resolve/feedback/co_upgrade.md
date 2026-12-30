@@ -65,6 +65,7 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 ## fn note_held_requirements
 
 - 2026-12-29: under `-u` without `--deep` installed packages are not walked. A world update that needs a newer provider was only listed as "skipped due to unsatisfied dependencies" (`skipped_missing_deps`), with nothing on the provider or on the consumer keeping it (charter property 1). The provider comes from the missed atom; holders are installed packages a depclean keeps whose record accepts the installed version and not the wanted one; `holder_routes` builds the same note pubgrub prints. It runs after the plan is chosen and adds no request. A provider already named by a skip row is left alone. The CLI carries the note into the complete-graph second walk, which reports no missed updates of its own.
+- 2026-12-30: "already named" (a skip row or an earlier note) is judged per installed slot, not per package: with two installed slots of one provider each held by its own consumer, the first note silenced the second (charter property 1). A slot that has a skip row still shows only the skip block.
 
 ## fn note_part_way_updates
 

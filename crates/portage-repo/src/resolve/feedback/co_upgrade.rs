@@ -362,30 +362,36 @@ pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphRes
         return;
     };
     let mut notes: Vec<HeldBackNoRoute> = Vec::new();
-    let said = |notes: &[HeldBackNoRoute], c: &str, p: &str| {
+    // Whether a skip row or an earlier note already names this installed slot.
+    let said = |notes: &[HeldBackNoRoute], old: &InstalledPackage| {
+        let key = (
+            old.category.as_str(),
+            old.package.as_str(),
+            old.slot.as_str(),
+        );
         result
             .skipped_updates
             .iter()
-            .any(|r| (r.category.as_str(), r.package.as_str()) == (c, p))
+            .any(|r| (r.category.as_str(), r.package.as_str(), r.slot.as_str()) == key)
             || result
                 .held_back_no_route
                 .iter()
                 .chain(notes)
-                .any(|n| (n.category.as_str(), n.package.as_str()) == (c, p))
+                .any(|n| (n.category.as_str(), n.package.as_str(), n.slot.as_str()) == key)
     };
     for atom in result.skipped_missing_deps.iter().map(|s| &s.atom) {
         let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
             continue;
         };
         let provider = (parsed.category, parsed.package);
-        if said(&notes, &provider.0, &provider.1) {
-            continue;
-        }
         for old in consumers
             .installed
             .iter()
             .filter(|i| (&i.category, &i.package) == (&provider.0, &provider.1))
         {
+            if said(&notes, old) {
+                continue;
+            }
             let Some((version, new)) = newest_wanted(ctx, old, &old.version, atom) else {
                 continue;
             };
@@ -401,7 +407,7 @@ pub(crate) fn note_held_requirements(ctx: &ResolveCtx<'_>, result: &mut GraphRes
         if ctx.deep == Deep::NotRequested
             || !consumers.reached(old)
             || !request_updates(ctx.atoms, ctx.update, &ctx.deep, &provider)
-            || said(&notes, &provider.0, &provider.1)
+            || said(&notes, old)
         {
             continue;
         }
