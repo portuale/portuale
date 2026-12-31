@@ -138,6 +138,7 @@ fn settle_plan(
         note_orphaned(ctx, &mut result);
         note_held_requirements(ctx, &mut result);
         explain_dropped_args(ctx, &mut result);
+        settle_hold_commands(ctx, &mut result);
         if let Some(message) = unsound_plan(ctx, &result) {
             return Err(Error::Detail(message));
         }
@@ -219,7 +220,11 @@ fn finish_held_plan(
         None => settle_plan(ctx, req, held)?,
     };
     name_followed_providers(&mut held.entries, &hold.followers);
-    held.pin_holds = hold.pins;
+    for pin in hold.pins {
+        if !held.pin_holds.contains(&pin) {
+            held.pin_holds.push(pin);
+        }
+    }
     Ok(held)
 }
 

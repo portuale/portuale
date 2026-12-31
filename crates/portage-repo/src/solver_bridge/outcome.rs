@@ -83,8 +83,20 @@ pub(crate) fn graph_result_from_order(
     let buildpkgonly_deps_unsatisfied = req.buildpkgonly
         && crate::buildpkgonly_deps_unsatisfied(&entries, &req.root, &HashMap::new());
     let ignored_binaries = repo.ignored_binaries(&entries);
+    // A named package that stays installed may have no row of its own.
+    let planned: HashSet<(&str, &str)> = entries
+        .iter()
+        .map(|e| (&*e.category, &*e.package))
+        .collect();
+    let named: Vec<crate::KeptPackage> = req
+        .atoms
+        .iter()
+        .flat_map(|atom| crate::installed_matches(&req.root, atom).unwrap_or_default())
+        .filter_map(|cpv| crate::split_cpv(&cpv))
+        .filter(|(category, package, _)| !planned.contains(&(&**category, &**package)))
+        .collect();
     let mask_notices =
-        crate::MaskNotices::of_plan(&entries, Vec::new(), &req.root, repo.gate(), &req.config);
+        crate::MaskNotices::of_plan(&entries, named, &req.root, repo.gate(), &req.config);
 
     let changed_deps_report = bridge_changed_deps_report(req, repo, &entries);
 

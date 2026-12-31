@@ -1708,3 +1708,6 @@ note about one slot no longer mentions another.
 The held-package work now covers both solvers: pubgrub honours --changed-deps, --changed-slot and --newrepo, names the package whose update a holder stops, and the holder lines describe the version that was skipped. Tests that bypass the repos filter pin their repo set, so they no longer read the host configuration.
 
 **#1519-#1522 (2026-12-31).** `test_1519_changed_deps_report_every_solver.py`, `test_1520_masked_installed_version_is_not_rebuilt.py`, `test_1521_rebuild_options_with_binaries.py` and `test_1522_a_hold_is_told_once.py`: both solvers report the same changed dependencies, no rebuild option plans a masked version or a binary that keeps the difference it asks to remove, and a held update is told once with its cause, the package it stops and the command.
+
+A command that unmerges more than it must is worse than no command (2026-12-31, #1523 to #1525). The default solver proposed four packages where one holds the update, one of them the package the user wanted updated. The commands now name only the consumers with no route, by the same rule the co-upgrade uses, and a hold told by the conflict warning alone carries one too. The warning itself still lists every consumer. Plans are unchanged; contract tests run both solvers.
+

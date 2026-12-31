@@ -108,3 +108,15 @@ withhold the co-upgrade of another (#1505).
 
 - #1516: the pubgrub plan records no missed update, so it named only the held provider. This adds one `SkippedMissingDep` row, with its holder, per wanted installed package whose newest version needs a provider a held-back note names. Only under `--update`; a slot that already has a row is left alone. Called from `sound_or_default`.
 - #1517: `explain_dropped_args` asks for the holders of `=cat/pkg-ver`, the skipped version. Asking by slot read the newest visible ebuild, which an argument such as `<a-3` leaves out of the plan.
+
+## fn follows
+The same route question as `holder_routes`, for the reports: a consumer with a route is not what holds the provider, so no command names it (charter property 5).
+
+## fn settle_hold_commands
+2026-12-31. It runs after `explain_dropped_args`, which fills the `held` rows that already carry a command. The `WARNING` keeps every `needs:` / `by:` pair on purpose (#563, #573, #656, #1488); only commands are narrowed.
+
+## fn narrow_holders
+A `held_back_no_route` note already lists the stuck holders and their command, and the printer chooses between the two, so the holders are left as they are then.
+
+## fn name_skip_commands
+The command goes into `pin_holds`, which the `WARNING` printer already reads. No command when another report gives one, or when a row is not an installed consumer.

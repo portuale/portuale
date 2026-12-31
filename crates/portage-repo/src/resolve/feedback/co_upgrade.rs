@@ -522,6 +522,133 @@ pub(crate) fn note_stopped_updates(ctx: &ResolveCtx<'_>, result: &mut GraphResul
     result.skipped_missing_deps.extend(rows);
 }
 
+/// Whether the installed `holder` has a version or rebuild that accepts `new`.
+fn follows(
+    ctx: &ResolveCtx<'_>,
+    holder: &(String, String, String),
+    provider: &(String, String),
+    new: &str,
+) -> bool {
+    holder_has_route(HolderRouteArgs {
+        gate: ctx.gate(),
+        config: ctx.config,
+        root: ctx.root,
+        holder,
+        provider,
+        new_provider: &[new.to_string()],
+        with_bdeps: ctx.with_bdeps,
+    })
+    .is_some()
+}
+
+/// Gives each held update a command that names only the installed packages
+/// which cannot follow the provider. It changes no plan.
+pub(crate) fn settle_hold_commands(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    narrow_holders(ctx, result);
+    name_skip_commands(ctx, result);
+}
+
+/// Drops the followers from the holders under a skipped update or set member,
+/// unless a note about the provider already gives the command.
+fn narrow_holders(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    let notes = &result.held_back_no_route;
+    let rows = result.skipped_missing_deps.iter_mut();
+    for held in rows
+        .filter_map(|r| r.held.as_mut())
+        .chain(result.held_args.iter_mut())
+    {
+        let Some(needs) = parse_dep_atom(&held.needs, "co_upgrade") else {
+            continue;
+        };
+        let provider = (needs.category, needs.package);
+        if notes
+            .iter()
+            .any(|n| (&n.category, &n.package) == (&provider.0, &provider.1))
+        {
+            continue;
+        }
+        let Some(new) = installed_candidates(ctx.root, &provider.0, &provider.1)
+            .iter()
+            .filter_map(|(version, slot, _)| {
+                let old = InstalledPackage {
+                    category: provider.0.clone(),
+                    package: provider.1.clone(),
+                    version: version.clone(),
+                    slot: slot.clone(),
+                };
+                newest_wanted(ctx, &old, version, &held.needs)
+            })
+            .max_by(|a, b| vercmp_ordering(&a.0, &b.0))
+        else {
+            continue;
+        };
+        let stuck = |(name, version, _): &(String, String, String)| {
+            name.split_once('/').is_none_or(|(c, p)| {
+                let holder = (c.to_string(), p.to_string(), version.clone());
+                !follows(ctx, &holder, &provider, &new.1)
+            })
+        };
+        // All of them able to follow means something else holds the provider.
+        if held.holders.iter().any(&stuck) {
+            held.holders.retain(stuck);
+        }
+    }
+}
+
+/// Records as pins of the provider the installed consumers that cannot follow a
+/// skipped update, when no other report gives its command. The `WARNING` still
+/// lists every consumer.
+fn name_skip_commands(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
+    let mut slots: Vec<(String, String, String)> = result
+        .skipped_updates
+        .iter()
+        .map(|r| (r.category.clone(), r.package.clone(), r.slot.clone()))
+        .collect();
+    slots.sort();
+    slots.dedup();
+    for (category, package, slot) in slots {
+        let provider = (category.clone(), package.clone());
+        let told = result
+            .held_back_no_route
+            .iter()
+            .any(|h| (&h.category, &h.package) == (&category, &package))
+            || result
+                .skipped_missing_deps
+                .iter()
+                .filter_map(|r| r.held.as_ref())
+                .filter_map(|held| parse_dep_atom(&held.needs, "co_upgrade"))
+                .any(|p| (&p.category, &p.package) == (&category, &package));
+        let rows: Vec<&SkippedUpdate> = result
+            .skipped_updates
+            .iter()
+            .filter(|r| (&r.category, &r.package, &r.slot) == (&category, &package, &slot))
+            .collect();
+        // A consumer that is not installed cannot be unmerged out of the way.
+        if told || !rows.iter().all(|r| r.consumer_installed) {
+            continue;
+        }
+        let mut stuck: Vec<String> = rows
+            .iter()
+            .filter_map(|r| {
+                let cpv = r.consumer_cpv.split(':').next()?;
+                let new = format!(
+                    // match-str-ok: skipped-update row (separate slot/sub-slot fields), not a Candidate
+                    "{category}/{package}-{}:{slot}/{}",
+                    r.skipped_version, r.skipped_sub_slot
+                );
+                let holder = crate::split_cpv(cpv)?;
+                (!follows(ctx, &holder, &provider, &new)).then(|| cpv.to_string())
+            })
+            .collect();
+        stuck.sort();
+        stuck.dedup();
+        let name = format!("{category}/{package}");
+        result
+            .pin_holds
+            .extend(stuck.into_iter().map(|c| (c, name.clone())));
+    }
+}
+
 /// Adds to the skipped-update rows the installed consumers that hold the same
 /// version back but were no parent in the walk.
 pub(crate) fn name_other_holders(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
