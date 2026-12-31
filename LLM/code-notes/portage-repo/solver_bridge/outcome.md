@@ -81,3 +81,6 @@ Mapping of solved picks into GraphResult entries, USE columns, blockers, fetch m
 - #854: the pubgrub path now runs the default solver's `collect_unwalked_installed_blockers` before resolving the blockers, so an installed package outside the solve that records a blocker on a planned row is seen (root `i850r`: `p850tgt-2` was planned beside the installed `p850inst-1`; now `p850inst-1` is unmerged, a new `health_checker.py --vdb` failure gone). Gated on `kept.is_some()` like the closure.
 - #856: `set_seed_atoms` is the request's `blocker_retry_seed_atoms` (was empty), as in the default solver, so a world package an owner would unmerge is an unresolved block here too (root `k856`: pubgrub unmerged the world's `p856kept`).
 - #1478: `has_installed_parent` skips the installed instances the plan replaces or removes (`stays`). The `live` set lists a replaced package (it only stops following its edges), so the installed `p850tgt-0` still parented `p850inst-1` (root `i850d`). The test is per slot: another slot of a merging package still parents.
+
+## fn bridge_changed_deps_report
+- #1519: the report is built from the plan's `AlreadyInstalled` and `Reinstall` rows. A complete-mode run with the report asked walks deep (`ResolveRequest::report_walks_deep`), so there it adds every installed package the seeds and plan rows reach.

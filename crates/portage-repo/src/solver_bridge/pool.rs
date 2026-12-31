@@ -79,6 +79,7 @@ pub(crate) struct BinPool {
     /// ebuild of that version is.
     pub(crate) masked: HashSet<String>,
     pub(crate) changed_slot: bool,
+    pub(crate) newrepo: bool,
     /// See [`PoolOpts::asked_use`].
     pub(crate) asked_use: HashMap<(String, String), Vec<String>>,
 }
@@ -260,6 +261,7 @@ impl LazyRepo {
                 include: req.usepkg_include.clone(),
                 masked: opts.masked_binaries.clone(),
                 changed_slot: req.changed_slot,
+                newrepo: req.newrepo,
                 asked_use: opts.asked_use.clone(),
             }),
         };
@@ -515,6 +517,7 @@ impl LazyRepo {
             usepkg_include: &pool.include,
             gate: self.gate(),
             changed_slot: pool.changed_slot,
+            newrepo: pool.newrepo,
             asked_use: (pool.asked_use)
                 .get(&(category.to_string(), package.to_string()))
                 .map_or(&[], Vec::as_slice),

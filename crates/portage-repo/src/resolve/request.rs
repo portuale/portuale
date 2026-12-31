@@ -186,6 +186,12 @@ pub struct ResolveRequest {
 }
 
 impl ResolveRequest {
+    /// Whether a complete-mode pass walks every installed dependency to fill
+    /// the changed-deps report.
+    pub(crate) fn report_walks_deep(&self) -> bool {
+        self.complete && self.deep == Deep::NotRequested && self.changed_deps_report
+    }
+
     /// A request to resolve `atoms` as `emerge` does with no options:
     /// `--with-bdeps`, `--selective`, `--rebuild-if-new-slot` and
     /// `--dynamic-deps` on, `--backtrack=10`, everything else off. Set fields

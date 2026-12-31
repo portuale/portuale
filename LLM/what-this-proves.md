@@ -1706,3 +1706,5 @@ fast plan names every version it passes over, in text and in JSON, and a
 note about one slot no longer mentions another.
 
 The held-package work now covers both solvers: pubgrub honours --changed-deps, --changed-slot and --newrepo, names the package whose update a holder stops, and the holder lines describe the version that was skipped. Tests that bypass the repos filter pin their repo set, so they no longer read the host configuration.
+
+**#1519-#1522 (2026-12-31).** `test_1519_changed_deps_report_every_solver.py`, `test_1520_masked_installed_version_is_not_rebuilt.py`, `test_1521_rebuild_options_with_binaries.py` and `test_1522_a_hold_is_told_once.py`: both solvers report the same changed dependencies, no rebuild option plans a masked version or a binary that keeps the difference it asks to remove, and a held update is told once with its cause, the package it stops and the command.

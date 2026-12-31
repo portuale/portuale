@@ -97,3 +97,6 @@ Missing arguments, and the abort reports for cycles and unsatisfied dependencies
 
 ## fn show_stale_pin_refusals: the last line
 #1470, owner decision 2026-12-28: a package that only a replaced package needed does not hold the update. The note names `emerge --depclean` because that run removes it, even with its dependency broken and its ebuild gone.
+
+## fn told_under_a_skipped_update, told_by_a_narrower_note, told_by_the_skip_warning
+- #1522: one hold was told by the conflict warning, the skipped update's lines and the held note. The note is left out when a skipped update names the same holders. When the note names fewer holders (only those that cannot follow), the row keeps "it needs X" and the note gives the command. Under the conflict warning the row does not repeat the holder's constraint. JSON keeps every record.

@@ -492,9 +492,7 @@ impl<'a> ResolveCtx<'a> {
         // Complete mode forces a deep walk only for `--changed-deps-report`;
         // forcing it always made large upgrades take minutes for a merge
         // list identical to the non-deep result.
-        let deep = if req.empty
-            || (req.complete && req.deep == Deep::NotRequested && req.changed_deps_report)
-        {
+        let deep = if req.empty || req.report_walks_deep() {
             Deep::Unlimited
         } else {
             req.deep

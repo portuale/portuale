@@ -84,15 +84,7 @@ fn tree_drift_rebuilds(
             continue;
         }
         let (category, package) = (&inst.category, &inst.package);
-        let Ok(candidates) = lazy.gate().repo_candidates(category, package) else {
-            continue;
-        };
-        let Some(ebuild) = candidates
-            .iter()
-            .filter(|c| c.version == inst.version)
-            .filter(|c| crate::visibility::is_visible(c, category, package, &req.config))
-            .max_by_key(|c| c.repo_priority)
-        else {
+        let Some(source_repo) = rebuild_source_repo(req, lazy, inst) else {
             continue;
         };
         let drift = TreeDrift {
@@ -113,7 +105,7 @@ fn tree_drift_rebuilds(
                     category,
                     package,
                     &inst.version,
-                    &ebuild.repo_name,
+                    &source_repo,
                 ),
         };
         if drift.deps || drift.slot || drift.repo {
@@ -121,6 +113,29 @@ fn tree_drift_rebuilds(
         }
     }
     found
+}
+
+/// The repository an installed version would be rebuilt from, `None` when there
+/// is nothing to rebuild it from: a visible ebuild of that version, or under
+/// `--usepkgonly` a usable binary of it.
+fn rebuild_source_repo(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    inst: &super::InstalledPackage,
+) -> Option<String> {
+    let (category, package) = (&inst.category, &inst.package);
+    if req.usepkgonly {
+        let record = lazy.record(&format!("{category}/{package}"), &inst.version)?;
+        return record.binary.is_some().then_some(record.repo_name);
+    }
+    lazy.gate()
+        .repo_candidates(category, package)
+        .ok()?
+        .iter()
+        .filter(|c| c.version == inst.version)
+        .filter(|c| crate::visibility::is_visible(c, category, package, &req.config))
+        .max_by_key(|c| c.repo_priority)
+        .map(|c| c.repo_name.clone())
 }
 
 /// The installed cpvs that are the best accepted version of a root target,

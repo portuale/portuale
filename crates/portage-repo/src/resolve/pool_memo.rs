@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// and the only producer parses with `parse_atom`, so no parsed-atom or
 /// atom-string comparison is needed.
 struct PoolRow {
-    flags: [bool; 9],
+    flags: [bool; 10],
     root: PathBuf,
     extra_constraints: Vec<String>,
     usepkg_exclude: Vec<String>,
@@ -109,6 +109,7 @@ pub(crate) fn collect_memoized(
         args.changed_use,
         args.with_bdeps,
         args.changed_slot,
+        args.newrepo,
     ];
     let key = (
         args.atom.category.clone(),
@@ -157,6 +158,7 @@ pub(crate) fn collect_memoized(
         usepkg_include: args.usepkg_include,
         gate: args.gate,
         changed_slot: args.changed_slot,
+        newrepo: args.newrepo,
         asked_use: args.asked_use,
     });
     let added = work[start..].to_vec();
@@ -190,6 +192,7 @@ mod tests {
     ) -> CollectBinaryCandidatesArgs<'a> {
         CollectBinaryCandidatesArgs {
             changed_slot: false,
+            newrepo: false,
             asked_use: &[],
             usepkg: true,
             usepkgonly: false,

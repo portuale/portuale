@@ -7,3 +7,6 @@ Record one installed version for the changed-deps report.
 
 ## gate threading (#571)
 - `DepsChangedArgs` and the version-lookup use `ctx.gate()` / `ctx.repo_candidates`.
+
+## fn changed_deps_report_entry
+- #1519: shared by the walk and the pubgrub bridge. #1520: it asks for a visible ebuild of the installed version, as Portage evaluates an installed package only after a visible ebuild of it matched, so a masked version is not reported.

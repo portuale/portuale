@@ -35,3 +35,6 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 ## fn tree_drift_rebuilds
 
 - #1515: `--changed-deps`, `--changed-slot` and `--newrepo` rebuilds, with the default walk's reach: named packages (holder-pass pins excluded), every installed cpv under unlimited `--deep`, the cps within `--deep=N`. The ebuild compared is the visible one of the same version from the highest-priority repo; without one the package is left alone. The reasons travel in `KeptInstalled::tree_drift` to the `R` row's `Reinstall` flags.
+
+## fn rebuild_source_repo
+- #1521: under `--usepkgonly` a drift rebuild needs a usable binary of the version; without this pubgrub planned the ebuild (`--changed-slot`), or reinstalled a binary from the repository the package already came from (`--newrepo`).

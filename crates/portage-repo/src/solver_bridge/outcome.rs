@@ -86,6 +86,8 @@ pub(crate) fn graph_result_from_order(
     let mask_notices =
         crate::MaskNotices::of_plan(&entries, Vec::new(), &req.root, repo.gate(), &req.config);
 
+    let changed_deps_report = bridge_changed_deps_report(req, repo, &entries);
+
     GraphResult {
         entries,
         // No `Backtracker` loop: no restarts, and `--backtrack` is not consumed.
@@ -110,7 +112,7 @@ pub(crate) fn graph_result_from_order(
         removal_owners: Vec::new(),
         stale_pin_refusals,
         orphan_blockers,
-        changed_deps_report: Vec::new(),
+        changed_deps_report,
         mask_notices,
         ignored_runtime_deps: Vec::new(),
         backtrack_restart_causes: None,
@@ -150,6 +152,60 @@ pub(crate) fn graph_result_from_order(
         cycle_break_hints: Vec::new(),
         autounmask_cycle_break_hints: Vec::new(),
     }
+}
+
+/// The `--changed-deps-report` lines of a solved plan: for each installed
+/// version the plan reaches, the same test as the walk's. A complete-mode run
+/// reaches everything the requested and world packages depend on.
+fn bridge_changed_deps_report(
+    req: &ResolveRequest,
+    repo: &LazyRepo,
+    entries: &[GraphEntry],
+) -> Vec<crate::ChangedDepsReportEntry> {
+    if !req.changed_deps_report || req.changed_deps {
+        return Vec::new();
+    }
+    let mut reached: BTreeSet<(String, String, String)> = entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::AlreadyInstalled { version }
+            | PretendOutcome::Reinstall { version, .. } => {
+                Some((e.category.clone(), e.package.clone(), version.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if req.report_walks_deep() {
+        let mut seeds = req.config.complete_seed_atoms.clone();
+        seeds.extend(req.atoms.iter().cloned());
+        seeds.extend(
+            entries
+                .iter()
+                .map(|e| format!("{}/{}", e.category, e.package)),
+        );
+        let walked =
+            crate::InstalledReachability::for_run(&req.root, req.with_bdeps).reachable(&seeds, &[]);
+        reached.extend(
+            all_installed_packages(&req.root)
+                .iter()
+                .filter(|p| walked.contains(&(p.category.clone(), p.package.clone())))
+                .map(|p| (p.category.clone(), p.package.clone(), p.version.clone())),
+        );
+    }
+    reached
+        .iter()
+        .filter_map(|(category, package, version)| {
+            crate::resolve::changed_deps_report_entry(crate::resolve::ChangedDepsReportArgs {
+                root: &req.root,
+                gate: repo.gate(),
+                config: &req.config,
+                with_bdeps: req.with_bdeps,
+                category,
+                package,
+                version,
+            })
+        })
+        .collect()
 }
 
 /// The `--onlydeps` target rows: they are not merged (the engine solved only

@@ -155,3 +155,9 @@ Selecting one atom's candidate (`resolve_pretend`).
 
 ## fn collect_binary_candidates
 - #1217: an ebuild that this backtracking node masks no longer counts as "a visible ebuild matched", so a binary without an ebuild may take its place and break a cycle.
+
+## fn collect_binary_candidates (--newrepo)
+- #1521: a binary whose `REPO` differs from the repository of the visible ebuild of that version is not taken under `--newrepo`, as Portage leaves the binary database there. Before, the request was answered by reinstalling the old repository's binary, or with nothing.
+
+## fn avoid_update_outcome (masked installed version)
+- #1520: `--newrepo`, `--changed-deps` and `--changed-slot` hide the installed instance only when that version is visible. `-D` without `--update` planned a masked ebuild.

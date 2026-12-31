@@ -5,6 +5,7 @@ use portage_profile::Config;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
 use portage_repo::SlotConflictInstance;
+use std::collections::BTreeSet;
 
 /// The values [`show_missing_args_and_aborts`] reads from its caller.
 pub(crate) struct ShowMissingArgsAndAbortsArgs<'a> {
@@ -36,7 +37,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
         println!("!!! Left out, an installed package holds back a dependency:");
         println!();
         for h in &result.held_args {
-            show_holders(&format!("{}: it", h.atom), h);
+            show_holders(&format!("{}: it", h.atom), h, |_, _| false);
         }
     }
     if !result.missing_args.is_empty() {
@@ -200,7 +201,13 @@ pub(crate) fn show_skipped_missing_deps(
         for s in &result.skipped_missing_deps {
             println!("{}/{}:{}{root_suffix}", s.category, s.package, s.slot);
             if let Some(held) = &s.held {
-                show_holders("it", held);
+                if told_by_a_narrower_note(result, held) {
+                    println!("  it needs {}", held.needs);
+                } else {
+                    show_holders("it", held, |holder, version| {
+                        told_by_the_skip_warning(result, &held.needs, holder, version)
+                    });
+                }
             }
         }
     }
@@ -237,16 +244,87 @@ pub(crate) fn show_held_back_use(quiet: bool, debug: bool, result: &GraphResult,
 }
 
 /// Who holds back what `subject` needs, and the command that lets it move.
-fn show_holders(subject: &str, held: &portage_repo::HeldArg) {
+/// A holder whose constraint is already `told` elsewhere is not repeated.
+fn show_holders(subject: &str, held: &portage_repo::HeldArg, told: impl Fn(&str, &str) -> bool) {
+    let mut untold = false;
     for (holder, version, pin) in &held.holders {
-        println!(
-            "  {subject} needs {}, and {holder}-{version} needs {pin}",
-            held.needs
-        );
+        if !told(holder, version) {
+            untold = true;
+            println!(
+                "  {subject} needs {}, and {holder}-{version} needs {pin}",
+                held.needs
+            );
+        }
+    }
+    if !untold {
+        println!("  {subject} needs {}", held.needs);
     }
     let mut holders: Vec<&str> = held.holders.iter().map(|(n, _, _)| n.as_str()).collect();
     holders.dedup();
     println!("  To let it move: {}", unmerge_hint(&holders));
+}
+
+/// Whether the dependency conflict warning already shows the installed
+/// `holder-version` holding back the package `needs` names.
+fn told_by_the_skip_warning(
+    result: &GraphResult,
+    needs: &str,
+    holder: &str,
+    version: &str,
+) -> bool {
+    let Some(needs) = portage_dep::parse_atom(needs) else {
+        return false;
+    };
+    let holder = format!("{holder}-{version}");
+    result.skipped_updates.iter().any(|row| {
+        row.consumer_installed
+            && row.category == needs.category
+            && row.package == needs.package
+            && row
+                .consumer_cpv
+                .strip_prefix(&holder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    })
+}
+
+/// Whether `held` is about the provider and slot `hold` keeps back.
+fn same_provider(held: &portage_repo::HeldArg, hold: &portage_repo::HeldBackNoRoute) -> bool {
+    portage_dep::parse_atom(&held.needs).is_some_and(|needs| {
+        needs.category == hold.category
+            && needs.package == hold.package
+            && needs.slot.is_none_or(|slot| slot == hold.slot)
+    })
+}
+
+/// The `name-version` of each holder.
+fn holder_set(holders: &[(String, String, String)]) -> BTreeSet<(&str, &str)> {
+    holders
+        .iter()
+        .map(|(name, version, _)| (name.as_str(), version.as_str()))
+        .collect()
+}
+
+/// Whether the lines under a skipped update already tell this hold: they name
+/// the same holders of the provider, the constraint and the command that lets
+/// it move.
+fn told_under_a_skipped_update(result: &GraphResult, hold: &portage_repo::HeldBackNoRoute) -> bool {
+    result
+        .skipped_missing_deps
+        .iter()
+        .filter_map(|row| row.held.as_ref())
+        .any(|held| {
+            same_provider(held, hold) && holder_set(&held.holders) == holder_set(&hold.holders)
+        })
+}
+
+/// Whether a note names fewer holders than `held` does for the same provider.
+/// The note lists only those that cannot follow, so its command is the one to
+/// give.
+fn told_by_a_narrower_note(result: &GraphResult, held: &portage_repo::HeldArg) -> bool {
+    result.held_back_no_route.iter().any(|hold| {
+        let (noted, all) = (holder_set(&hold.holders), holder_set(&held.holders));
+        same_provider(held, hold) && noted.len() < all.len() && noted.is_subset(&all)
+    })
 }
 
 /// The one action that lets a held provider move: unmerge the packages
@@ -259,7 +337,12 @@ fn unmerge_hint(packages: &[&str]) -> String {
 /// holders with no visible version that accepts the new provider. A note; the
 /// exit code stays 0, and `--quiet` hides it like the USE note above.
 pub(crate) fn show_held_back_no_route(quiet: bool, debug: bool, result: &GraphResult, root: &Path) {
-    if (quiet && !debug) || result.held_back_no_route.is_empty() {
+    let holds: Vec<_> = result
+        .held_back_no_route
+        .iter()
+        .filter(|hold| !told_under_a_skipped_update(result, hold))
+        .collect();
+    if (quiet && !debug) || holds.is_empty() {
         return;
     }
     let root_suffix = skipped_header_root_suffix(false, root, None);
@@ -267,7 +350,7 @@ pub(crate) fn show_held_back_no_route(quiet: bool, debug: bool, result: &GraphRe
     println!(
         "NOTE: One or more updates were not merged because an installed package cannot follow them:"
     );
-    for h in &result.held_back_no_route {
+    for h in holds {
         println!();
         println!("{}/{}:{}{root_suffix}", h.category, h.package, h.slot);
         println!();

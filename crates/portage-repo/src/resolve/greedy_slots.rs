@@ -221,6 +221,7 @@ fn greedy_pool(
             usepkg_include: ctx.usepkg_include,
             gate: ctx.gate(),
             changed_slot: ctx.changed_slot,
+            newrepo: ctx.newrepo,
             asked_use: &asked_use_tokens(atom),
         },
         ebuilds_shared.as_ref(),

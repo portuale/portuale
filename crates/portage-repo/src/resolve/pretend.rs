@@ -383,7 +383,10 @@ pub(crate) fn avoid_update_outcome(
     let same_cpv_visible = candidates.iter().any(|c| {
         c.version == installed_best.version && is_visible(c, &atom.category, &atom.package, config)
     });
+    // The last three need something of that version to rebuild from: a masked
+    // installed package is left alone.
     let newrepo_fires = newrepo
+        && same_cpv_visible
         && new_repo_changed(
             source.root,
             &atom.category,
@@ -392,6 +395,7 @@ pub(crate) fn avoid_update_outcome(
             &installed_best.repo_name,
         );
     let deps_changed_fires = changed_deps
+        && same_cpv_visible
         && deps_changed(DepsChangedArgs {
             root: source.root,
             category: &atom.category,
@@ -401,6 +405,7 @@ pub(crate) fn avoid_update_outcome(
             gate: source.gate,
         });
     let slot_changed_fires = changed_slot
+        && same_cpv_visible
         && slot_changed(
             source.gate,
             source.root,
@@ -823,6 +828,7 @@ fn select_outcome(
     let SelectOptions {
         usepkg,
         usepkgonly,
+        newrepo,
         binpkg_respect_use,
         binpkg_respect_user_patches,
         usepkg_exclude,
@@ -879,6 +885,7 @@ fn select_outcome(
             usepkg_include,
             gate,
             changed_slot,
+            newrepo,
             asked_use: &asked_use_tokens(&atom),
         },
         ebuilds_shared.as_ref(),
@@ -1583,6 +1590,7 @@ pub(crate) struct CollectBinaryCandidatesArgs<'a> {
     pub(crate) usepkg_include: &'a [String],
     pub(crate) gate: CategoryGate<'a>,
     pub(crate) changed_slot: bool,
+    pub(crate) newrepo: bool,
     /// See [`BinpkgRespectUseOkArgs::asked_use`].
     pub(crate) asked_use: &'a [String],
 }
@@ -1609,6 +1617,7 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         usepkg_include,
         gate,
         changed_slot,
+        newrepo,
         asked_use,
     } = args;
     if usepkg || usepkgonly {
@@ -1661,6 +1670,22 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                     &c.repo_name,
                     &recorded,
                 )
+            });
+        }
+        // `--newrepo`: a binary built from another repository than the one its
+        // ebuild is in now is out of date. Without ebuilds nothing is compared.
+        // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
+        if newrepo {
+            binary_candidates.retain(|binary| {
+                candidates
+                    .iter()
+                    .filter(|c| {
+                        c.source == CandidateSource::Ebuild
+                            && c.version == binary.version
+                            && is_visible(c, &atom.category, &atom.package, config)
+                    })
+                    .max_by_key(|c| c.repo_priority)
+                    .is_none_or(|ebuild| ebuild.repo_name == binary.repo_name)
             });
         }
         // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom (one this
