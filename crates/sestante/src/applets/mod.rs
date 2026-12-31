@@ -45,6 +45,7 @@ mod gemato;
 mod genlop;
 mod imlate;
 mod mirrorselect;
+mod overlay_prune;
 pub(crate) mod pkgmatch;
 mod profile;
 mod qatom;
@@ -174,6 +175,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "quickpkg",
         run: quickpkg::run,
+    },
+    Applet {
+        name: "overlay-prune",
+        run: overlay_prune::run,
     },
     Applet {
         name: "freeze",

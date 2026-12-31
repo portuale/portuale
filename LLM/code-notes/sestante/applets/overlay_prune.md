@@ -1,0 +1,28 @@
+# crates/sestante/src/applets/overlay_prune.rs
+
+`overlay-prune` (#1526, owner request and rules, 2026-12-31). User doc:
+`docs/sestante-overlay-prune.md`.
+
+## fn verdict
+
+Owner rules: the package is the unit; "same or higher" counts as overtaken;
+`.keep` wins; slots are ignored unless `--by-slot`; the replacement must cover
+the keywords. Live and unkeyworded ebuilds are never overtaken.
+
+## fn load
+
+`portage_repo::repo_aux_metadata` is not used: with no provider registered it
+returns a stale cache entry as it is, and this applet deletes. sestante cannot
+run the depend phase, so a missing or stale entry keeps the package. The
+depcachedir rung (`depcache_aux_metadata`) is not read.
+
+## fn replacement
+
+A version masked in the primary's `profiles/package.mask` does not count: it
+may be waiting for removal. Profile and user masks are not read.
+
+## fn hold_needed
+
+Dependency words are read flat, conditionals and `||` arms included, and USE
+dependencies are not compared, so it keeps more than needed rather than less.
+Only the primary is looked at, not third repositories.

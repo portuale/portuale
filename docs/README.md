@@ -33,6 +33,7 @@ evidence) lives in [`../LLM/`](../LLM/README.md).
 | [`remote-merge.md`](remote-merge.md) | `mrg`: merging binary packages onto a remote host over SSH (design and options). |
 | [`remote_emerge_examples.md`](remote_emerge_examples.md) | Worked `mrg` examples. |
 | [`sestante-freeze.md`](sestante-freeze.md) | `sestante freeze`: pin the installed versions and USE flags so another system keeps using the binary packages built here. |
+| [`sestante-overlay-prune.md`](sestante-overlay-prune.md) | `sestante overlay-prune`: remove the overlay packages the main repository has caught up with. |
 | [`portuale-agent-network.md`](portuale-agent-network.md) | The agent's optional TCP listener: the threat model, mutual TLS, certificates and the systemd socket. |
 
 ## Dependencies and standards
