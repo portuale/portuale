@@ -21,6 +21,17 @@ pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
 pub use write_exec::write_exec;
 
+/// The `--version` line of the program `name`: the release and the commit the
+/// binary was built from.
+#[must_use]
+pub fn version_line(name: &str) -> String {
+    format!(
+        "{name} {} (commit {})",
+        env!("CARGO_PKG_VERSION"),
+        env!("PORTUALE_COMMIT")
+    )
+}
+
 /// The seed from `PORTUALE_SHUFFLE_DIRS` (test/CI-only), if set. Read
 /// once at first use and frozen for the life of the process.
 pub fn shuffle_seed() -> Option<u64> {

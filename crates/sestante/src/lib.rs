@@ -69,6 +69,10 @@ pub fn run_with(
         let _ = writeln!(err, "{}", applets::usage());
         return EXIT_ERROR;
     };
+    if name == "--version" {
+        let _ = writeln!(out, "{}", portage_util::version_line("sestante"));
+        return 0;
+    }
     let Some(applet) = applets::find(&name) else {
         let _ = writeln!(
             err,

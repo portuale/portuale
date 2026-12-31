@@ -108,6 +108,7 @@ fn print_applets() {
         "   <applet> [args ...]            run via an 'emerge' / 'ebuild' / 'mrg' symlink beside the binary"
     );
     println!("   portuale --help                show this message");
+    println!("   portuale --version             show the release and the commit");
     println!();
     println!("Applets:");
     println!(
@@ -272,6 +273,10 @@ pub fn run() -> ExitCode {
         return dispatch(applet, &argv[2..]);
     }
     match sub {
+        Some("--version") => {
+            println!("{}", portage_util::version_line("portuale"));
+            ExitCode::SUCCESS
+        }
         None | Some("-h") | Some("--help") => {
             print_applets();
             ExitCode::SUCCESS
