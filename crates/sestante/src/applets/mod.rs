@@ -40,6 +40,7 @@ mod eshowkw;
 mod etc_update;
 mod euse;
 mod format;
+mod freeze;
 mod gemato;
 mod genlop;
 mod imlate;
@@ -173,6 +174,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "quickpkg",
         run: quickpkg::run,
+    },
+    Applet {
+        name: "freeze",
+        run: freeze::run,
     },
     Applet {
         name: "enalyze",

@@ -24,6 +24,7 @@ dated, and a later decision wins.
 |---|---|
 | `env-update` | In. sestante has its own implementation (`/etc/env.d` to `profile.env`, `ld.so.conf`, the ldconfig run). It rewrites a file only when the content changes. |
 | `eselect profile` | In, as the `profile` applet (owner, 2026-12-07): `show`, `list`, `set`. No other eselect module. |
+| `freeze` | In, sestante's own (owner, 2026-12-31). Reads the installed packages and writes `package.*` files below `--output` only. See [`sestante-freeze.md`](sestante-freeze.md). |
 | `ebuild` | Out. It belongs to portuale (`crates/portuale/src/ebuild.rs`). |
 | `eselect` | Out apart from `profile`: depends on bash and is very modular. |
 | `/etc/make.*` (legacy files) | Out. `/etc/portage/make.conf` is not out of scope. |
