@@ -14,20 +14,8 @@ pub(crate) struct DependError {
     pub(crate) message: String,
 }
 
-/// The file that stands in for the metadata pipe of one `depend` run in `t`.
-/// Each call gets its own name: threads of one process can run the same ebuild.
-pub(crate) fn depend_metadata_path(t: &Path) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    t.join(format!(
-        ".depend-metadata.{}.{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
 pub(crate) fn run_depend_phase(
-    env: &Environment,
+    ebuild: &Path,
     root: &Path,
     config_root: &Path,
     debug: bool,
@@ -36,19 +24,18 @@ pub(crate) fn run_depend_phase(
         .map_err(|message| DependError { code: 1, message })?
         .to_path_buf();
     let helpers_dir = bin_dir.join("ebuild-helpers");
+    // A metadata run must leave nothing in the package's build directory.
+    let scratch = portage_util::TempDir::new("depend");
     // Pre-spawn failure (like Portage's `doebuild` int retval): code 1, never retried.
-    create_directories(env).map_err(|e| DependError {
-        code: 1,
-        message: e,
-    })?;
+    let fail = |message| DependError { code: 1, message };
+    let env = compute_environment(ebuild, &scratch).map_err(fail)?;
+    create_directories(&env).map_err(fail)?;
 
-    // Per-process stand-in for Portage's private metadata pipe: a fixed name let
-    // concurrent runs delete each other's metadata and lose the package.
-    let meta_path = depend_metadata_path(&env.t());
-    let _ = std::fs::remove_file(&meta_path);
+    // Stands in for Portage's metadata pipe.
+    let meta_path = env.t().join(".depend-metadata");
 
     let mut vars = phase_env_vars(PhaseEnvVarsArgs {
-        env,
+        env: &env,
         root,
         ebuild_phase_value: "depend",
         debug,
@@ -102,7 +89,6 @@ pub(crate) fn run_depend_phase(
         code: 1,
         message: format!("{}: {e}", meta_path.display()),
     })?;
-    let _ = std::fs::remove_file(&meta_path);
     Ok(portage_repo::parse_aux_entry(&text))
 }
 
@@ -157,9 +143,7 @@ pub(crate) fn depend_phase_metadata(
         ));
     }
 
-    let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
-    let env = compute_environment(&ebuild, &portage_tmpdir)?;
-    let md = run_depend_phase(&env, &root, &config_root, false).map_err(|e| {
+    let md = run_depend_phase(&ebuild, &root, &config_root, false).map_err(|e| {
         eprintln!("{}", e.message);
         e.message
     })?;

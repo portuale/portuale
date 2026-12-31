@@ -118,8 +118,6 @@ pub fn run(
         })
         .collect();
 
-    let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
-
     // Work is collected before any phase runs; each pass's `Processing <cp>`
     // lines print up front. Retries cover unexpectedly-failed cps up to
     // `MAX_TRIES`; `done!` prints once at the very end.
@@ -177,12 +175,7 @@ pub fn run(
         let pass_results: Vec<(usize, Result<(), RegenFailure>)> = if jobs <= 1 {
             pass_indices
                 .into_iter()
-                .map(|i| {
-                    (
-                        i,
-                        run_work_item(&work[i], root, config_root, &portage_tmpdir, debug),
-                    )
-                })
+                .map(|i| (i, run_work_item(&work[i], root, config_root, debug)))
                 .collect()
         } else {
             run_parallel(RunParallelArgs {
@@ -190,7 +183,6 @@ pub fn run(
                 pass_indices: &pass_indices,
                 root,
                 config_root,
-                portage_tmpdir: &portage_tmpdir,
                 debug,
                 jobs,
                 load_average,
@@ -256,7 +248,6 @@ fn run_work_item(
     item: &RegenWorkItem,
     root: &Path,
     config_root: &Path,
-    portage_tmpdir: &Path,
     debug: bool,
 ) -> Result<(), RegenFailure> {
     regen_one(RegenOneArgs {
@@ -267,7 +258,6 @@ fn run_work_item(
         pf: &item.pf,
         root,
         config_root,
-        portage_tmpdir,
         debug,
     })
 }
@@ -278,15 +268,14 @@ struct RunParallelArgs<'a> {
     pass_indices: &'a [usize],
     root: &'a Path,
     config_root: &'a Path,
-    portage_tmpdir: &'a Path,
     debug: bool,
     jobs: usize,
     load_average: Option<f64>,
 }
 
 /// Dispatch one pass's items onto up to `jobs` threads in work-list order,
-/// holding back additional workers above the load average and never sharing a
-/// builddir key. Results return indexed for deterministic folding.
+/// holding back additional workers above the load average and never running one
+/// `cat/pf` twice at once. Results return indexed for deterministic folding.
 /// Portage: MetadataRegen.py (AsyncScheduler).
 fn run_parallel(args: RunParallelArgs<'_>) -> Vec<(usize, Result<(), RegenFailure>)> {
     let RunParallelArgs {
@@ -294,7 +283,6 @@ fn run_parallel(args: RunParallelArgs<'_>) -> Vec<(usize, Result<(), RegenFailur
         pass_indices,
         root,
         config_root,
-        portage_tmpdir,
         debug,
         jobs,
         load_average,
@@ -331,7 +319,7 @@ fn run_parallel(args: RunParallelArgs<'_>) -> Vec<(usize, Result<(), RegenFailur
                 let tx = tx.clone();
                 let item = &work[idx];
                 scope.spawn(move || {
-                    let r = run_work_item(item, root, config_root, portage_tmpdir, debug);
+                    let r = run_work_item(item, root, config_root, debug);
                     let _ = tx.send((slot, (idx, r)));
                 });
             }
@@ -350,7 +338,7 @@ fn run_parallel(args: RunParallelArgs<'_>) -> Vec<(usize, Result<(), RegenFailur
         .collect()
 }
 
-/// First pending slot whose builddir key isn't running. Split out so the
+/// First pending slot whose `cat/pf` isn't running. Split out so the
 /// ordering rule is unit-testable without running a `depend` phase.
 fn next_dispatchable_in(
     pending: &std::collections::VecDeque<usize>,
@@ -401,7 +389,6 @@ struct RegenOneArgs<'a> {
     pf: &'a str,
     root: &'a Path,
     config_root: &'a Path,
-    portage_tmpdir: &'a Path,
     debug: bool,
 }
 
@@ -414,7 +401,6 @@ fn regen_one(args: RegenOneArgs<'_>) -> Result<(), RegenFailure> {
         pf,
         root,
         config_root,
-        portage_tmpdir,
         debug,
     } = args;
     // Failures carry the returncode Portage would report, so the caller replays
@@ -429,9 +415,7 @@ fn regen_one(args: RegenOneArgs<'_>) -> Result<(), RegenFailure> {
     ) {
         return Ok(());
     }
-    let env =
-        ebuild_phases::compute_environment(ebuild_path, portage_tmpdir).map_err(|e| fail(1, e))?;
-    let md = ebuild_phases::run_depend_phase(&env, root, config_root, debug)
+    let md = ebuild_phases::run_depend_phase(ebuild_path, root, config_root, debug)
         .map_err(|e| fail(e.code, e.message))?;
 
     let out =
@@ -739,7 +723,6 @@ mod tests {
             pf: "pkg-1.0",
             root: &tmp,
             config_root: &tmp,
-            portage_tmpdir: &tmp,
             debug: false,
         });
         assert!(r.is_ok());
