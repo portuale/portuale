@@ -324,9 +324,9 @@ pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
     // predates `.unpacked`. `S` stays uncreated: only `unpack` extracting an
     // archive or the ebuild itself may bring it to life, so a source-less
     // ebuild still fails the `[[ -d ${S} ]]` check.
+    // `D` stays uncreated too: whoever writes there first must own it.
     for dir in [
         env.t(),
-        env.d(),
         env.workdir(),
         env.home(),
         env.filesdir(),

@@ -172,6 +172,9 @@ fn create_directories_makes_builddir_and_workdir_private() {
     let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
     create_directories(&env).unwrap();
     assert_eq!(mode(env.portage_builddir()), 0o700);
+    // `${D}` is left to the phase that writes it: made here it would be root's,
+    // and a `userpriv` `dodoc` before `src_install` could not use it.
+    assert!(!env.d().exists());
 
     let dirs = [env.portage_builddir().to_path_buf(), env.workdir()];
     let asked = |value: &str| vec![("PORTAGE_WORKDIR_MODE".to_string(), value.to_string())];
