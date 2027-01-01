@@ -1,6 +1,7 @@
 //! The source-merge loop: build, then merge, one entry at a time.
 
 use crate::emerge_build::*;
+use crate::portage_lock::BuildDirLock;
 use std::collections::{HashMap, HashSet};
 
 /// Arguments of [`run_source_merge`].
@@ -703,6 +704,8 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     let base_tmpdir = portage_tmpdir;
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
+    // Held from the pre-clean to the post-merge clean.
+    let _builddir_lock = BuildDirLock::acquire(&builddir_path(portage_tmpdir, entry, &version))?;
     // The `clean` phase runs before every build, unconditionally (`noclean`
     // only skips the *post*-merge clean). Without it a stale `.installed`
     // marker or an already-prepared image from an earlier build in the same

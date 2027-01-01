@@ -112,6 +112,7 @@ thin wrappers (`SourcePretendEntry` in `scheduler.rs`,
   per key around `run_pretend`; entries with different keys still
   overlap. Portage serializes the same way with the `EbuildBuildDir`
   lock (`_emerge/EbuildBuildDir.py` `async_lock`, taken by
-  `Scheduler._run_pkg_pretend_one`). The build pass has no such lock
-  yet: a plan with one package at two roots also builds both in one
+  `Scheduler._run_pkg_pretend_one`). Between processes `BuildDirLock` holds
+  (backlog 1530). The build pass keeps threads apart with `builddir_is_free`;
+  before that it had no such lock: a plan with one package at two roots also builds both in one
   directory (see `LLM/evidence/09.1048/findings.md`).

@@ -217,6 +217,16 @@ impl Environment {
     }
 }
 
+/// `${PORTAGE_BUILDDIR}` of `ebuild_path`, worked out from the path alone:
+/// [`compute_environment`] also creates it. `None` when the path names no
+/// category.
+pub(crate) fn builddir_of(ebuild_path: &Path, portage_tmpdir: &Path) -> Option<PathBuf> {
+    let ebuild = std::path::absolute(ebuild_path).ok()?;
+    let category = ebuild.parent()?.parent()?.file_name()?;
+    let pf = ebuild.file_stem()?;
+    Some(portage_tmpdir.join("portage").join(category).join(pf))
+}
+
 /// Creates the build directory, closed to others from the start: some callers
 /// never reach [`set_workdir_mode`]. An existing one keeps its mode.
 pub(crate) fn create_builddir(dir: &Path) -> std::io::Result<()> {

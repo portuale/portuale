@@ -21,6 +21,7 @@ use crate::ebuild_phases;
 use crate::ebuild_phases::ShellBackend;
 use crate::ebuild_unmerge;
 use crate::ebuild_unmerge::UnmergeOptions;
+use crate::portage_lock::BuildDirLock;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -230,6 +231,23 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     // requested, and `${T}/environment` left from a previous run. stderr,
     // like `portage.writemsg` (which defaults there), with a literal `${T}`.
     // Portage: bin/ebuild:363-389 (stale_env_warning)
+    // Held across the whole command chain, and taken before anything computes
+    // a phase environment, which creates the build directory. `help` uses a
+    // scratch directory only.
+    let uses_builddir = commands
+        .iter()
+        .any(|&cmd| !matches!(ebuild_cli::route(cmd), Route::Help));
+    let _builddir_lock = match ebuild_phases::builddir_of(ebuild_path, &portage_tmpdir)
+        .filter(|_| uses_builddir)
+        .map(|builddir| BuildDirLock::acquire(&builddir))
+        .transpose()
+    {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("!!! {e}");
+            return ExitCode::from(1);
+        }
+    };
     if !commands.contains(&"clean")
         && !merge_options
             .features

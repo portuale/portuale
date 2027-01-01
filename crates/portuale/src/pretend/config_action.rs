@@ -1,5 +1,6 @@
 //! `emerge --config`.
 
+use crate::portage_lock::BuildDirLock;
 use crate::pretend::*;
 
 /// Arguments of [`run_config_action`].
@@ -120,6 +121,15 @@ pub(crate) fn run_config_action(args: RunConfigActionArgs<'_>) -> ExitCode {
     let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
     let options = ebuild_merge::MergeOptions::from_env(shell, debug);
     let scratch = portage_tmpdir.join("portage").join("_config_src");
+    let builddir = portage_tmpdir.join("portage").join(category).join(&pf);
+    // `config` leaves files in the directory this removes below.
+    let _builddir_lock = match BuildDirLock::acquire(&builddir) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return ExitCode::from(1);
+        }
+    };
     let rc = match ebuild_merge::run_vdb_saved_env_phase(ebuild_merge::RunVdbSavedEnvPhaseArgs {
         root,
         category,
@@ -139,7 +149,7 @@ pub(crate) fn run_config_action(args: RunConfigActionArgs<'_>) -> ExitCode {
     };
     // Drop the per-package builddir on success.
     if rc == 0 {
-        let _ = std::fs::remove_dir_all(portage_tmpdir.join("portage").join(category).join(&pf));
+        let _ = std::fs::remove_dir_all(&builddir);
     }
     println!();
     if rc == 0 {

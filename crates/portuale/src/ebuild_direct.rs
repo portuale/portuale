@@ -228,6 +228,28 @@ mod tests {
         assert!(entries(tmp.path()).is_empty());
     }
 
+    /// A build directory another process holds is not cleaned until it is
+    /// released (Portage's `EbuildBuildDir` lock).
+    #[test]
+    fn clean_waits_for_the_holder_of_the_build_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let builddir = tmp.path().join("portage/dev-libs/phasepkg-1.0");
+        std::fs::create_dir_all(&builddir).unwrap();
+        let held = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&builddir).unwrap();
+
+        std::thread::scope(|s| {
+            let run = s.spawn(|| ebuild(PHASEPKG, &["clean"], tmp.path(), tmp.path()));
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let kept = builddir.is_dir() && !run.is_finished();
+            drop(held);
+            let out = run.join().unwrap();
+            assert!(kept, "the held build directory was cleaned");
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Waiting for lock"));
+        });
+        assert!(entries(tmp.path()).is_empty());
+    }
+
     /// Portage `EbuildBuildDir.async_unlock` removes the empty category
     /// directory; removing `portage/` itself is a portuale choice.
     #[test]

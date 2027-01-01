@@ -1,6 +1,7 @@
 //! The parallel build scheduler (`--jobs`).
 
 use crate::emerge_build::*;
+use crate::portage_lock::BuildDirLock;
 use portage_repo::{BlockerSatisfiedBy, dep_edge_satisfied_by_installed};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -245,6 +246,12 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
         }
     }
     Ok(path)
+}
+
+/// A finished build and the hold on its directory, kept until it has merged.
+pub(crate) struct Built {
+    path: PathBuf,
+    _builddir: Option<BuildDirLock>,
 }
 
 /// Arguments of [`merge_one_built_entry`].
@@ -1775,7 +1782,7 @@ struct SchedulerState {
     // order. Drained one at a time whenever no build runs, so a queued
     // system merge never runs beside another merge or build.
     // Portage: _emerge/Scheduler.py, _merge_wait_queue
-    wait_queue: VecDeque<(usize, PathBuf)>,
+    wait_queue: VecDeque<(usize, Built)>,
     // System merges' still-unmerged runtime children: while non-empty and
     // builds run, no new build starts. Per-run state, dropped on return
     // like Portage drops it in the merge-loop cleanup.
@@ -1907,7 +1914,7 @@ fn run_scheduler_loop(
     use std::sync::mpsc;
 
     std::thread::scope(|scope| -> Result<(), String> {
-        let (tx, rx) = mpsc::channel::<(usize, Result<PathBuf, String>)>();
+        let (tx, rx) = mpsc::channel::<(usize, Result<Built, String>)>();
         let n = ctx.entries.len();
         loop {
             let mut halted = false;
@@ -1930,6 +1937,8 @@ fn run_scheduler_loop(
                 // `max_jobs` caps concurrency, then `should_start` gates one more
                 // build on the live load average. The first build is never
                 // gated, so the DAG cannot deadlock.
+                // Rows whose build directory another process holds.
+                let mut busy: HashSet<usize> = HashSet::new();
                 while !halted && in_flight < ctx.policy.max_jobs() {
                     if !ctx.policy.should_start(in_flight, system_loadavg_1min()) {
                         break;
@@ -1940,8 +1949,12 @@ fn run_scheduler_loop(
                     if system_deps_hold_new_builds(in_flight, &state.unsatisfied_system_deps) {
                         break;
                     }
+                    // With nothing built or building, this process holds no
+                    // build directory and may wait for a busy one.
+                    let idle = in_flight == 0 && state.wait_queue.is_empty();
                     let next = (0..n).find(|&i| {
-                        scheduler_needs_build(&ctx.entries[i])
+                        !busy.contains(&i)
+                            && scheduler_needs_build(&ctx.entries[i])
                             && !state.started.contains(&i)
                             && !state.skip.contains(&i)
                             && !state.gone.contains(&i)
@@ -1956,7 +1969,19 @@ fn run_scheduler_loop(
                                 .iter()
                                 .all(|&d| wait_is_over(ctx, state, i, d))
                     });
+                    let next = next.or_else(|| busy.iter().min().copied().filter(|_| idle));
                     let Some(idx) = next else { break };
+                    let builddir = ctx.builddirs[idx].clone();
+                    let lock = builddir
+                        .as_deref()
+                        .and_then(|dir| BuildDirLock::try_acquire(dir).ok().flatten());
+                    // Waiting while holding another directory could deadlock
+                    // two runs against each other.
+                    let waits = builddir.is_some() && lock.is_none();
+                    if waits && !idle {
+                        busy.insert(idx);
+                        continue;
+                    }
                     state.started.insert(idx);
                     dispatched_this_pass = true;
                     in_flight += 1;
@@ -1985,6 +2010,10 @@ fn run_scheduler_loop(
                     scope.spawn(move || {
                         let root = entry_root.as_path();
                         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let lock = match (lock, builddir) {
+                                (None, Some(dir)) => Some(BuildDirLock::acquire(&dir)?),
+                                (lock, _) => lock,
+                            };
                             build_one_source_entry(BuildOneSourceEntryArgs {
                                 entry,
                                 repos,
@@ -2003,10 +2032,19 @@ fn run_scheduler_loop(
                                 // starts at `setup`.
                                 skip_pretend: true,
                             })
+                            .map(|path| Built {
+                                path,
+                                _builddir: lock,
+                            })
                         }))
                         .unwrap_or_else(|payload| Err(worker_panic_message(entry, payload)));
                         let _ = tx.send((idx, r));
                     });
+                    // Nothing else starts beside a waiting worker: a build
+                    // finishing now would sit on its directory meanwhile.
+                    if waits {
+                        break;
+                    }
                 }
 
                 if in_flight == 0 {
@@ -2058,7 +2096,7 @@ fn run_scheduler_loop(
 /// Lands queued merges in finish order while no build is in flight.
 fn drain_wait_queue(ctx: &SchedulerContext<'_, '_>, state: &mut SchedulerState, halted: &mut bool) {
     while !state.wait_queue.is_empty() {
-        let (qidx, qpath) = state.wait_queue.pop_front().expect("non-empty");
+        let (qidx, built) = state.wait_queue.pop_front().expect("non-empty");
         ctx.display.set_merge_wait(state.wait_queue.len());
         observe_task_waiting(
             &ctx.entries[qidx],
@@ -2067,7 +2105,7 @@ fn drain_wait_queue(ctx: &SchedulerContext<'_, '_>, state: &mut SchedulerState, 
         );
         let failure = land_built_entry(LandBuiltEntryArgs {
             idx: qidx,
-            path: &qpath,
+            path: &built.path,
             entries: ctx.entries,
             repos: ctx.repos,
             root: ctx.root,
@@ -2157,7 +2195,7 @@ fn handle_build_result(
     ctx: &SchedulerContext<'_, '_>,
     state: &mut SchedulerState,
     idx: usize,
-    build_result: Result<PathBuf, String>,
+    build_result: Result<Built, String>,
     halted: &mut bool,
 ) {
     if let Some(cpv) = event_cpv(&ctx.entries[idx]) {
@@ -2167,7 +2205,7 @@ fn handle_build_result(
     }
 
     let (failure, queued): (Option<(String, bool)>, bool) = match build_result {
-        Ok(path) => {
+        Ok(built) => {
             // The build slot is free before the serialized
             // merge starts, queued or not.
             ctx.display.build_finished();
@@ -2177,7 +2215,7 @@ fn handle_build_result(
             // instead of beside a running build.
             // Portage: _emerge/Scheduler.py, _build_exit
             if ctx.wait_set.contains(&idx) || ctx.hold[idx] {
-                state.wait_queue.push_back((idx, path));
+                state.wait_queue.push_back((idx, built));
                 ctx.display.set_merge_wait(state.wait_queue.len());
                 observe_task_waiting(&ctx.entries[idx], true, &entry_root);
                 (None, true)
@@ -2185,7 +2223,7 @@ fn handle_build_result(
                 (
                     land_built_entry(LandBuiltEntryArgs {
                         idx,
-                        path: &path,
+                        path: &built.path,
                         entries: ctx.entries,
                         repos: ctx.repos,
                         root: ctx.root,

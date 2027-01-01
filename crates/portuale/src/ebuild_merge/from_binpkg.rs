@@ -1,6 +1,7 @@
 //! Merging a binary package.
 
 use crate::ebuild_merge::*;
+use crate::portage_lock::BuildDirLock;
 
 /// Merge an already-downloaded binary package (`.tbz2` xpak or
 /// `.gpkg.tar`) into `root`'s vdb: extract the image, copy it into
@@ -401,6 +402,7 @@ struct ExtractedBinpkg {
     defined_phases_meta: String,
     iuse: String,
     built_use: String,
+    _builddir_lock: BuildDirLock,
 }
 
 /// The metadata inside a `.gpkg.tar`, or else in an xpak.
@@ -503,6 +505,8 @@ fn extract_binpkg_image(
     // derived here the same way `compute_environment` derives it from
     // the extracted ebuild.
     let builddir = portage_tmpdir.join("portage").join(&category).join(&pf);
+    // The caller keeps it until the merge and the clean-up are over.
+    let builddir_lock = BuildDirLock::acquire(&builddir)?;
     if builddir.exists() {
         std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
     }
@@ -553,6 +557,7 @@ fn extract_binpkg_image(
     let defined_phases_meta = meta_get("DEFINED_PHASES").unwrap_or_default();
     let iuse = meta_get("IUSE").unwrap_or_default();
     Ok(ExtractedBinpkg {
+        _builddir_lock: builddir_lock,
         category,
         package,
         pf,
@@ -1395,6 +1400,7 @@ pub(crate) fn pretend_binary_entry(args: PretendBinaryEntryArgs<'_>) -> Result<(
     // the image: see `extract_binpkg_metadata_only`); the merge removes the
     // builddir first, so running pretend here never poisons the later merge.
     let builddir = portage_tmpdir.join("portage").join(&category).join(&pf);
+    let _builddir_lock = BuildDirLock::acquire(&builddir)?;
     if builddir.exists() {
         std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
     }

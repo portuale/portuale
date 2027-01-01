@@ -1,6 +1,7 @@
 //! Rebuilding what a failed build was compiled against.
 
 use crate::emerge_build::*;
+use crate::portage_lock::BuildDirLock;
 
 /// The flat `DEPEND`, `BDEPEND` and `RDEPEND` tokens `entry` was resolved
 /// with. Empty when the entry carries no resolved metadata.
@@ -102,18 +103,27 @@ fn rebuild_stale(
             progress,
             ..*args
         };
-        let built = build_source_attempt(&attempt).and_then(|path| {
-            merge_one_built_entry(MergeOneBuiltEntryArgs {
-                entry: &rebuild,
-                repos: args.repos,
-                ebuild_path: &path,
-                root: args.root,
-                portage_tmpdir: args.portage_tmpdir,
-                options: args.options,
-                progress,
-                display: args.display,
-            })
-        });
+        // Held until the rebuild has merged.
+        let lock = entry_portage_tmpdir(args.options, &rebuild, &p.version, args.portage_tmpdir)
+            .and_then(|tmpdir| {
+                BuildDirLock::acquire(&builddir_path(&tmpdir, &rebuild, &p.version))
+            });
+        let built = lock
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|_| build_source_attempt(&attempt))
+            .and_then(|path| {
+                merge_one_built_entry(MergeOneBuiltEntryArgs {
+                    entry: &rebuild,
+                    repos: args.repos,
+                    ebuild_path: &path,
+                    root: args.root,
+                    portage_tmpdir: args.portage_tmpdir,
+                    options: args.options,
+                    progress,
+                    display: args.display,
+                })
+            });
         if let Err(e) = built {
             eprintln!("!!! Rebuilding {} failed: {e}", p.cpv());
             return false;

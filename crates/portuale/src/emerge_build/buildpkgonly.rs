@@ -1,6 +1,7 @@
 //! `--buildpkgonly`: build binary packages without merging.
 
 use crate::emerge_build::*;
+use crate::portage_lock::BuildDirLock;
 
 /// Arguments of [`run_buildpkgonly`].
 pub struct RunBuildpkgonlyArgs<'a> {
@@ -166,6 +167,20 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
             }
         };
         let portage_tmpdir = entry_tmpdir.as_path();
+        // Held from the pre-clean to the post-build clean.
+        let _builddir_lock =
+            match BuildDirLock::acquire(&builddir_path(portage_tmpdir, entry, version)) {
+                Ok(lock) => lock,
+                Err(e) => {
+                    let failure = format!("{}/{}-{version}: {e}", entry.category, entry.package);
+                    if keep_going {
+                        failures.push(failure);
+                        continue;
+                    }
+                    flush_elog();
+                    return Err(failure);
+                }
+            };
         let build_env = buildpkgonly_entry_build_env(BuildpkgonlyEntryBuildEnvArgs {
             config,
             repos,

@@ -8,6 +8,7 @@
 //! and their dependents and continues with the rest.
 
 use crate::emerge_build::*;
+use crate::portage_lock::BuildDirLock;
 
 /// One entry of the pass, with the resolve context its gate needs.
 pub(crate) trait PretendEntry: Sync {
@@ -264,6 +265,16 @@ pub(crate) fn run_staged_pretend(args: RunStagedPretendArgs<'_>) -> PretendRun {
         t_base,
         run,
     } = args;
+    // The phases below clean the build directory.
+    let _builddir_lock = match BuildDirLock::acquire(&builddir_path(t_base, entry, version)) {
+        Ok(lock) => lock,
+        Err(e) => {
+            return PretendRun {
+                log: None,
+                result: Err(e),
+            };
+        }
+    };
     let staging = match stage_pretend_capture(portage_tmpdir) {
         Ok(staging) => staging,
         Err(e) => {
