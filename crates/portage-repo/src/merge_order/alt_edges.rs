@@ -78,13 +78,7 @@ pub(crate) fn suppressed_alt_edges(
                     if let Some(children) = children
                         && let Some(atom) = parse_dep_atom(&edge.atom, "alt_edges_edge_atom")
                         && atom.blocker == portage_dep::Blocker::None
-                        && !installed_by_cp
-                            .get(&(atom.category.clone(), atom.package.clone()))
-                            .is_some_and(|cands| {
-                                let refs: Vec<&str> = cands.iter().map(String::as_str).collect();
-                                portage_dep::match_from_list(&edge.atom, &refs)
-                                    .is_some_and(|m| !m.is_empty())
-                            })
+                        && !edge_satisfied_with(root, &installed_by_cp, edge, None)
                         && children.iter().any(|child| {
                             let candidate = crate::circular_child_candidate(child);
                             portage_dep::match_from_list(&edge.atom, &[candidate.as_str()])

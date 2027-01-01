@@ -8,15 +8,22 @@ fn edge_satisfied_with_pins_the_slot_operator_narrowing() {
         &["dev-libs/slotted-1.0:0/0", "dev-libs/slotted-2.0:1/1"],
     )]);
     let plain = runtime_edge("dev-libs/slotted", "dev-libs", "slotted");
-    assert!(edge_satisfied_with(&map, &plain, None));
+    assert!(edge_satisfied_with(Path::new("/"), &map, &plain, None));
     // No candidates, no atom match, no match at all.
-    assert!(!edge_satisfied_with(&installed_by_cp(&[]), &plain, None));
     assert!(!edge_satisfied_with(
+        Path::new("/"),
+        &installed_by_cp(&[]),
+        &plain,
+        None
+    ));
+    assert!(!edge_satisfied_with(
+        Path::new("/"),
         &map,
         &runtime_edge(">=dev-libs/slotted-3", "dev-libs", "slotted"),
         None
     ));
     assert!(!edge_satisfied_with(
+        Path::new("/"),
         &map,
         &runtime_edge("dev-libs/absent", "dev-libs", "absent"),
         None
@@ -33,16 +40,26 @@ fn edge_satisfied_with_pins_the_slot_operator_narrowing() {
             ..DepPriority::default()
         },
     );
-    assert!(edge_satisfied_with(&map, &slotop, None));
+    assert!(edge_satisfied_with(Path::new("/"), &map, &slotop, None));
     // With a resolved child it must carry the child's own slot/sub.
-    assert!(edge_satisfied_with(&map, &slotop, Some(("1", "1"))));
-    assert!(edge_satisfied_with(&map, &slotop, Some(("0", "0"))));
+    assert!(edge_satisfied_with(
+        Path::new("/"),
+        &map,
+        &slotop,
+        Some(("1", "1"))
+    ));
+    assert!(edge_satisfied_with(
+        Path::new("/"),
+        &map,
+        &slotop,
+        Some(("0", "0"))
+    ));
     assert!(
-        !edge_satisfied_with(&map, &slotop, Some(("0", "1"))),
+        !edge_satisfied_with(Path::new("/"), &map, &slotop, Some(("0", "1"))),
         "a half-matching slot/sub-slot is not satisfied"
     );
     assert!(
-        !edge_satisfied_with(&map, &slotop, Some(("2", "2"))),
+        !edge_satisfied_with(Path::new("/"), &map, &slotop, Some(("2", "2"))),
         "no candidate carries the child's slot"
     );
     // The build-time slot-operator variant narrows identically.
@@ -56,8 +73,18 @@ fn edge_satisfied_with_pins_the_slot_operator_narrowing() {
             ..DepPriority::default()
         },
     );
-    assert!(edge_satisfied_with(&map, &bslotop, Some(("0", "0"))));
-    assert!(!edge_satisfied_with(&map, &bslotop, Some(("2", "2"))));
+    assert!(edge_satisfied_with(
+        Path::new("/"),
+        &map,
+        &bslotop,
+        Some(("0", "0"))
+    ));
+    assert!(!edge_satisfied_with(
+        Path::new("/"),
+        &map,
+        &bslotop,
+        Some(("2", "2"))
+    ));
 }
 
 #[test]
@@ -125,6 +152,27 @@ fn dep_edge_satisfied_by_installed_reads_the_vdb() {
         &slotop,
         Some(&child)
     ));
+}
+
+#[test]
+fn an_installed_package_without_the_asked_flag_does_not_satisfy_an_edge() {
+    let root = mo_tmp_vdb(
+        "usedep",
+        &[(
+            "dev-python",
+            "tool-1.0-r1",
+            &[("SLOT", "0"), ("IUSE", "py_a py_b"), ("USE", "py_a")],
+        )],
+    );
+    let satisfied = |atom: &str| {
+        dep_edge_satisfied_by_installed(&root, &runtime_edge(atom, "dev-python", "tool"), None)
+    };
+    assert!(satisfied("dev-python/tool[py_a]"));
+    assert!(satisfied("dev-python/tool[-py_b]"));
+    assert!(satisfied("dev-python/tool[py_c(+)]"));
+    assert!(!satisfied("dev-python/tool[py_b]"));
+    assert!(!satisfied("dev-python/tool[-py_a]"));
+    assert!(!satisfied("dev-python/tool[py_c(-)]"));
 }
 
 #[test]

@@ -3,10 +3,11 @@
 use crate::merge_order::*;
 use crate::parse_dep_atom;
 
-/// Whether an installed package matches `edge`'s atom. For a slot-operator edge
-/// the match must carry the resolved child's own slot/sub-slot.
-/// `child_slot` `None` means no resolved child (plain atom check).
+/// Whether an installed package matches `edge`'s atom, USE deps included. For a
+/// slot-operator edge the match must carry the resolved child's own
+/// slot/sub-slot. `child_slot` `None` means no resolved child (plain atom check).
 pub(crate) fn edge_satisfied_with(
+    root: &Path,
     installed_by_cp: &HashMap<(String, String), Vec<String>>,
     edge: &DepEdge,
     child_slot: Option<(&str, &str)>,
@@ -15,9 +16,24 @@ pub(crate) fn edge_satisfied_with(
         return false;
     };
     let refs: Vec<&str> = cands.iter().map(String::as_str).collect();
-    let Some(matched) = portage_dep::match_from_list(&edge.atom, &refs) else {
+    let Some(mut matched) = portage_dep::match_from_list(&edge.atom, &refs) else {
         return false;
     };
+    // The candidate strings carry no USE, so the atom match ignores USE deps.
+    let use_deps = parse_dep_atom(&edge.evaluated, "edge_satisfied_with").and_then(|a| a.use_deps);
+    if let Some(use_deps) = use_deps {
+        let prefix = format!("{}/{}-", edge.category, edge.package);
+        matched.retain(|m| {
+            let version = m.strip_prefix(&prefix).and_then(|r| r.split(':').next());
+            version.is_some_and(|version| {
+                let (iuse, enabled) =
+                    crate::installed_pkg_iuse_and_use(root, &edge.category, &edge.package, version);
+                // The implicit flags (`elibc_glibc`) are in USE, not in IUSE.
+                let valid = iuse.union(&enabled).cloned().collect();
+                portage_dep::use_deps_satisfied(&use_deps, &valid, &enabled)
+            })
+        });
+    }
     if matched.is_empty() {
         return false;
     }
@@ -42,6 +58,7 @@ pub fn dep_edge_satisfied_by_installed(
     child: Option<&GraphEntry>,
 ) -> bool {
     edge_satisfied_with(
+        root,
         &installed_candidates_by_cp(root),
         edge,
         child.and_then(|c| c.slot.as_deref().zip(c.sub_slot.as_deref())),

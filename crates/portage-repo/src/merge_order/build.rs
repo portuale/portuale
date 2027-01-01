@@ -32,6 +32,7 @@ pub(crate) fn build_digraph(
     let installed_by_cp = usable_installed_by_cp(root, entries);
     let satisfied = |edge: &DepEdge, child: Option<usize>| -> bool {
         edge_satisfied_with(
+            root,
             &installed_by_cp,
             edge,
             child.and_then(|ci| {
