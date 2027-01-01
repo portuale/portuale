@@ -92,6 +92,10 @@ pub(crate) struct SlotConflictMaskChoicesArgs<'a> {
     pub(crate) gate: CategoryGate<'a>,
 }
 
+/// A parent of a conflicted slot: its `(category, package, version)` and the
+/// atom it pulls with.
+type ConflictParent = ((String, String, String), String);
+
 /// Ranked mask choices for a slot conflict: each choice masks its target plus
 /// missed-update siblings in one node. The in-graph resolved version is always
 /// a candidate; candidates sort version-desc, then stably by ascending
@@ -104,287 +108,20 @@ pub(crate) struct SlotConflictMaskChoicesArgs<'a> {
 /// from the recorded `instances`, and conflict-atom membership is version+slot
 /// only.
 pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) -> Vec<MaskChoice> {
-    let SlotConflictMaskChoicesArgs {
-        root,
-        excluded,
-        local_binpkg,
-        usepkg,
-        getbinpkg,
-        params,
-        slot_pullers,
-        sc,
-        config,
-        gate,
-    } = args;
-    // Every pulled version is a candidate, highest first.
-    let mut versions: Vec<String> = sc.instances.iter().map(|i| i.version.clone()).collect();
-    versions.sort_by(|a, b| vercmp_ordering(a, b));
-    versions.reverse();
-    versions.dedup();
-    // The resolved version is a candidate even when every parent atom
-    // matches it (masking it avoids a missed update).
-    if !versions.contains(&sc.resolved_version) {
-        versions.push(sc.resolved_version.clone());
-    }
-    // Every parent of every slot node: the hard pullers, then the parents the
-    // record itself carries (an installed consumer's atoms). Argument parents
-    // count: a versioned argument atom opposes the versions it misses.
-    let mut all_parents: Vec<((String, String, String), String)> = Vec::new();
-    let record_parents = sc
-        .instances
-        .iter()
-        .flat_map(|i| i.parents.iter())
-        .map(|p| (conflict_parent_key(&p.parent_cpv), p.atom.clone()));
-    let puller_parents = slot_pullers
-        .get(&(sc.category.clone(), sc.package.clone()))
-        .into_iter()
-        .flatten()
-        .map(|(pc, pp, pv, atom)| ((pc.clone(), pp.clone(), pv.clone()), atom.clone()));
-    // The pullers are keyed by package. One that accepts no instance here and
-    // names another slot, or takes an installed instance of one, is a parent
-    // of that slot.
-    let installed = installed_refs(root, &sc.category, &sc.package);
-    let other_slot = |atom: &str| {
-        let takes = |version: &str, slot: &str, sub: &str| {
-            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields
-            let cpv = format!("{}/{}-{version}:{slot}/{sub}", sc.category, sc.package);
-            portage_dep::match_from_list(portage_dep::without_use(atom), &[cpv.as_str()])
-                .is_some_and(|m| !m.is_empty())
-        };
-        let named = || {
-            parse_dep_atom(atom, "mask_choice_parents")
-                .and_then(|a| a.slot)
-                .is_some_and(|slot| slot != sc.slot)
-        };
-        !sc.instances
-            .iter()
-            .any(|i| takes(&i.version, &sc.slot, &i.sub_slot))
-            && (named()
-                || installed
-                    .iter()
-                    .any(|r| r.slot != sc.slot && takes(&r.version, &r.slot, &r.sub_slot)))
-    };
-    let puller_parents = puller_parents.filter(|(_, atom)| !other_slot(atom));
-    for parent in puller_parents.chain(record_parents) {
-        if !all_parents.contains(&parent) {
-            all_parents.push(parent);
-        }
-    }
-    // The candidate string of one version: slot and sub-slot, so a built
-    // `:S/SS=` atom that misses the sub-slot counts against it.
-    let candidate_of = |ver: &str| -> String {
-        let sub = sc
-            .instances
-            .iter()
-            .find(|i| i.version == ver)
-            .map(|i| i.sub_slot.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                Some(slot_conflict_meta(gate, &sc.category, &sc.package, ver).0)
-                    .filter(|s| !s.is_empty())
-            });
-        match sub {
-            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-            Some(sub) => format!("{}/{}-{}:{}/{}", sc.category, sc.package, ver, sc.slot, sub),
-            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-            None => format!("{}/{}-{}:{}", sc.category, sc.package, ver, sc.slot),
-        }
-    };
-    let mut choices: Vec<MaskChoice> = versions
+    let sc = args.sc;
+    let all_parents = conflict_parents(&args);
+    let mut choices: Vec<MaskChoice> = conflict_versions(sc)
         .into_iter()
         .map(|ver| {
-            let candidate = candidate_of(&ver);
-            let parents: Vec<((String, String, String), String)> = all_parents
-                .iter()
-                .filter(|(_, atom)| {
-                    !portage_dep::match_from_list(atom, &[candidate.as_str()])
-                        .is_some_and(|m| !m.is_empty())
-                })
-                .cloned()
-                .collect();
-            // The skip block prints a recorded built `:S/SS=` atom ahead of the
-            // plain ones.
-            let (built, plain): (Vec<_>, Vec<_>) = parents.into_iter().partition(|(_, atom)| {
-                parse_dep_atom(atom, "mask_choice_parents").is_some_and(|a| is_built_slot_op(&a))
-            });
-            let parents: Vec<((String, String, String), String)> =
-                built.into_iter().chain(plain).collect();
-            // Missed-update siblings join the choice's mask group, each
-            // sharing at least one conflict atom with the target (else
-            // masking it is pointless). Skipped entirely when the target's
-            // own conflict set is empty. Highest version first.
-            let mut similar: Vec<SimilarMask> = Vec::new();
-            if !parents.is_empty() {
-                // Portage yields only ebuilds, so an installed instance's own
-                // ebuild is a sibling; the target's version is masked by its own
-                // entry already.
-                let party_versions: Vec<&str> = sc
-                    .instances
-                    .iter()
-                    .filter(|i| !i.installed)
-                    .map(|i| i.version.as_str())
-                    .chain(std::iter::once(ver.as_str()))
-                    .collect();
-                if let Ok(cands) = gate.repo_candidates(&sc.category, &sc.package) {
-                    let mut sibs: Vec<&Candidate> = Vec::new();
-                    for c in cands.iter() {
-                        if c.slot != sc.slot || party_versions.contains(&c.version.as_str()) {
-                            continue;
-                        }
-                        if params
-                            .runtime_pkg_mask
-                            .get(&(sc.category.clone(), sc.package.clone()))
-                            .is_some_and(|bucket| {
-                                bucket.iter().any(|m| {
-                                    m.neg
-                                        == format!("!={}/{}-{}", sc.category, sc.package, c.version)
-                                })
-                            })
-                        {
-                            continue;
-                        }
-                        if !is_visible(c, &sc.category, &sc.package, config) {
-                            continue;
-                        }
-                        let cand_str = c.match_str(&sc.category, &sc.package);
-                        if excluded
-                            .iter()
-                            .any(|ex| matches_cli_option_atom(ex, &cand_str))
-                        {
-                            continue;
-                        }
-                        sibs.push(c);
-                    }
-                    sibs.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
-                    for c in sibs {
-                        let sim_cpv = format!(
-                            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                            "{}/{}-{}:{}/{}",
-                            sc.category, sc.package, c.version, sc.slot, c.sub_slot
-                        );
-                        let subset: Vec<((String, String, String), String)> = parents
-                            .iter()
-                            .filter(|(_, atom)| {
-                                !portage_dep::match_from_list(atom, &[sim_cpv.as_str()])
-                                    .is_some_and(|m| !m.is_empty())
-                            })
-                            .cloned()
-                            .collect();
-                        if subset.is_empty() {
-                            continue;
-                        }
-                        similar.push(SimilarMask {
-                            target: (sc.category.clone(), sc.package.clone(), c.version.clone()),
-                            parents: subset,
-                            installed: false,
-                        });
-                    }
-                }
-                // Built packages for the slot are skipped by the default
-                // similar-available iteration only when they lack a visible
-                // ebuild or twin an installed instance; a slot conflict
-                // includes them in the same mask group.
-                // Portage: depgraph.py, _iter_similar_available (selectable_built)
-                if let Some(local) = local_binpkg
-                    && (usepkg || getbinpkg)
-                {
-                    let mut bins = list_binary_candidates(local, &sc.category, &sc.package);
-                    if getbinpkg {
-                        bins.extend(list_remote_binary_candidates(
-                            &config.binrepos,
-                            root,
-                            local,
-                            &sc.category,
-                            &sc.package,
-                        ));
-                    }
-                    let masked =
-                        params.masked_negatives_for(&(sc.category.clone(), sc.package.clone()));
-                    let mut seen: Vec<String> = similar
-                        .iter()
-                        .filter(|s| !s.installed)
-                        .map(|s| s.target.2.clone())
-                        .collect();
-                    seen.push(ver.clone());
-                    bins.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
-                    for c in bins {
-                        if c.slot != sc.slot
-                            || seen.contains(&c.version)
-                            || !is_visible(&c, &sc.category, &sc.package, config)
-                        {
-                            continue;
-                        }
-                        let cand_str = c.match_str(&sc.category, &sc.package);
-                        if excluded
-                            .iter()
-                            .any(|ex| matches_cli_option_atom(ex, &cand_str))
-                        {
-                            continue;
-                        }
-                        let plain = format!("!={}/{}-{}", sc.category, sc.package, c.version);
-                        if masked.iter().any(|neg| {
-                            *neg == plain || binary_mask_hides(neg, &sc.category, &sc.package, &c)
-                        }) {
-                            continue;
-                        }
-                        let subset: Vec<((String, String, String), String)> = parents
-                            .iter()
-                            .filter(|(_, atom)| {
-                                !portage_dep::match_from_list(atom, &[cand_str.as_str()])
-                                    .is_some_and(|m| !m.is_empty())
-                            })
-                            .cloned()
-                            .collect();
-                        if subset.is_empty() {
-                            continue;
-                        }
-                        seen.push(c.version.clone());
-                        similar.push(SimilarMask {
-                            target: (sc.category.clone(), sc.package.clone(), c.version.clone()),
-                            parents: subset,
-                            installed: false,
-                        });
-                    }
-                }
-                // The installed instance is selected once the other versions
-                // are masked; include it in the same group when the conflict
-                // atoms reject it as well so one mask step hides it too.
-                // Portage: depgraph.py, _slot_confict_backtrack
-                let masked =
-                    params.masked_negatives_for(&(sc.category.clone(), sc.package.clone()));
-                for (iver, islot, isub) in installed_candidates(root, &sc.category, &sc.package) {
-                    if islot != sc.slot {
-                        continue;
-                    }
-                    if sc.instances.iter().any(|i| i.installed && i.version == ver) && iver == ver {
-                        continue;
-                    }
-                    if installed_version_masked(&masked, &sc.category, &sc.package, &iver) {
-                        continue;
-                    }
-                    let inst_str = format!(
-                        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                        "{}/{}-{iver}:{islot}/{isub}",
-                        sc.category, sc.package
-                    );
-                    let subset: Vec<((String, String, String), String)> = parents
-                        .iter()
-                        .filter(|(_, atom)| {
-                            !portage_dep::match_from_list(atom, &[inst_str.as_str()])
-                                .is_some_and(|m| !m.is_empty())
-                        })
-                        .cloned()
-                        .collect();
-                    if subset.is_empty() {
-                        continue;
-                    }
-                    similar.push(SimilarMask {
-                        target: (sc.category.clone(), sc.package.clone(), iver),
-                        parents: subset,
-                        installed: true,
-                    });
-                }
-            }
+            let candidate = conflict_candidate(args.gate, sc, &ver);
+            let parents = built_atoms_first(rejecting(&all_parents, &candidate));
+            // A sibling must share an opposing atom with the target, or
+            // masking it is pointless.
+            let similar = if parents.is_empty() {
+                Vec::new()
+            } else {
+                similar_masks(&args, &ver, &parents)
+            };
             let installed = sc.instances.iter().any(|i| i.installed && i.version == ver);
             MaskChoice {
                 target: (sc.category.clone(), sc.package.clone(), ver),
@@ -402,6 +139,300 @@ pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) 
     // the walk into a long cascade and leaves a clear majority alone.
     choices.sort_by_key(|c| conflict_rank(&c.parents));
     choices
+}
+
+/// The versions a conflict can mask, highest first. The resolved version is
+/// one even when every parent atom matches it: masking it avoids a missed
+/// update.
+fn conflict_versions(sc: &SlotConflict) -> Vec<String> {
+    let mut versions: Vec<String> = sc.instances.iter().map(|i| i.version.clone()).collect();
+    versions.sort_by(|a, b| vercmp_ordering(a, b));
+    versions.reverse();
+    versions.dedup();
+    if !versions.contains(&sc.resolved_version) {
+        versions.push(sc.resolved_version.clone());
+    }
+    versions
+}
+
+/// Every parent of every slot node, without duplicates: the hard pullers, then
+/// the parents the record itself carries (an installed consumer's atoms).
+/// Argument parents count: a versioned argument atom opposes the versions it
+/// misses.
+fn conflict_parents(args: &SlotConflictMaskChoicesArgs<'_>) -> Vec<ConflictParent> {
+    let sc = args.sc;
+    let record_parents = sc
+        .instances
+        .iter()
+        .flat_map(|i| i.parents.iter())
+        .map(|p| (conflict_parent_key(&p.parent_cpv), p.atom.clone()));
+    let installed = installed_refs(args.root, &sc.category, &sc.package);
+    let puller_parents = args
+        .slot_pullers
+        .get(&(sc.category.clone(), sc.package.clone()))
+        .into_iter()
+        .flatten()
+        .map(|(pc, pp, pv, atom)| ((pc.clone(), pp.clone(), pv.clone()), atom.clone()))
+        .filter(|(_, atom)| !pulls_other_slot(sc, &installed, atom));
+    let mut all_parents: Vec<ConflictParent> = Vec::new();
+    for parent in puller_parents.chain(record_parents) {
+        if !all_parents.contains(&parent) {
+            all_parents.push(parent);
+        }
+    }
+    all_parents
+}
+
+/// Whether `atom` is a parent of another slot. The pullers are keyed by
+/// package, so one that accepts no instance here and names another slot, or
+/// takes an installed instance of one, belongs to that slot.
+fn pulls_other_slot(sc: &SlotConflict, installed: &[InstalledRef], atom: &str) -> bool {
+    let takes = |version: &str, slot: &str, sub: &str| {
+        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields
+        let cpv = format!("{}/{}-{version}:{slot}/{sub}", sc.category, sc.package);
+        portage_dep::match_from_list(portage_dep::without_use(atom), &[cpv.as_str()])
+            .is_some_and(|m| !m.is_empty())
+    };
+    let named = || {
+        parse_dep_atom(atom, "mask_choice_parents")
+            .and_then(|a| a.slot)
+            .is_some_and(|slot| slot != sc.slot)
+    };
+    !sc.instances
+        .iter()
+        .any(|i| takes(&i.version, &sc.slot, &i.sub_slot))
+        && (named()
+            || installed
+                .iter()
+                .any(|r| r.slot != sc.slot && takes(&r.version, &r.slot, &r.sub_slot)))
+}
+
+/// The candidate string of one version: slot and sub-slot, so a built `:S/SS=`
+/// atom that misses the sub-slot counts against it.
+fn conflict_candidate(gate: CategoryGate<'_>, sc: &SlotConflict, ver: &str) -> String {
+    let sub = sc
+        .instances
+        .iter()
+        .find(|i| i.version == ver)
+        .map(|i| i.sub_slot.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            Some(slot_conflict_meta(gate, &sc.category, &sc.package, ver).0)
+                .filter(|s| !s.is_empty())
+        });
+    match sub {
+        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+        Some(sub) => format!("{}/{}-{}:{}/{}", sc.category, sc.package, ver, sc.slot, sub),
+        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+        None => format!("{}/{}-{}:{}", sc.category, sc.package, ver, sc.slot),
+    }
+}
+
+/// The parents whose atom does not match `candidate`.
+fn rejecting(parents: &[ConflictParent], candidate: &str) -> Vec<ConflictParent> {
+    parents
+        .iter()
+        .filter(|(_, atom)| {
+            !portage_dep::match_from_list(atom, &[candidate]).is_some_and(|m| !m.is_empty())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Moves the built `:S/SS=` atoms ahead of the plain ones, the order the skip
+/// block prints them in.
+fn built_atoms_first(parents: Vec<ConflictParent>) -> Vec<ConflictParent> {
+    let (built, plain): (Vec<_>, Vec<_>) = parents.into_iter().partition(|(_, atom)| {
+        parse_dep_atom(atom, "mask_choice_parents").is_some_and(|a| is_built_slot_op(&a))
+    });
+    built.into_iter().chain(plain).collect()
+}
+
+/// The other instances of the slot that some of `parents` reject too, masked
+/// in the same step as `ver`: ebuilds, then binary packages, then installed
+/// ones, each highest version first.
+fn similar_masks(
+    args: &SlotConflictMaskChoicesArgs<'_>,
+    ver: &str,
+    parents: &[ConflictParent],
+) -> Vec<SimilarMask> {
+    let sc = args.sc;
+    let masked = args
+        .params
+        .masked_negatives_for(&(sc.category.clone(), sc.package.clone()));
+    let mut similar = Vec::new();
+    push_ebuild_siblings(args, ver, parents, &mut similar);
+    push_binary_siblings(args, ver, parents, &masked, &mut similar);
+    push_installed_siblings(args, ver, parents, &masked, &mut similar);
+    similar
+}
+
+/// `version` of the conflicted package as a sibling, when some of `parents`
+/// reject `candidate`.
+fn sibling_mask(
+    sc: &SlotConflict,
+    parents: &[ConflictParent],
+    version: String,
+    candidate: &str,
+    installed: bool,
+) -> Option<SimilarMask> {
+    let parents = rejecting(parents, candidate);
+    (!parents.is_empty()).then(|| SimilarMask {
+        target: (sc.category.clone(), sc.package.clone(), version),
+        parents,
+        installed,
+    })
+}
+
+/// Adds the visible ebuilds of the slot that are not a conflict party, not
+/// masked and not excluded. An installed instance's own ebuild is one: only
+/// `ver` and the other instances are left out.
+fn push_ebuild_siblings(
+    args: &SlotConflictMaskChoicesArgs<'_>,
+    ver: &str,
+    parents: &[ConflictParent],
+    similar: &mut Vec<SimilarMask>,
+) {
+    let sc = args.sc;
+    let party_versions: Vec<&str> = sc
+        .instances
+        .iter()
+        .filter(|i| !i.installed)
+        .map(|i| i.version.as_str())
+        .chain(std::iter::once(ver))
+        .collect();
+    let Ok(cands) = args.gate.repo_candidates(&sc.category, &sc.package) else {
+        return;
+    };
+    let bucket = args
+        .params
+        .runtime_pkg_mask
+        .get(&(sc.category.clone(), sc.package.clone()));
+    let mut sibs: Vec<&Candidate> = cands
+        .iter()
+        .filter(|c| {
+            if c.slot != sc.slot || party_versions.contains(&c.version.as_str()) {
+                return false;
+            }
+            let masked = bucket.is_some_and(|bucket| {
+                bucket
+                    .iter()
+                    .any(|m| m.neg == format!("!={}/{}-{}", sc.category, sc.package, c.version))
+            });
+            !masked
+                && is_visible(c, &sc.category, &sc.package, args.config)
+                && !is_excluded(args.excluded, &c.match_str(&sc.category, &sc.package))
+        })
+        .collect();
+    sibs.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
+    for c in sibs {
+        let candidate = format!(
+            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+            "{}/{}-{}:{}/{}",
+            sc.category, sc.package, c.version, sc.slot, c.sub_slot
+        );
+        similar.extend(sibling_mask(
+            sc,
+            parents,
+            c.version.clone(),
+            &candidate,
+            false,
+        ));
+    }
+}
+
+/// Whether an `--exclude` atom names `candidate`.
+fn is_excluded(excluded: &[String], candidate: &str) -> bool {
+    excluded
+        .iter()
+        .any(|ex| matches_cli_option_atom(ex, candidate))
+}
+
+/// Adds the local and remote binary packages of the slot, one per version.
+/// A slot conflict takes those with no visible ebuild too.
+// Portage: depgraph.py, _iter_similar_available (selectable_built)
+fn push_binary_siblings(
+    args: &SlotConflictMaskChoicesArgs<'_>,
+    ver: &str,
+    parents: &[ConflictParent],
+    masked: &[String],
+    similar: &mut Vec<SimilarMask>,
+) {
+    let sc = args.sc;
+    let Some(local) = args.local_binpkg else {
+        return;
+    };
+    if !(args.usepkg || args.getbinpkg) {
+        return;
+    }
+    let mut bins = list_binary_candidates(local, &sc.category, &sc.package);
+    if args.getbinpkg {
+        bins.extend(list_remote_binary_candidates(
+            &args.config.binrepos,
+            args.root,
+            local,
+            &sc.category,
+            &sc.package,
+        ));
+    }
+    let mut seen: Vec<String> = similar
+        .iter()
+        .filter(|s| !s.installed)
+        .map(|s| s.target.2.clone())
+        .collect();
+    seen.push(ver.to_string());
+    bins.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
+    for c in bins {
+        if c.slot != sc.slot
+            || seen.contains(&c.version)
+            || !is_visible(&c, &sc.category, &sc.package, args.config)
+        {
+            continue;
+        }
+        let candidate = c.match_str(&sc.category, &sc.package);
+        if is_excluded(args.excluded, &candidate) {
+            continue;
+        }
+        let plain = format!("!={}/{}-{}", sc.category, sc.package, c.version);
+        if masked
+            .iter()
+            .any(|neg| *neg == plain || binary_mask_hides(neg, &sc.category, &sc.package, &c))
+        {
+            continue;
+        }
+        if let Some(sibling) = sibling_mask(sc, parents, c.version.clone(), &candidate, false) {
+            seen.push(c.version.clone());
+            similar.push(sibling);
+        }
+    }
+}
+
+/// Adds the installed instances of the slot: one of them is selected once the
+/// other versions are masked, so one mask step hides it too.
+// Portage: depgraph.py, _slot_confict_backtrack
+fn push_installed_siblings(
+    args: &SlotConflictMaskChoicesArgs<'_>,
+    ver: &str,
+    parents: &[ConflictParent],
+    masked: &[String],
+    similar: &mut Vec<SimilarMask>,
+) {
+    let sc = args.sc;
+    let ver_is_installed = sc.instances.iter().any(|i| i.installed && i.version == ver);
+    for (iver, islot, isub) in installed_candidates(args.root, &sc.category, &sc.package) {
+        if islot != sc.slot
+            || (ver_is_installed && iver == ver)
+            || installed_version_masked(masked, &sc.category, &sc.package, &iver)
+        {
+            continue;
+        }
+        let candidate = format!(
+            // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+            "{}/{}-{iver}:{islot}/{isub}",
+            sc.category, sc.package
+        );
+        similar.extend(sibling_mask(sc, parents, iver, &candidate, true));
+    }
 }
 
 /// A choice's weight for the ascending ranking: 2 per opposing atom, 1 for a built
