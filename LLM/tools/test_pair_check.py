@@ -103,7 +103,7 @@ def test_758_a_slice_cut_from_the_integration_branch_is_green(tmp_path):
     por, pmt = make_integration_pair(tmp_path)
     commit(por, "docs/note.md", "docs only")
     commit(pmt, "fixtures/a", "fixture; portuale docs only")
-    rc, out = run(por, pmt, BASE="")
+    rc, out = run(por, pmt, BASE="", PAIR_INTEGRATION="opencode")
     assert rc == 0, out
     assert "anchor refs/heads/opencode" in out, out
 
@@ -134,7 +134,7 @@ def test_758_a_clone_with_only_the_remote_ref_still_resolves(tmp_path):
         git(repo, "update-ref", "refs/remotes/origin/opencode", tip)
         logdir = os.path.join(str(repo), ".git", "logs", "refs", "remotes", "origin")
         shutil.rmtree(logdir, ignore_errors=True)
-    rc, out = run(por, pmt, BASE="")
+    rc, out = run(por, pmt, BASE="", PAIR_INTEGRATION="opencode")
     assert rc == 0, out
     assert "anchor refs/remotes/origin/opencode" in out, out
 
@@ -232,7 +232,7 @@ def test_762_a_detached_head_takes_its_branch_from_name_rev(tmp_path):
     commit(por, "docs/note.md", "docs only")
     commit(pmt, "fixtures/a", "fixture; portuale docs only")
     git(por, "checkout", "-q", "--detach")
-    rc, out = run(por, pmt, BASE="")
+    rc, out = run(por, pmt, BASE="", PAIR_INTEGRATION="opencode")
     assert rc == 0 and "branch mismatch" not in out, out
 
 
