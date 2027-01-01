@@ -206,6 +206,20 @@ fn keywords(e: &Entry) -> Keywords {
     Keywords::parse(e.meta.get("KEYWORDS").map_or("", String::as_str))
 }
 
+/// The names in `IUSE`, without their defaults.
+fn flags(e: &Entry) -> impl Iterator<Item = &str> {
+    let iuse = e.meta.get("IUSE").map_or("", String::as_str);
+    iuse.split_whitespace()
+        .map(|f| f.trim_start_matches(['+', '-']))
+}
+
+/// Whether `theirs` has every USE flag of `ours`. A copy that adds one, such
+/// as a newer Python target, may be the only ebuild the user can configure.
+fn offers_flags(theirs: &Entry, ours: &Entry) -> bool {
+    let have: Vec<&str> = flags(theirs).collect();
+    flags(ours).all(|f| have.contains(&f))
+}
+
 /// Whether `atom` matches the ebuild `e`, slot included.
 fn atom_names(atom: &str, e: &Entry) -> bool {
     let candidate = format!("{}:{}", e.ebuild.cpv(), slot_of(&e.meta));
@@ -225,6 +239,7 @@ fn replacement<'a>(
             && (!by_slot || slot_of(&t.meta) == slot_of(&ours.meta))
             && portage_versions::vercmp(&t.ebuild.pv, &ours.ebuild.pv).is_some_and(|c| c >= 0)
             && covers(&keywords(t), &keywords(ours))
+            && offers_flags(t, ours)
             && !masked.iter().any(|atom| atom_names(atom, t))
     })
 }

@@ -127,6 +127,24 @@ fn a_live_ebuild_is_never_overtaken_nor_overtakes() {
 }
 
 #[test]
+fn the_primary_ebuild_must_offer_every_use_flag() {
+    let f = fx("op-iuse");
+    let with = |iuse| [("SLOT", "0"), ("KEYWORDS", "amd64"), ("IUSE", iuse)];
+    let old = "python_targets_python3_13";
+    let new = "python_targets_python3_13 python_targets_python3_14";
+    add(&f.ovl, "cat", "lost", "1", &with(new));
+    add(&f.main, "cat", "lost", "1", &with(old));
+    add(&f.ovl, "cat", "same", "1", &with("+test"));
+    add(&f.main, "cat", "same", "1", &with("doc test"));
+    let out = prune(&f, &[]);
+    assert!(
+        out.contains("keep cat/lost: nothing in gentoo replaces 1"),
+        "{out}"
+    );
+    assert!(out.contains("remove cat/same: "), "{out}");
+}
+
+#[test]
 fn a_masked_primary_version_does_not_count() {
     let f = fx("op-mask");
     add(&f.ovl, "cat", "p", "1", &kw("amd64"));

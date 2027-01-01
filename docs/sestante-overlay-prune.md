@@ -30,6 +30,8 @@ It goes when every ebuild of it has a replacement in the primary repository:
 
 - with the same or a higher version, revision included;
 - keyworded at least as well on every architecture the overlay ebuild has;
+- with every USE flag (`IUSE`) of the overlay ebuild, so a copy that adds,
+  say, a newer Python target stays;
 - not live, and not masked in the primary's `profiles/package.mask`.
 
 It stays when any of these holds:
