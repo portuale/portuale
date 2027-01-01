@@ -21,6 +21,16 @@ depcachedir rung (`depcache_aux_metadata`) is not read.
 A version masked in the primary's `profiles/package.mask` does not count: it
 may be waiting for removal. Profile and user masks are not read.
 
+## fn offers_flags
+
+fs-test run `/Portuale/2027-01-01T02:00:04-00:00/seed-desk`:
+`dev-vcs/python-gitlab-5.6.0` was installed from the overlay with
+`python_targets_python3_14`; the plan saw only the main ebuild of the same
+version (3_12/3_13) and `@world` failed on `REQUIRED_USE`. Version and
+`KEYWORDS` alone call such a copy overtaken. That `overlay-prune` removed the
+overlay ebuild on that host is inferred, not confirmed. A flag the primary
+dropped also keeps the package: keeping too much is undone by hand.
+
 ## fn hold_needed
 
 Dependency words are read flat, conditionals and `||` arms included, and USE
