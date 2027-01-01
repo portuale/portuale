@@ -105,9 +105,9 @@ def check(registry, backlog, proof):
         if num not in status:
             problems.append(f"{registry}:{lineno}: CUT-{n} points at backlog #{num}, "
                             "which is not in backlog-tasks*.md")
-        elif kind == "open" and status[num] == "DONE":
+        elif kind == "open" and status[num] in ("DONE", "FIXED"):
             problems.append(f"{registry}:{lineno}: CUT-{n} is open but backlog #{num} "
-                            "is DONE (if the follow-up shipped, write → closed #"
+                            f"is {status[num]} (if the follow-up shipped, write → closed #"
                             f"{num})")
 
     with open(proof) as f:

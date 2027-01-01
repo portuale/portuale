@@ -8,8 +8,8 @@ Inputs: backlog files (default glob LLM/backlog-tasks*.md) and plan files
 LLM/[0-9]*.opus.md named `<tier>.<item>-<slug>.opus.md`.
 
 Rules (a violation prints as `file:line: (x) #N message`):
-  (a) plan `done` => its entry is DONE/CLOSED/WITHDRAWN; plan `proposed` /
-      `in progress` => the entry is not DONE unless the Status paragraph names
+  (a) plan `done` => its entry is DONE/FIXED/CLOSED/WITHDRAWN; plan
+      `proposed` / `in progress` => the entry is not DONE/FIXED unless the Status paragraph names
       the open residues; a plan whose number has no entry is a violation; an
       UNKNOWN entry status (no leading status word) is a violation.
   (b) a number defined twice, within or across the backlog files.
@@ -36,14 +36,14 @@ LLM = os.path.join(ROOT, "LLM")
 
 FIRST_ENFORCED = 493
 
-ITEM = re.compile(r"^(\d+)\. \*\*(DONE|OPEN|PARTIAL|WITHDRAWN|CLOSED|SPLIT)?")
+ITEM = re.compile(r"^(\d+)\. \*\*(DONE|FIXED|OPEN|PARTIAL|DECIDED|WITHDRAWN|WONTFIX|CANTFIX|CLOSED|SPLIT)?")
 MALFORMED = re.compile(r"^(\d+)\. \d+\.")
 TIER = re.compile(r"^## Tier (\d+)")
 PLAN_NAME = re.compile(r"^(\d+)\.(\d+)-")
 PLAN_STATUS = re.compile(r"^Status:\s*(?:\*\*)?(done|proposed|in progress)", re.I)
 ORACLE = re.compile(r"\b(?:Oracle|Premise):")
 PREMISE_NA = re.compile(r"Premise:\s*n/a(?!\s*[—–-]+\s*\S)")
-DONE_PLAN_OK = {"DONE", "CLOSED", "WITHDRAWN"}
+DONE_PLAN_OK = {"DONE", "FIXED", "CLOSED", "WITHDRAWN"}
 
 # (rule, number) -> one-line reason. Shrink only; see the module docstring.
 ALLOW = {
@@ -149,8 +149,8 @@ def check(backlogs, plans, allow=None):
         elif word == "done" and e["status"] not in DONE_PLAN_OK:
             found.append(("a", n, loc, f"plan is done but entry is {e['status']} "
                           f"({e['file']}:{e['line']})"))
-        elif word != "done" and e["status"] == "DONE" and "residue" not in para.lower():
-            found.append(("a", n, loc, f"plan is {word} but entry is DONE "
+        elif word != "done" and e["status"] in ("DONE", "FIXED") and "residue" not in para.lower():
+            found.append(("a", n, loc, f"plan is {word} but entry is {e['status']} "
                           f"({e['file']}:{e['line']}) and the header names no residues"))
         if e["tier"] is not None and e["tier"] != tier:
             found.append(("d", n, loc, f"plan tier prefix {tier:02d} but entry sits "

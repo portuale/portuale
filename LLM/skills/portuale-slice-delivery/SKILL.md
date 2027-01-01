@@ -124,7 +124,8 @@ bed run is active. Two extra rules:
 
 ## Closing an item without fixing it
 
-The owner uses these words; each has one meaning in `LLM/backlog-tasks.md`:
+The owner uses these words; each has one meaning in `LLM/backlog-tasks.md`
+(**FIXED** counts as DONE; **DECIDED**: the owner kept a behaviour, no code):
 
 - **WITHDRAWN** — the premise was wrong or the work was removed: a Portage
   difference that was not a portuale problem, a capture made under different
@@ -139,7 +140,7 @@ The owner uses these words; each has one meaning in `LLM/backlog-tasks.md`:
   evidence.
 
 Mark the entry `**<STATUS> <date> (owner decision; was: OPEN …)**`. A plan file
-needs `Status: done` only for DONE, CLOSED or WITHDRAWN (the checker enforces it).
+needs `Status: done` only for DONE, FIXED, CLOSED or WITHDRAWN (the checker enforces it).
 A residue of a closed item still gets its own number. A test written for the item
 that was closed WONTFIX is deleted with it, unless the owner says to keep it.
 
