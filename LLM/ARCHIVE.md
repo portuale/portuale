@@ -49,6 +49,12 @@ All 11 938 archived paths are listed, one per line, in the manifest that
 produced the archive (`work/manifest.tsv`, column `destination`). Every file in
 `LLM/` has exactly one row there: `keep`, `keep+index`, or `archive:<skill>`.
 
+## Documents deleted without an archive
+
+Plans, runbooks and `history/` files removed in `af7b66d2e` are in git only
+(`git show af7b66d2e^:docs/history/<file>`). The link checker accepts the paths
+listed in `LLM/removed-docs.tsv`.
+
 ## Second archive: plans, reviews, evidence (2026-11-08)
 
 A second, smaller archive took what the first left: 364 files, 3.8 MB, in

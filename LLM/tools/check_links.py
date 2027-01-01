@@ -3,7 +3,10 @@
 
 Usage: check_links.py PATH... (files or directories; directories are walked
 for *.md). URLs, mailto: and pure #anchors are ignored; a trailing #anchor
-is stripped. A target listed in LLM/ARCHIVE.manifest.tsv counts as present. Exit status 1 when a link is broken.
+is stripped. A target listed in LLM/ARCHIVE.manifest.tsv (moved out of the
+tree) or LLM/removed-docs.tsv (deleted, still in git) counts as present. Text
+in a code span and rustdoc paths (`a::b`) are not links. Exit status 1 when a
+link is broken.
 """
 
 import re
@@ -12,6 +15,8 @@ from pathlib import Path
 
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SKIP = ("http://", "https://", "mailto:", "#")
+CODE_SPAN = re.compile(r"`[^`]*`")
+LISTS = ("ARCHIVE.manifest.tsv", "removed-docs.tsv")
 
 
 def markdown_files(paths):
@@ -23,11 +28,13 @@ def markdown_files(paths):
 
 
 def archived_paths(root):
-    """Repo-relative paths listed in LLM/ARCHIVE.manifest.tsv (moved out of the tree)."""
-    m = root / "LLM" / "ARCHIVE.manifest.tsv"
-    if not m.exists():
-        return set()
-    return {line.split("\t", 1)[0] for line in m.read_text().splitlines()[1:]}
+    """Repo-relative paths that left the tree on purpose (the `LISTS` files)."""
+    paths = set()
+    for name in LISTS:
+        m = root / "LLM" / name
+        if m.exists():
+            paths |= {line.split("\t", 1)[0] for line in m.read_text().splitlines()[1:]}
+    return paths
 
 
 def broken_links(md, archived=frozenset(), root=Path(".")):
@@ -38,8 +45,8 @@ def broken_links(md, archived=frozenset(), root=Path(".")):
             continue
         if in_fence:
             continue
-        for target in LINK.findall(line):
-            if target.startswith(SKIP):
+        for target in LINK.findall(CODE_SPAN.sub("", line)):
+            if target.startswith(SKIP) or "::" in target:
                 continue
             path = target.split("#", 1)[0]
             if not path or (md.parent / path).exists():
