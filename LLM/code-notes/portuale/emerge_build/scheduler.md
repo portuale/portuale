@@ -27,6 +27,9 @@ The parallel build scheduler (`--jobs`): concurrent `install` builds, serialized
 - Ports Portage's `Scheduler._calc_resume_list` after a failed build under `--keep-going`. A dependent is skipped only when `met_by_installed_copy` finds no installed copy that meets the atom the dependent records on the failed cp (version, slot and sub-slot, USE deps with the implicit IUSE, repository); the old #986 rule compared the version only. See `failure.md`. A dependent with no recorded edge on the failed cp counts as unmet.
 - It takes `SchedulerSkipDependentsArgs` (index, entries, cp map, the `FailReport`, the skip set and the skipped names) because the report carries the target root and the profile's implicit IUSE, so this call site and `run_merge_loop` ask the same matcher with the same inputs.
 
+## fn dropped_rows
+- Field case `/Portuale/2026-12-30T18:00:04-00:00/seed-lxc-mysql`: `glib` failed; it has `PDEPEND` on `shared-mime-info`, which depends on `glib`, so `scheduler_skip_dependents` put `glib` back in `skip`. The log said `glib dropped because it requires shared-mime-info`, listed it twice in the failed summary and counted 8 packages for 7. Rows in `gone` are left out. The serial loop (`replan_after_failures`) never had the defect.
+
 ## fn run_build_scheduler, fn system_loadavg_1min
 - Ports Portage's `_emerge/Scheduler.py` core. Portage merges one package at a time to avoid `collision-protect` / `CONTENTS` races. Bare `--jobs`/`-j` maps to `usize::MAX` (Portage's `max_jobs is True`).
 - The load gate is shared with `regen.rs`'s `--jobs` dispatch (Portage's `PollScheduler._can_add_job` gates `MetadataRegen` the same way). A non-Linux host or sandboxed `/proc` yields `0.0`.

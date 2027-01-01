@@ -39,3 +39,21 @@ logic changed. Same atom list as above (sys-libs/glibc and app-shells/bash).
   sides, 0 hard findings, 0 failures in the installed state.
 
 The re-merge and the sqlite and redb runs were skipped by the owner's choice.
+
+## A failed package is not also reported as dropped (2027-01-01)
+
+The change touches `emerge_build/scheduler.rs`, only the list of dropped
+dependents in the summary of a failed run. No merge, unmerge or VDB write logic
+changed. The same tree also carries the merge-order fix for USE dependencies on
+installed packages. Same atom list as above (sys-libs/glibc and
+app-shells/bash), portuale `349bcc931-dirty`.
+
+- files: `l1-20261231T225518Z`, re-merge `l1-20261231T232847Z`.
+- sqlite: `l1-20261231T233040Z`, re-merge `l1-20270101T000517Z`.
+- redb: `l1-20270101T000849Z`, re-merge `l1-20270101T005713Z`.
+
+All six: rc 0, merged_count 2 on both sides, 0 hard findings, 0 unexplained,
+0 failures in the installed state.
+
+L0 for the merge-order fix: `l0-20270101T005908Z`, 120 probes, 0 unexplained,
+0 portuale violations; the same findings as `l0-20261231T125744Z`.

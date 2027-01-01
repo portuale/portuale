@@ -1363,6 +1363,49 @@ fn run_build_scheduler_keep_going_builds_dependents_the_installed_copy_serves() 
 }
 
 #[test]
+fn a_failed_row_in_a_dependency_cycle_is_not_also_dropped() {
+    // `lib` has PDEPEND on `mime`, and `mime` depends on `lib`. When `lib`
+    // fails, the walk goes through `mime` back to `lib`: only `mime` is
+    // dropped, `lib` is already reported as failed.
+    let new = || PretendOutcome::New {
+        version: "1".into(),
+    };
+    let mut lib = source_entry("lib", new());
+    lib.required_by = vec![("dev-libs".into(), "mime".into())];
+    let mut mime = source_entry("mime", new());
+    mime.required_by = vec![("dev-libs".into(), "lib".into())];
+    let entries = vec![lib, mime];
+    let cp_to_idx = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| ((e.category.clone(), e.package.clone()), i))
+        .collect();
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+        implicit_iuse: Default::default(),
+    };
+    let mut skip = std::collections::HashSet::new();
+    scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+        idx: 0,
+        entries: &entries,
+        cp_to_idx: &cp_to_idx,
+        report: &report,
+        skip: &mut skip,
+        skipped: &mut Vec::new(),
+    });
+    let gone = std::collections::HashSet::from([0]);
+    assert_eq!(dropped_rows(&skip, &Default::default(), &gone), vec![1]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn run_merge_loop_keep_going_restarts_the_progress_counter() {
     // bad <- top; `good` is independent. After `bad` fails and `top` is dropped,
     // `good` is the only package left: Portage prints `(1 of 1)`, not `(2 of 3)`.

@@ -2277,6 +2277,23 @@ fn stuck_entries(ctx: &SchedulerContext<'_, '_>, state: &SchedulerState) -> Vec<
         .collect()
 }
 
+/// The rows to announce as dropped, in plan order.
+pub(crate) fn dropped_rows(
+    skip: &HashSet<usize>,
+    merged: &HashSet<usize>,
+    gone: &HashSet<usize>,
+) -> Vec<usize> {
+    // A failed row is skipped too when the dependency walk cycles back to it
+    // (PDEPEND); it is already reported as failed.
+    let mut dropped: Vec<usize> = skip
+        .iter()
+        .copied()
+        .filter(|i| !merged.contains(i) && !gone.contains(i))
+        .collect();
+    dropped.sort_unstable();
+    dropped
+}
+
 /// Drops skipped dependents after a failure with or without a notice.
 fn report_dropped_dependents(ctx: &SchedulerContext<'_, '_>, state: &mut SchedulerState) {
     if !ctx.keep_going || state.skip.is_empty() {
@@ -2285,14 +2302,7 @@ fn report_dropped_dependents(ctx: &SchedulerContext<'_, '_>, state: &mut Schedul
     if !state.resumed {
         state.ledger.resuming(ctx.report.quiet);
     }
-    let mut dropped: Vec<usize> = state
-        .skip
-        .iter()
-        .copied()
-        .filter(|i| !state.merged.contains(i))
-        .collect();
-    dropped.sort_unstable();
-    for i in dropped {
+    for i in dropped_rows(&state.skip, &state.merged, &state.gone) {
         let cp_gone = |cp: &(String, String)| {
             ctx.entries.iter().enumerate().any(|(j, e)| {
                 (e.category == cp.0 && e.package == cp.1)
