@@ -217,7 +217,8 @@ pub struct Config {
     /// levels only. Part of every `@world` expansion.
     pub profile_packages: Vec<String>,
     /// `package.provided` CPVs: a matching dependency atom counts as
-    /// satisfied. Malformed lines never match; no EAPI 7+ gate.
+    /// satisfied. Malformed lines never match. Profile nodes of EAPI 7 or
+    /// later contribute none.
     pub package_provided: Vec<String>,
     /// Flags forced on by `use.force`. Not folded into `use_flags`:
     /// applied last, after `package.use` (also feeds `--newuse`).

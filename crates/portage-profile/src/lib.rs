@@ -31,7 +31,8 @@
 //   `USE_ORDER` positions; repo `make.defaults` USE leads the `repo`
 //   layer; only user-level lines get the `USE_EXPAND`-prefix shorthand.
 // - `packages` (`@system`), `@profile` (`profile-set` levels, always
-//   including the user node), and `package.provided` files are read;
+//   including the user node), and `package.provided` files are read
+//   (not from a node of EAPI 7 or later);
 //   `@system` also stacks the user profile's `packages` (node EAPI,
 //   no wildcards).
 // - `use.mask`/`use.force` (+`.stable.` variants) and `package.use.mask`/

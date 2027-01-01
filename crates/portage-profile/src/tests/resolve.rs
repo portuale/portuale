@@ -1337,6 +1337,52 @@ fn package_provided_stacks_the_profile_chain_plus_the_user_file_with_atom_remova
 }
 
 #[test]
+fn package_provided_is_ignored_in_a_profile_node_of_eapi_7_or_later() {
+    // The EAPI 6 base counts. The EAPI 7 leaf and the EAPI 8 user node do
+    // not, not even their `-atom` removals, and each one warns.
+    let root = TempDir::new("portage-profile-test-provided-eapi");
+    let repo = root.join("repo");
+    let base = repo.join("profiles/base");
+    let leaf = root.join("leaf-profile");
+    let user = root.join("etc/portage/profile");
+    for (dir, eapi, provided) in [
+        (&base, "6", "dev-libs/a-1.0\n"),
+        (&leaf, "7", "-dev-libs/a-1.0\ndev-libs/b-1.0\n"),
+        (&user, "8", "dev-libs/c-1.0\n"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("eapi"), format!("{eapi}\n")).unwrap();
+        fs::write(dir.join("package.provided"), provided).unwrap();
+    }
+    fs::write(leaf.join("parent"), "../repo/profiles/base\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&leaf, root.join("etc/portage/make.profile")).unwrap();
+
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+    assert_eq!(config.package_provided, vec!["dev-libs/a-1.0".to_string()]);
+    for (eapi, dir) in [("7", "/leaf-profile"), ("8", "/etc/portage/profile")] {
+        let head = format!("!!! package.provided not allowed in EAPI {eapi}: ");
+        assert!(
+            config
+                .config_warnings
+                .iter()
+                .any(|w| w.starts_with(&head) && w.ends_with(dir)),
+            "EAPI {eapi}: {:?}",
+            config.config_warnings
+        );
+    }
+}
+
+#[test]
 fn use_mask_and_use_force_stack_across_levels_but_stay_out_of_use_flags() {
     // Mask wins when a flag is both forced AND masked (Portage's
     // update-then-difference_update order). Force/mask stack across levels

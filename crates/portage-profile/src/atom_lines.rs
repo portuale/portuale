@@ -23,12 +23,14 @@ pub(crate) const WARN_RANK_USE: u8 = 2;
 pub(crate) const WARN_RANK_LICENSE: u8 = 3;
 pub(crate) const WARN_RANK_KEYWORDS: u8 = 4;
 pub(crate) const WARN_RANK_MASK: u8 = 5;
+/// A `package.provided` the node's EAPI forbids.
+pub(crate) const WARN_RANK_PROVIDED: u8 = 6;
 /// `virtuals` files read through the profile chain: Portage's
 /// `VirtualsManager` warns after the `package.mask` reads of the same run.
-pub(crate) const WARN_RANK_VIRTUALS_PROFILE: u8 = 6;
+pub(crate) const WARN_RANK_VIRTUALS_PROFILE: u8 = 7;
 /// Portage's `Settings.validate()` warnings (`INVALID ACCEPT_KEYWORDS`,
 /// `BINPKG_*`, the broken-profile notice): after config-load warnings.
-pub(crate) const WARN_RANK_VALIDATE: u8 = 7;
+pub(crate) const WARN_RANK_VALIDATE: u8 = 8;
 
 /// One collected config-load warning plus its file-kind rank.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 //! The profile's `packages` (system and @profile sets) and `package.provided`.
 
 use crate::resolve::*;
+use portage_dep::eapi::eapi_attrs;
 
 /// The profile's `packages` (system and @profile sets) and `package.provided`.
 pub(crate) struct FoldPackageSetsArgs<'a> {
@@ -99,15 +100,52 @@ pub(crate) fn fold_package_sets(args: FoldPackageSetsArgs<'_>) -> Result<(), Err
         .filter(|line| !line.starts_with('*'))
         .collect();
 
-    // package.provided: every level's file plus the user-level one, same
-    // `-atom` stacking. Portage: config.py package.provided
+    // package.provided: every level's file plus the user node's, same
+    // `-atom` stacking, minus the nodes whose EAPI forbids the file.
+    // Portage: config.py package.provided
     let mut pprovided_sources: Vec<Vec<String>> = Vec::new();
     for level in chain {
-        pprovided_sources.push(read_config_lines(&level.join("package.provided"))?);
+        let rules = rules_for_node(level, all_repos, &repo_rules)?;
+        pprovided_sources.push(read_package_provided(
+            level,
+            rules.eapi.as_deref(),
+            warnings,
+        )?);
     }
-    pprovided_sources.push(read_config_lines(
-        &config_root.join("etc/portage/profile/package.provided"),
-    )?);
+    match user_node {
+        Some(user) => pprovided_sources.push(read_package_provided(
+            &user.path,
+            user.eapi.as_deref(),
+            warnings,
+        )?),
+        // No user node (an empty chain): nothing declares an EAPI.
+        None => pprovided_sources.push(read_config_lines(
+            &config_root.join("etc/portage/profile/package.provided"),
+        )?),
+    }
     config.package_provided = stack_mask_lines(&pprovided_sources);
     Ok(())
+}
+
+/// One profile node's `package.provided` lines; empty, with a warning, when
+/// the node has the file but its EAPI does not allow it.
+fn read_package_provided(
+    node: &Path,
+    eapi: Option<&str>,
+    warnings: &mut Vec<ProfileWarning>,
+) -> Result<Vec<String>, Error> {
+    let path = node.join("package.provided");
+    let allowed = eapi_attrs(eapi).map_or(true, |attrs| attrs.allows_package_provided);
+    if allowed || !path.exists() {
+        return read_config_lines(&path);
+    }
+    warnings.push(ProfileWarning {
+        rank: WARN_RANK_PROVIDED,
+        text: format!(
+            "!!! package.provided not allowed in EAPI {}: {}",
+            eapi.unwrap_or_default(),
+            node.display()
+        ),
+    });
+    Ok(Vec::new())
 }
