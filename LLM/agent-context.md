@@ -410,11 +410,15 @@ fail cleanly, it kills live processes. The bed cell is pmtest's
 re-merge the already-installed pair over their own running container):
 
 ```sh
-# from ../pmtest; the first run builds glibc+bash into the shared pkgcache
-differential-test-bed/run/l1-merge-from-binpkg.sh differential-test-bed/atomlists/l1-merge-gate.txt
+# from ../pmtest; reuses glibc+bash from the shared pkgcache
+L1_SKIP_BUILD=1 differential-test-bed/run/l1-merge-from-binpkg.sh differential-test-bed/atomlists/l1-merge-gate.txt
 L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 \
   differential-test-bed/run/l1-merge-from-binpkg.sh differential-test-bed/atomlists/l1-merge-gate.txt
 ```
+
+The pair is built by Portage and reused (owner, 2027-01-02): drop
+`L1_SKIP_BUILD` only when the pkgcache lacks it, after a Gentoo repo, Portage
+or bed image update, or when the owner asks for a full rebuild.
 
 Both runs also check the installed state after the merge against charter
 properties 1 and 4 (`health_checker.py --installed`, before and after, backlog

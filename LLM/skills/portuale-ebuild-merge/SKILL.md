@@ -5,8 +5,7 @@ description: Use when changing how portuale executes ebuild phases or puts files
 
 # Ebuild execution and the merge path
 
-This is the part of portuale where a mistake is not a wrong message but a
-broken machine. Where the notes below say "Portage does X", it is the
+A mistake here breaks the machine. Where the notes below say "Portage does X", it is the
 compatibility constraint of sharing one VDB and one set of installed files with
 Portage, or a safety rule, not parity for its own sake (charter property 4:
 removal and replacement must not break running programs). Two packages — `sys-libs/glibc` and `app-shells/bash` — have
@@ -19,23 +18,24 @@ Any change touching the merge or unmerge path is not done until a **successful
 test merge of `sys-libs/glibc` and `app-shells/bash`** passes, after *every*
 slice that touches that path. The merge path is
 `crates/portuale/src/ebuild_merge/`, `emerge_build/`, `emerge_getbinpkg.rs` and
-`ebuild_unmerge.rs` (the list lives in `LLM/tools/pair_check.sh`, which fails a
-commit that touches it without `LLM/evidence/merge-gate-<branch>.md`). The
-authoritative text is `LLM/agent-context.md`, "Merge-path safety gate"; the
-commands, run from `../pmtest`, are:
+`ebuild_unmerge.rs` (`LLM/tools/pair_check.sh` requires
+`LLM/evidence/merge-gate-<branch>.md`; authority: `LLM/agent-context.md`,
+"Merge-path safety gate"). From `../pmtest`:
 
 ```
-differential-test-bed/run/l1-merge-from-binpkg.sh \
-    differential-test-bed/atomlists/l1-merge-gate.txt      # first run builds the pair
+L1_SKIP_BUILD=1 differential-test-bed/run/l1-merge-from-binpkg.sh \
+    differential-test-bed/atomlists/l1-merge-gate.txt      # merge the cached pair
 L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 \
     differential-test-bed/run/l1-merge-from-binpkg.sh \
     differential-test-bed/atomlists/l1-merge-gate.txt      # re-merge over the running pair
 ```
 
 Both the sqlite and the redb VDB backends must merge them with identical
-counters (a passing run reports `merged 2/2, 0 hard / 0 unexplained`). The
-script's default is `L1_PORTUALE_VDB=files`: run it again with
-`L1_PORTUALE_VDB=sqlite` and `L1_PORTUALE_VDB=redb` to cover both.
+counters (pass: `merged 2/2, 0 hard / 0 unexplained`). The default is
+`L1_PORTUALE_VDB=files`: run again with `sqlite` and `redb`.
+
+Drop `L1_SKIP_BUILD` only if `logs/_l1-pkgcache` lacks the pair, the Gentoo
+repo, Portage or bed image changed, or the owner asks (`L1_REBUILD=1` wipes it).
 
 ## The VDB is a database with a write order
 
