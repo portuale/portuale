@@ -1711,3 +1711,5 @@ The held-package work now covers both solvers: pubgrub honours --changed-deps, -
 
 A command that unmerges more than it must is worse than no command (2026-12-31, #1523 to #1525). The default solver proposed four packages where one holds the update, one of them the package the user wanted updated. The commands now name only the consumers with no route, by the same rule the co-upgrade uses, and a hold told by the conflict warning alone carries one too. The warning itself still lists every consumer. Plans are unchanged; contract tests run both solvers.
 
+
+**#1530 (2027-01-02).** `test_1530_build_directory_lock.py`: a merge, serial or with two jobs, waits for a held build directory, keeps the files in it and then installs. The glibc and bash test merge and L0 passed. It does not show that a portuale and a Portage run exclude each other (#1531).

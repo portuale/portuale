@@ -57,3 +57,21 @@ All six: rc 0, merged_count 2 on both sides, 0 hard findings, 0 unexplained,
 
 L0 for the merge-order fix: `l0-20270101T005908Z`, 120 probes, 0 unexplained,
 0 portuale violations; the same findings as `l0-20261231T125744Z`.
+
+## Merge-path gate, main, 2027-01-02
+
+Change: build directory lock (backlog 1530), portuale `67002ac55`.
+
+L1, `differential-test-bed/atomlists/l1-merge-gate.txt` (`sys-libs/glibc`,
+`app-shells/bash`), install and then reinstall over the installed pair:
+
+| portuale VDB | install | reinstall |
+|---|---|---|
+| files | `l1-20270101T235646Z` | `l1-20270102T003202Z` |
+| sqlite | `l1-20270102T003357Z` | `l1-20270102T003552Z` |
+| redb | `l1-20270102T003748Z` | `l1-20270102T003943Z` |
+
+Every cell: sys-libs/glibc and app-shells/bash merged (2/2), 0 hard findings,
+0 unexplained. L0 `l0-20270102T004139Z`: 120 probes, 0 unexplained.
+
+Not run: L3 (source build of the pair by portuale).
