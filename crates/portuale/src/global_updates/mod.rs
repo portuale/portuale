@@ -454,9 +454,7 @@ pub(crate) fn run_global_updates(args: RunGlobalUpdatesArgs<'_>) -> Result<bool,
 /// `ensure_dirs` in the lock itself); an un-writable one refuses the
 /// whole run, like `PermissionDenied` from `vardb.lock()`.
 // Portage: lib/portage/_global_updates.py, _global_updates
-fn lock_vdb_for_updates(
-    root: &Path,
-) -> Result<Option<crate::portage_lock::PortageLockfile>, String> {
+fn lock_vdb_for_updates(root: &Path) -> Result<Option<portage_vdb::VdbLock>, String> {
     let db = portage_vdb::for_root(root);
     let Some(vdb) = db.vdb_dir() else {
         return Ok(None);
@@ -467,12 +465,12 @@ fn lock_vdb_for_updates(
         }
         return Err(format!("{}: {e}", vdb.display()));
     }
-    match crate::portage_lock::PortageLockfile::acquire_new_lockfile(&vdb) {
+    match portage_vdb::VdbLock::acquire(&vdb) {
         Ok(guard) => Ok(Some(guard)),
         // The lock sibling lives in the vdb's parent, so that
         // directory's writability is the `PermissionDenied` probe.
         Err(_) if vdb.parent().is_some_and(|p| !writable_or_ancestor(p)) => Ok(None),
-        Err(e) => Err(e),
+        Err(e) => Err(e.to_string()),
     }
 }
 

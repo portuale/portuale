@@ -185,6 +185,23 @@ fn dispatch(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result
     }
 }
 
+/// The VDB lock of a `files:` target, which a merge may be writing. A
+/// database serializes its writers in its own transactions.
+fn lock_files(spec: &Spec) -> Result<Option<portage_vdb::VdbLock>, String> {
+    if spec.kind != BackendKind::Files {
+        return Ok(None);
+    }
+    let bare = FilesDb::from_cli_path(&spec.path).is_some_and(|db| db.root().is_none());
+    let vdb = if bare {
+        spec.path.clone()
+    } else {
+        portage_vdb::vdb_dir_path(&spec.path)
+    };
+    portage_vdb::VdbLock::acquire(&vdb)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 struct Spec {
     kind: BackendKind,
     path: PathBuf,
@@ -296,6 +313,7 @@ fn convert(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<
     let to = to.ok_or("convert: --to KIND:PATH is required")?;
     let src = open(&from, false)?;
     let dst = open(&to, true)?;
+    let _locks = (lock_files(&from)?, lock_files(&to)?);
     let rep = portage_vdb::copy_all(&*src, &*dst, force).map_err(|e| e.to_string())?;
     let _ = writeln!(
         out,
@@ -593,6 +611,7 @@ fn sweep(args: &[String], out: &mut dyn Write) -> Result<u8, String> {
     }
     let spec = one_spec("sweep", specs)?;
     let db = open_existing(&spec, true)?;
+    let _vdb = lock_files(&spec)?;
     let pending = db.pending_entries().map_err(|e| e.to_string())?;
     if all {
         remove = pending.clone();
@@ -703,6 +722,7 @@ fn import_stores_cmd(args: &[String], out: &mut dyn Write) -> Result<u8, String>
         return Err("import-stores: the destination must be a sqlite or redb database".into());
     }
     let db = open_existing(&to, true)?;
+    let _vdb = lock_files(&from)?;
     let rep = import_stores(&from.path, &*db).map_err(|e| e.to_string())?;
     let _ = writeln!(out, "imported {rep}");
     Ok(0)

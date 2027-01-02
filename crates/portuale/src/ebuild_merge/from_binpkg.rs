@@ -251,6 +251,9 @@ pub fn merge_binpkg(
         return Err(message);
     }
 
+    // Held from the collision check until the replaced instance is gone.
+    let _vdb = portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(root))
+        .map_err(|e| e.to_string())?;
     // The collision check runs before `pkg_preinst` and the file copy,
     // shared with `merge_after_install`. A binpkg carries no ebuild/repo,
     // so the blocker term reads the already-USE-reduced `*DEPEND`
@@ -348,6 +351,7 @@ pub fn merge_binpkg(
     });
     // A signal waits for the copy and the published VDB entry.
     let section = crate::ebuild_phases::merge_critical_section();
+    let config_memory = fs_lock_group(root)?;
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &image,
@@ -375,6 +379,7 @@ pub fn merge_binpkg(
         new_image_paths: &new_image_paths,
         contents: &mut contents,
         cfgfiledict: &cfgfiledict,
+        config_memory,
         plib_collisions: &plib_collisions,
         plib_registry,
         builddir: &builddir,
@@ -830,6 +835,8 @@ pub(crate) struct MergeBinpkgFinishArgs<'a> {
     pub(crate) new_image_paths: &'a BTreeSet<String>,
     pub(crate) contents: &'a mut String,
     pub(crate) cfgfiledict: &'a BTreeMap<String, String>,
+    /// Released once the config memory is written.
+    pub(crate) config_memory: UnmergeFsLockGroup,
     pub(crate) plib_collisions: &'a BTreeMap<String, BTreeSet<String>>,
     pub(crate) plib_registry: PlibRegistry,
     pub(crate) builddir: &'a Path,
@@ -854,6 +861,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         new_image_paths,
         contents,
         cfgfiledict,
+        config_memory,
         plib_collisions,
         plib_registry,
         builddir,
@@ -889,6 +897,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         preserve_paths = surviving;
     }
     write_cfgfiledict(root, cfgfiledict)?;
+    drop(config_memory);
     write_vdb_tmp_contents(root, category, pf, contents)?;
 
     // A preserved lib this version now provides is taken over from the

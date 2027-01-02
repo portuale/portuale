@@ -32,6 +32,7 @@ mod files_write;
 mod frozen;
 #[cfg(any(feature = "vdb-sqlite", feature = "vdb-redb"))]
 mod loaded;
+mod lock;
 #[cfg(feature = "vdb-redb")]
 mod redb_db;
 mod registry;
@@ -51,6 +52,7 @@ pub use files_write::{
     STORE_FILES, format_preserved_libs, parse_preserved_libs, preserved_libs_path,
 };
 pub use frozen::{FrozenScope, freeze};
+pub use lock::{VDB_LOCK_VAR, VdbLock, WorldLock, vdb_lock_env};
 #[cfg(feature = "vdb-redb")]
 pub use redb_db::{RedbDb, SCHEMA_VERSION as REDB_SCHEMA_VERSION};
 pub use registry::{for_root, register, reset};

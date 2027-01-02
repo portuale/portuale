@@ -908,6 +908,16 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         clean_world,
         active_sets,
     } = args;
+    // One VDB lock for the whole removal, so no merge runs between two of
+    // its packages.
+    // Portage: lib/_emerge/unmerge.py, unmerge
+    let _vdb = match portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(root)) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return ExitCode::from(1);
+        }
+    };
     // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
@@ -1067,6 +1077,7 @@ pub(crate) fn deselect_from_world(
     let mykey = format!("{category}/{package}");
     let lock = ebuild_merge::root_unmerge_lock(root);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let mut current = read_world_atoms(root)?;
     let before = current.len();
     current.retain(|raw| {
@@ -1103,6 +1114,7 @@ pub(crate) fn deselect_from_world(
 fn deselect_sets_from_world(root: &Path, active_sets: &[String]) -> Result<(), String> {
     let lock = ebuild_merge::root_unmerge_lock(root);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let mut current = read_world_sets(root)?;
     let before = current.len();
     current.retain(|name| !active_sets.iter().any(|active| active == name));

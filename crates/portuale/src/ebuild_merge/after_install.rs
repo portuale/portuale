@@ -35,6 +35,11 @@ pub(crate) fn merge_after_install(
         });
     }
 
+    // Held until the replaced instance is gone, as Portage's `_MergeProcess`
+    // does: no other merge or unmerge sees the state in between.
+    let _vdb = portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(root))
+        .map_err(|e| e.to_string())?;
+
     let PreinstInfo {
         full_slot,
         repository,
@@ -129,6 +134,7 @@ pub(crate) fn merge_after_install(
 
     // A signal waits for the copy and the published VDB entry.
     let section = ebuild_phases::merge_critical_section();
+    let config_memory = fs_lock_group(root)?;
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &env.d(),
@@ -175,6 +181,7 @@ pub(crate) fn merge_after_install(
         preserve_paths = surviving;
     }
     write_cfgfiledict(root, &cfgfiledict)?;
+    drop(config_memory);
     write_vdb_tmp_contents(root, &env.category, &env.split.pf, &contents)?;
 
     if !plib_collisions.is_empty() {
@@ -852,6 +859,8 @@ fn unmerge_one_installed_impl(args: UnmergeOneInstalledArgs<'_>) -> Result<(), S
         replacement_needed,
         deferred_delete,
     } = args;
+    let _vdb = portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(root))
+        .map_err(|e| e.to_string())?;
     // Before the per-root lock below: the unmerge directory comes first.
     let _unmerge_dir =
         crate::portage_lock::BuildDirLock::acquire_unmerge(portage_tmpdir, category, pf)?;

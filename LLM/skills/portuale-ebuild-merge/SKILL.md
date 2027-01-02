@@ -39,9 +39,9 @@ script's default is `L1_PORTUALE_VDB=files`: run it again with
 
 ## The VDB is a database with a write order
 
-- **Lock it.** The merge holds an exclusive lock on the VDB for its whole
-  duration (`VdbLock` in `crates/portage-vdb/src/files_write.rs`, Portage's
-  `lockdir`), so portuale and Portage can share one database safely.
+- **Lock it.** Every merge and unmerge holds `VdbLock`
+  (`crates/portage-vdb/src/lock.rs`, Portage's `lockdir`) for its whole
+  duration. Order: build, VDB, unmerge directory, world, config memory.
 - **Delete the old entry, then rename the new one in.** Not the other way
   round (`V:5219` then `V:5238` in the same source).
 - **Restore directory mtimes *before* writing the stamp.** Applying

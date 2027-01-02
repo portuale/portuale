@@ -27,12 +27,6 @@
 ## fn write_image
 - Steps 1-5 of `insert_entry` inside the pending dir.
 
-## struct VdbLock
-- Portage `lockdir(<vdb>)` (`locks.py:167`, `lockfile(..., wantnewlockfile=1)`, `wantnewlockfile` implies `unlinkfile` (`locks.py:247-251)`).
-- For `/var/db/pkg` the lockfile is `/var/db/.pkg.portage_lockfile`.
-- Portage's `vardbapi.lock()` is reentrant and held across a whole merge, which `files` does not model (no other portuale holder of this lock exists, so this cannot self-deadlock).
-- The lock and its release are `portage_util::lockfile` with `OnRelease::Unlink`.
-
 ## fn write_atomic
 - Portage `util/__init__.py`, `atomic_ofstream`. A new file keeps the umask-derived default mode.
 

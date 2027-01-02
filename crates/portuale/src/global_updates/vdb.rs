@@ -45,8 +45,9 @@ pub(crate) fn apply_vdb_moves(args: VdbMovesArgs<'_>) -> Result<VdbMoveReport, S
     // Portage: lib/portage/dbapi/vartree.py, lock
     let _lock = db
         .vdb_dir()
-        .map(|vdb| crate::portage_lock::PortageLockfile::acquire_new_lockfile(&vdb))
-        .transpose()?;
+        .map(|vdb| portage_vdb::VdbLock::acquire(&vdb))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let master = args
         .repos
         .iter()

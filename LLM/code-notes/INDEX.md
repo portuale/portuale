@@ -366,6 +366,7 @@
 - [crates/portage-vdb/src/files_write.rs](portage-vdb/files_write.md) — `FilesDb`'s write side: the merge's pending entry, counter, registry and config memory.
 - [crates/portage-vdb/src/frozen.rs](portage-vdb/frozen.md) — Per-thread "the VDB does not change now" scope (backlog #441 S1 / #457).
 - [crates/portage-vdb/src/lib.rs](portage-vdb/lib.md) — The installed-package database ("VDB") behind one interface.
+- [crates/portage-vdb/src/lock.rs](portage-vdb/lock.md) — The VDB lock and the world file locks, shared with Portage.
 - [crates/portage-vdb/src/redb_db.rs](portage-vdb/redb_db.md) — The redb backend: tables, open, reads, and the generation-validated cache.
 - [crates/portage-vdb/src/redb_db/write.rs](portage-vdb/redb_db/write.md) — `RedbDb`'s write side: `RedbTxn` and the derived multimaps.
 - [crates/portage-vdb/src/registry.rs](portage-vdb/registry.md) — The process-wide backend registry: root path to `InstalledDb` backend.

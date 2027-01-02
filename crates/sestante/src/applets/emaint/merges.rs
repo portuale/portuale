@@ -10,6 +10,12 @@ use crate::ctx::ReadDb;
 /// removes them (on a `files` database only); it does not finish the merge.
 pub(super) fn merges(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
     let db = ReadDb::open(common)?;
+    // `--fix` removes what is listed: wait for a running merge to finish, so
+    // its entry is not taken for a stale one.
+    let _vdb = fix
+        .then(|| portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(&common.root)))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let pending = db.pending_entries()?;
     if fix && !pending.is_empty() {
         if db.kind() != BackendKind::Files {

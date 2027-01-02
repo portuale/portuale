@@ -1281,6 +1281,8 @@ pub fn run_unmerge(
             entry_path_for_message(root, &env.category, &env.split.pf).display()
         ));
     }
+    let _vdb = portage_vdb::VdbLock::acquire(&portage_vdb::vdb_dir_path(root))
+        .map_err(|e| e.to_string())?;
     let _unmerge_dir = crate::portage_lock::BuildDirLock::acquire_unmerge(
         portage_tmpdir,
         &env.category,

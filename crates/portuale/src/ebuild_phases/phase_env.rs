@@ -284,6 +284,15 @@ pub(crate) fn phase_env_vars(args: PhaseEnvVarsArgs<'_>) -> Vec<(String, String)
             vars.push((k.to_string(), v.to_string_lossy().into_owned()));
         }
     }
+    // A merge or unmerge holds the VDB lock: what its hooks run must not wait
+    // for it.
+    if matches!(
+        ebuild_phase_value,
+        "preinst" | "postinst" | "prerm" | "postrm"
+    ) && let Some(held) = portage_vdb::vdb_lock_env(&portage_vdb::vdb_dir_path(root))
+    {
+        vars.push((portage_vdb::VDB_LOCK_VAR.to_string(), held));
+    }
     // No exported choice means the files tree (the default backend).
     if !vars.iter().any(|(k, _)| k == "PORTUALE_VDB_BACKEND") {
         vars.push(("PORTUALE_VDB_BACKEND".to_string(), "files".to_string()));

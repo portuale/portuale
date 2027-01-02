@@ -85,6 +85,7 @@ pub(crate) fn update_world(args: UpdateWorldArgs<'_>) -> Result<bool, String> {
         .find(|r| r.is_main)
         .map(|r| r.name.clone());
     let matcher = RepoMatch::new(map, master);
+    let _world = portage_vdb::WorldLock::acquire(args.root).map_err(|e| e.to_string())?;
     let mut world_list = db.world().map_err(|e| e.to_string())?.atoms;
     let mut world_modified = false;
     for (repo_name, cmds) in map {

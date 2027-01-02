@@ -17,6 +17,18 @@ pub(crate) fn run_deselect(
     ask: bool,
     color: &Colorizer,
 ) -> ExitCode {
+    // Held over the prompt too, as Portage's `action_deselect` does. A
+    // preview takes no lock.
+    let _world = match (!pretend)
+        .then(|| portage_vdb::WorldLock::acquire(root))
+        .transpose()
+    {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return ExitCode::from(1);
+        }
+    };
     let world_atoms = match read_world_atoms(root) {
         Ok(atoms) => atoms,
         Err(e) => {

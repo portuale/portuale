@@ -17,10 +17,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
-use portage_util::lockfile::{FileLock, OnRelease};
-
+use crate::VdbLock;
 use crate::files::{FilesDb, is_absent, parse_metadata_text};
 use crate::{
     ConfigMemory, Counter, EntryImage, EntryKey, Error, InstalledDb as _, METADATA_FILE_FIELDS,
@@ -331,25 +331,8 @@ impl FilesTxn<'_> {
 }
 
 /// `std::fs::create_dir_all` of `path`'s parent, error on the parent.
-/// Portage's `lockdir(<vdb>)`: an exclusive lock on
-/// `<parent>/.<basename>.portage_lockfile`, unlinked again on release.
-/// Scoped here to one counter tick.
-// Portage: lib/portage/locks.py, lockdir
-struct VdbLock {
-    _lock: FileLock,
-}
-
-impl VdbLock {
-    fn acquire(vdb: &Path) -> Result<Self> {
-        let parent = vdb.parent().unwrap_or_else(|| Path::new("."));
-        let base = vdb
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let path = parent.join(format!(".{base}.portage_lockfile"));
-        let lock = FileLock::acquire(&path, OnRelease::Unlink).map_err(|e| Error::io(&path, e))?;
-        Ok(Self { _lock: lock })
-    }
-}
+/// Ticks of one process, which share one [`VdbLock`], take turns here.
+static COUNTER_TICK: Mutex<()> = Mutex::new(());
 
 /// Sets `name` in the consolidated `metadata` snapshot at `path`, in place:
 /// whitespace-normalised like [`FilesTxn::seal_entry`], fields kept sorted,
@@ -485,6 +468,7 @@ impl WriteTxn for FilesTxn<'_> {
     fn next_counter(&mut self) -> Result<Counter> {
         let counter_path = self.db.store_path(COUNTER_PATH)?;
         let _lock = VdbLock::acquire(self.db.vdb_path())?;
+        let _turn = COUNTER_TICK.lock().unwrap_or_else(PoisonError::into_inner);
         let mut max = self.db.read_counter().map_or(-1, |c| c.0);
         for key in self.db.entries()? {
             // Skip a missing entry, field, or a value that is not an integer.
@@ -866,6 +850,7 @@ pub fn format_preserved_libs(entries: &BTreeMap<String, PreservedLibsEntry>) -> 
 mod tests {
     use super::*;
     use crate::InstalledDb;
+    use portage_util::lockfile::{FileLock, OnRelease};
 
     fn scratch(tag: &str) -> portage_util::TempDir {
         portage_util::TempDir::new(&format!("portage-vdb-s14-{tag}"))
@@ -992,7 +977,11 @@ mod tests {
         let root = scratch("counter-lock");
         let vdb = root.join("var/db/pkg");
         fs::create_dir_all(&vdb).unwrap();
-        let held = VdbLock::acquire(&vdb).unwrap();
+        let held = FileLock::acquire(
+            &root.join("var/db/.pkg.portage_lockfile"),
+            OnRelease::Unlink,
+        )
+        .unwrap();
         let lockfile = root.join("var/db/.pkg.portage_lockfile");
         assert!(lockfile.exists());
         let (tx, rx) = std::sync::mpsc::channel();

@@ -295,6 +295,7 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
     if oneshot || onlydeps {
         return Ok(Vec::new());
     }
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let current = read_world_atoms(root)?;
     let facts = WorldFacts {
         root,
@@ -307,6 +308,7 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
 
 /// Writes the atoms of `atoms` the world file does not have yet.
 pub(crate) fn add_world_atoms(root: &Path, atoms: &[String]) -> Result<(), String> {
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let current = read_world_atoms(root)?;
     let added = atoms
         .iter()
@@ -375,6 +377,7 @@ pub(crate) fn record_world_for_merged(
     if oneshot || onlydeps {
         return Ok(Vec::new());
     }
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let current = read_world_atoms(root)?;
     let merged = [MergedPackage {
         category,
@@ -398,6 +401,7 @@ pub(crate) fn remove_world_atoms(root: &Path, atoms: &[String]) -> Result<(), St
     if atoms.is_empty() {
         return Ok(());
     }
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let current = read_world_atoms(root)?;
     let doomed: HashSet<&str> = atoms.iter().map(String::as_str).collect();
     if !current.iter().any(|a| doomed.contains(a.as_str())) {
@@ -443,6 +447,7 @@ pub(crate) fn update_world_sets_file(
     if oneshot || onlydeps || set_names.is_empty() {
         return Ok(());
     }
+    let _world = portage_vdb::WorldLock::acquire(root).map_err(|e| e.to_string())?;
     let mut current: Vec<String> = read_world_sets(root)?
         .into_iter()
         .map(|n| format!("@{n}"))
