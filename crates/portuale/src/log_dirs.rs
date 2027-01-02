@@ -15,8 +15,7 @@ use std::path::Path;
 /// A directory cannot be created. A refused `chown` or `chmod` is no error.
 // Portage: lib/portage/package/ebuild/prepare_build_dirs.py, _ensure_log_subdirs
 pub(crate) fn create_log_dirs(logdir: &Path, subdir: &Path) -> io::Result<()> {
-    let group = std::env::var("PORTAGE_GRPNAME").unwrap_or_else(|_| "portage".to_string());
-    let gid = crate::mtimedb::group_gid(&group);
+    let gid = portage_util::portage_gid();
     // SAFETY: `geteuid` takes no arguments and cannot fail.
     let uid = (unsafe { libc::geteuid() } == 0)
         .then(|| crate::ebuild_phases::portage_phase_ids(None))

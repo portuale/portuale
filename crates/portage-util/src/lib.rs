@@ -19,7 +19,7 @@ pub use event::{
     EventSink, EventValue, Phase, ProgressCounters, ProgressSnapshot, format_event,
     format_progress_line,
 };
-pub use portage_ids::portage_gid;
+pub use portage_ids::{PortageUser, group_gid, portage_gid, portage_user};
 pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
 pub use write_exec::write_exec;

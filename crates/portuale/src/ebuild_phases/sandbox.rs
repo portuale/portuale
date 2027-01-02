@@ -146,78 +146,8 @@ pub(crate) fn phase_droppriv(phase: &str, features: &str, restrict: &str, is_roo
         && is_root
 }
 
-/// The identity a demoted phase runs as: Portage's `portage_uid`/`portage_gid`
-/// plus its `userpriv_groups` list. The phase spawn demotes to it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PhaseIds {
-    pub(crate) uid: u32,
-    pub(crate) gid: u32,
-    pub(crate) groups: Vec<u32>,
-}
-
-/// Resolve [`PhaseIds`] for the configured build user: `username` when given,
-/// else `PORTAGE_USERNAME`, else `portage` (Portage's `_portage_username`
-/// default). `None` on any lookup failure so the caller degrades to no
-/// demotion — the same shape as the unusable-unshare path.
-// Portage: data.py, _portage_username (:249-265, :336) and portage_uid/portage_gid (:169);
-// userpriv_groups (:224-247)
-pub(crate) fn portage_phase_ids(username: Option<&str>) -> Option<PhaseIds> {
-    use std::ffi::CString;
-
-    let name = username.map(str::to_owned).unwrap_or_else(|| {
-        std::env::var("PORTAGE_USERNAME").unwrap_or_else(|_| "portage".to_string())
-    });
-    let c_name = CString::new(name).ok()?;
-
-    // SAFETY: `c_name` is a valid NUL-terminated string; `getpwnam` takes no
-    // other arguments. The result points at a static buffer, so the fields
-    // are copied out before the next NSS call can reuse it.
-    let passwd = unsafe { libc::getpwnam(c_name.as_ptr()) };
-    if passwd.is_null() {
-        return None;
-    }
-    let (uid, gid) = unsafe { ((*passwd).pw_uid, (*passwd).pw_gid) };
-
-    // `getgrouplist` reports the required count through `ngroups` and returns
-    // -1 when the buffer is short; retry once with the reported size.
-    let mut ngroups: libc::c_int = 16;
-    let mut groups: Vec<libc::gid_t> = vec![0; ngroups as usize];
-    // SAFETY: the buffer has `ngroups` entries, which `getgrouplist` respects.
-    let mut rc = unsafe {
-        libc::getgrouplist(
-            c_name.as_ptr(),
-            gid as libc::gid_t,
-            groups.as_mut_ptr(),
-            &mut ngroups,
-        )
-    };
-    if rc < 0 {
-        if ngroups <= 0 {
-            return None;
-        }
-        groups.resize(ngroups as usize, 0);
-        // SAFETY: as above, with the buffer resized to the required count.
-        rc = unsafe {
-            libc::getgrouplist(
-                c_name.as_ptr(),
-                gid as libc::gid_t,
-                groups.as_mut_ptr(),
-                &mut ngroups,
-            )
-        };
-    }
-    if rc < 0 {
-        return None;
-    }
-    groups.truncate(ngroups.max(0) as usize);
-
-    Some(PhaseIds {
-        uid,
-        gid,
-        // `gid_t` is `u32` on Linux, the only target this backend supports.
-        groups,
-    })
-}
+/// The identity a demoted phase runs as.
+pub(crate) use portage_util::{PortageUser as PhaseIds, portage_user as portage_phase_ids};
 
 /// Post-phase ownership fixup: a privileged phase may have left `$T` and the
 /// homedir root-owned, so hand both back to the build user (`dirmode 0o700`,

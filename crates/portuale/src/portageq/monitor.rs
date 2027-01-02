@@ -281,14 +281,6 @@ fn run_dir() -> PathBuf {
     super::jobs::status_dir(&std::env::var("EPREFIX").unwrap_or_default())
 }
 
-/// `portage.data.portage_gid`: the host's `PORTAGE_GRPNAME` group (default
-/// `portage`), 0 when that group is unknown.
-// Portage: lib/portage/data.py, portage_gid
-fn portage_gid() -> u32 {
-    let name = std::env::var("PORTAGE_GRPNAME").unwrap_or_else(|_| "portage".to_string());
-    crate::pretend::host_group_gid(&name).unwrap_or(0)
-}
-
 /// One stderr line for the whole process, however many publishes fail;
 /// the merge itself continues silently.
 fn warn_once(detail: &str) {
@@ -645,7 +637,13 @@ impl Monitor {
         {
             use std::os::unix::fs::PermissionsExt;
             let mut mode = 0o600;
-            if std::os::unix::fs::chown(&sock_path, None, Some(portage_gid())).is_ok() {
+            if std::os::unix::fs::chown(
+                &sock_path,
+                None,
+                Some(portage_util::portage_gid().unwrap_or(0)),
+            )
+            .is_ok()
+            {
                 mode = 0o660;
             }
             let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(mode));
@@ -965,7 +963,11 @@ mod tests {
         );
         let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
         let gid = std::fs::metadata(&sock_path).unwrap().gid();
-        let expected = if gid == portage_gid() { 0o660 } else { 0o600 };
+        let expected = if gid == portage_util::portage_gid().unwrap_or(0) {
+            0o660
+        } else {
+            0o600
+        };
         assert_eq!(mode_of(&sock_path), expected);
     }
 
@@ -981,7 +983,7 @@ mod tests {
             "a scratch run dir must enable the monitor"
         );
         let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
-        let gid = portage_gid();
+        let gid = portage_util::portage_gid().unwrap_or(0);
         let meta = std::fs::metadata(&sock_path).unwrap();
         if std::os::unix::fs::chown(&sock_path, None, Some(gid)).is_ok() {
             assert_eq!(meta.gid(), gid, "the socket belongs to the portage group");
@@ -1019,7 +1021,9 @@ mod tests {
         assert_eq!(mode_of(&run_dir), 0o755);
         assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.json"))), 0o644);
         let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
-        let expected = if std::fs::metadata(&sock_path).unwrap().gid() == portage_gid() {
+        let expected = if std::fs::metadata(&sock_path).unwrap().gid()
+            == portage_util::portage_gid().unwrap_or(0)
+        {
             0o660
         } else {
             0o600
@@ -1063,7 +1067,7 @@ mod tests {
         let meta = std::fs::metadata(&sock_path).unwrap();
         assert_eq!(meta.uid(), euid, "the socket keeps the writer's uid");
         assert!(
-            meta.gid() == egid || meta.gid() == portage_gid(),
+            meta.gid() == egid || meta.gid() == portage_util::portage_gid().unwrap_or(0),
             "the socket keeps the writer's gid or takes the portage group"
         );
     }

@@ -512,7 +512,7 @@ pub(crate) fn news_context(
         inst_uid: var("PORTAGE_INST_UID")
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0),
-        portage_gid: host_group_gid(&grpname).unwrap_or(0),
+        portage_gid: portage_util::group_gid(&grpname).unwrap_or(0),
     }
 }
 
@@ -542,20 +542,6 @@ pub(crate) fn config_profile_dir(config_root: &Path) -> Option<std::path::PathBu
     ]
     .into_iter()
     .find(|p| p.is_dir())
-}
-
-/// The running host's group database (`/etc/group`), never `${ROOT}`'s.
-/// Portage: portage/data.py, portage_gid
-pub(crate) fn host_group_gid(name: &str) -> Option<u32> {
-    std::fs::read_to_string("/etc/group")
-        .ok()?
-        .lines()
-        .find_map(|line| {
-            let mut f = line.split(':');
-            (f.next() == Some(name))
-                .then(|| f.nth(1).and_then(|g| g.parse::<u32>().ok()))
-                .flatten()
-        })
 }
 
 /// The format version as `Some(true)` for a 1.x item and `Some(false)` for

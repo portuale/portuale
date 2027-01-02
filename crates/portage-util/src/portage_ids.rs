@@ -1,13 +1,30 @@
-//! The host's `portage` group.
+//! The host's `portage` user and group, looked up by name.
 
 use std::ffi::CString;
 
-/// The id of the host group `PORTAGE_GRPNAME` (default `portage`), looked up
-/// by name; `None` when the host has none.
+/// A user as a process takes it on: its uid, primary group and the
+/// supplementary groups the group database gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortageUser {
+    /// The user id.
+    pub uid: u32,
+    /// The primary group id.
+    pub gid: u32,
+    /// Portage's `userpriv_groups`: every group of the user.
+    pub groups: Vec<u32>,
+}
+
+/// The id of the host group `PORTAGE_GRPNAME` (default `portage`); `None`
+/// when the host has none.
 // Portage: lib/portage/data.py, portage_gid
 #[must_use]
 pub fn portage_gid() -> Option<u32> {
-    let name = std::env::var("PORTAGE_GRPNAME").unwrap_or_else(|_| "portage".to_string());
+    group_gid(&std::env::var("PORTAGE_GRPNAME").unwrap_or_else(|_| "portage".to_string()))
+}
+
+/// The id of the group `name`, or `None` when it is unknown.
+#[must_use]
+pub fn group_gid(name: &str) -> Option<u32> {
     let name = CString::new(name).ok()?;
     let mut buffer = vec![0u8; 1024];
     loop {
@@ -31,4 +48,55 @@ pub fn portage_gid() -> Option<u32> {
         }
         return (rc == 0 && !found.is_null()).then_some(group.gr_gid);
     }
+}
+
+/// The user `username`, else `PORTAGE_USERNAME`, else `portage`; `None` when
+/// the lookup fails.
+// Portage: lib/portage/data.py, portage_uid, _get_global (userpriv_groups)
+#[must_use]
+pub fn portage_user(username: Option<&str>) -> Option<PortageUser> {
+    let name = username.map(str::to_owned).unwrap_or_else(|| {
+        std::env::var("PORTAGE_USERNAME").unwrap_or_else(|_| "portage".to_string())
+    });
+    let name = CString::new(name).ok()?;
+    let mut buffer = vec![0u8; 1024];
+    let (uid, gid) = loop {
+        // SAFETY: `passwd` is plain data; all zeroes is a valid value.
+        let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: as in `group_gid`.
+        let rc = unsafe {
+            libc::getpwnam_r(
+                name.as_ptr(),
+                &mut passwd,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                &mut found,
+            )
+        };
+        if rc == libc::ERANGE {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || found.is_null() {
+            return None;
+        }
+        break (passwd.pw_uid, passwd.pw_gid);
+    };
+
+    // `getgrouplist` returns -1 and the count it needs when the list is short.
+    let mut count: libc::c_int = 16;
+    let mut groups: Vec<libc::gid_t> = vec![0; 16];
+    loop {
+        // SAFETY: `groups` holds `count` entries, which the call respects.
+        let rc = unsafe { libc::getgrouplist(name.as_ptr(), gid, groups.as_mut_ptr(), &mut count) };
+        if rc >= 0 {
+            break;
+        }
+        let needed = usize::try_from(count).ok().filter(|n| *n > groups.len())?;
+        groups.resize(needed, 0);
+    }
+    groups.truncate(usize::try_from(count).unwrap_or(0));
+
+    Some(PortageUser { uid, gid, groups })
 }

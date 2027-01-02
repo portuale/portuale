@@ -691,35 +691,7 @@ fn chown_portage_gid(path: &Path) {
 
 /// The `portage` group's gid, or `None` when the group is unknown.
 fn portage_gid() -> Option<u32> {
-    group_gid("portage")
-}
-
-/// The gid of the group `name`, or `None` when the group is unknown.
-pub(crate) fn group_gid(name: &str) -> Option<u32> {
-    let name = std::ffi::CString::new(name).ok()?;
-    // SAFETY: `name` is a valid NUL-terminated string; `entry`, the
-    // scratch buffer and `result` stay alive for the call.
-    unsafe {
-        let mut entry: libc::group = std::mem::zeroed();
-        let mut result: *mut libc::group = std::ptr::null_mut();
-        let mut bufsize = libc::sysconf(libc::_SC_GETGR_R_SIZE_MAX);
-        if bufsize <= 0 {
-            bufsize = 16384;
-        }
-        let mut buf = vec![0u8; bufsize as usize];
-        let rc = libc::getgrnam_r(
-            name.as_ptr(),
-            &mut entry,
-            buf.as_mut_ptr() as *mut libc::c_char,
-            buf.len(),
-            &mut result,
-        );
-        if rc == 0 && !result.is_null() {
-            Some((*result).gr_gid)
-        } else {
-            None
-        }
-    }
+    portage_util::group_gid("portage")
 }
 
 /// Raw value slices for every top-level key on disk, in file order.

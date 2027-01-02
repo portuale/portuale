@@ -74,9 +74,6 @@ GLEP 42 news.
 ## fn config_profile_dir
 - Ports Portage's `settings.profile_path` (`LocationsManager.py:119-143`).
 
-## fn host_group_gid
-- Ports Portage's `grp.getgrnam(name).gr_gid` for `portage.data.portage_gid`.
-
 ## fn news_item_format
 - A `News-Item-Format:` header whose value `fnmatch`es `[12].*` (i.e. starts `1.` or `2.`); Portage's `NewsItem.parse` `fnmatch.fnmatch(news_format, "[12].*")` break-on-first-match. `None` carries "no valid format header" (Portage's `_formatRE` miss -> invalid).
 
