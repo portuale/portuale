@@ -9,6 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod event;
+pub mod lockfile;
+mod portage_ids;
 pub mod profile;
 mod temp_dir;
 mod varexpand;
@@ -17,6 +19,7 @@ pub use event::{
     EventSink, EventValue, Phase, ProgressCounters, ProgressSnapshot, format_event,
     format_progress_line,
 };
+pub use portage_ids::portage_gid;
 pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
 pub use write_exec::write_exec;

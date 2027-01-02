@@ -19,6 +19,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use portage_util::lockfile::{FileLock, OnRelease};
+
 use crate::files::{FilesDb, is_absent, parse_metadata_text};
 use crate::{
     ConfigMemory, Counter, EntryImage, EntryKey, Error, InstalledDb as _, METADATA_FILE_FIELDS,
@@ -329,52 +331,23 @@ impl FilesTxn<'_> {
 }
 
 /// `std::fs::create_dir_all` of `path`'s parent, error on the parent.
-/// Portage's `lockdir(<vdb>)`: a blocking exclusive `flock(2)` on
+/// Portage's `lockdir(<vdb>)`: an exclusive lock on
 /// `<parent>/.<basename>.portage_lockfile`, unlinked again on release.
-/// Because a waiter may hold an fd on the removed inode, the acquirer
-/// re-checks that the path still names the file it locked and starts over
-/// when it does not. Scoped here to one counter tick.
+/// Scoped here to one counter tick.
 // Portage: lib/portage/locks.py, lockdir
 struct VdbLock {
-    _file: fs::File,
-    path: PathBuf,
+    _lock: FileLock,
 }
 
 impl VdbLock {
     fn acquire(vdb: &Path) -> Result<Self> {
-        use std::os::unix::io::AsRawFd as _;
         let parent = vdb.parent().unwrap_or_else(|| Path::new("."));
         let base = vdb
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let path = parent.join(format!(".{base}.portage_lockfile"));
-        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-        loop {
-            let file = fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(&path)
-                .map_err(|e| Error::io(&path, e))?;
-            // SAFETY: `flock` takes only the fd, which `file` keeps valid.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-                return Err(Error::io(path, std::io::Error::last_os_error()));
-            }
-            let (Ok(held), Ok(named)) = (file.metadata(), fs::metadata(&path)) else {
-                continue; // unlinked by the previous holder: start over
-            };
-            if held.ino() == named.ino() && held.dev() == named.dev() {
-                return Ok(Self { _file: file, path });
-            }
-        }
-    }
-}
-
-impl Drop for VdbLock {
-    /// Unlink while still holding the lock, then the fd closes and the
-    /// lock is released.
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let lock = FileLock::acquire(&path, OnRelease::Unlink).map_err(|e| Error::io(&path, e))?;
+        Ok(Self { _lock: lock })
     }
 }
 

@@ -1,21 +1,18 @@
 //! Advisory file lock in the shape of Portage's `lockfile`: a
-//! `.{basename}.portage_lockfile` sibling held with a blocking exclusive
-//! `flock(2)` for the guard's lifetime; closing the fd releases it. The
+//! `.{basename}.portage_lockfile` sibling held exclusively for the guard's
+//! lifetime ([`portage_util::lockfile`]). The
 //! `wantnewlockfile` shape additionally unlinks the file on release, like
 //! Portage's `unlockfile` with the implied `unlinkfile=1`.
 // Portage: locks.py, lockfile
 
+use portage_util::lockfile::{FileLock, OnRelease};
 use std::collections::HashMap;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError, Weak};
 
 /// A held [`PortageLockfile`] guard. Held open for as long as it lives.
 pub(crate) struct PortageLockfile {
-    _file: std::fs::File,
-    /// Set only for the `wantnewlockfile` shape: the sibling path to unlink
-    /// on drop. `None` keeps the file behind, like a plain `lockfile`.
-    unlink_on_drop: Option<PathBuf>,
+    _lock: FileLock,
 }
 
 impl PortageLockfile {
@@ -23,8 +20,7 @@ impl PortageLockfile {
     /// is removed on release (`locks.py` forces `unlinkfile=1` for this
     /// shape, and `unlockfile` unlinks it once it holds the only link).
     pub(crate) fn acquire_new_lockfile(mypath: &Path) -> Result<Self, String> {
-        let lock_path = Self::sibling(mypath);
-        Self::acquire_path(&lock_path, Some(lock_path.clone()))
+        Self::acquire_path(&Self::sibling(mypath), OnRelease::Unlink)
     }
 
     /// [`Self::acquire_new_lockfile`] without waiting: `None` when another
@@ -34,8 +30,11 @@ impl PortageLockfile {
     ///
     /// The lock file cannot be opened or locked.
     fn try_new_lockfile(mypath: &Path) -> Result<Option<Self>, String> {
-        let lock_path = Self::sibling(mypath);
-        Self::lock_path(&lock_path, Some(lock_path.clone()), false)
+        let path = Self::sibling(mypath);
+        match FileLock::try_acquire(&path, OnRelease::Unlink) {
+            Ok(lock) => Ok(lock.map(|lock| Self { _lock: lock })),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
     }
 
     /// `.{basename}.portage_lockfile` beside `mypath`, creating the parent.
@@ -52,99 +51,13 @@ impl PortageLockfile {
     /// Portage's plain `lockfile(path)`: the target path itself is opened and
     /// locked, left in place on release.
     pub(crate) fn acquire_plain(mypath: &Path) -> Result<Self, String> {
-        if let Some(parent) = mypath.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        Self::acquire_path(mypath, None)
+        Self::acquire_path(mypath, OnRelease::Keep)
     }
 
-    fn acquire_path(lock_path: &Path, unlink_on_drop: Option<PathBuf>) -> Result<Self, String> {
-        Self::lock_path(lock_path, unlink_on_drop, true)?
-            .ok_or_else(|| format!("{}: lock not granted", lock_path.display()))
-    }
-
-    fn lock_path(
-        lock_path: &Path,
-        unlink_on_drop: Option<PathBuf>,
-        wait: bool,
-    ) -> Result<Option<Self>, String> {
-        let operation = if wait {
-            libc::LOCK_EX
-        } else {
-            libc::LOCK_EX | libc::LOCK_NB
-        };
-        // A holder of the `wantnewlockfile` shape unlinks the file on
-        // release, so a waiter can be granted the lock on an inode that no
-        // longer has the name. Like Portage, check after locking that the
-        // path still names the locked inode, and retry if not.
-        // Portage: locks.py, _lockfile_was_removed
-        let file = loop {
-            let opened = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                // Never truncate: only the lock itself matters, and truncating
-                // would race a concurrent holder's in-flight read of the file.
-                .truncate(false)
-                .open(lock_path);
-            let file = match opened {
-                Ok(file) => file,
-                // A releasing holder removed the emptied directory.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let parent = lock_path.parent().unwrap_or_else(|| Path::new("."));
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
-                    continue;
-                }
-                Err(e) => return Err(format!("{}: {e}", lock_path.display())),
-            };
-            // SAFETY: `flock` takes only the fd's own raw handle (no
-            // pointers); `file` outlives the call and its fd is valid.
-            if unsafe { libc::flock(file.as_raw_fd(), operation) } != 0 {
-                let e = std::io::Error::last_os_error();
-                if !wait && e.kind() == std::io::ErrorKind::WouldBlock {
-                    return Ok(None);
-                }
-                return Err(format!("{}: {e}", lock_path.display()));
-            }
-            use std::os::unix::fs::MetadataExt;
-            let held = file.metadata().map(|m| (m.dev(), m.ino()));
-            let named = std::fs::metadata(lock_path).map(|m| (m.dev(), m.ino()));
-            match (held, named) {
-                (Ok(h), Ok(n)) if h == n => break file,
-                _ => continue,
-            }
-        };
-        Ok(Some(Self {
-            _file: file,
-            unlink_on_drop,
-        }))
-    }
-}
-
-impl Drop for PortageLockfile {
-    fn drop(&mut self) {
-        // Portage's `unlockfile` with `unlinkfile=1`: re-take the lock
-        // non-blocking (trivially held: this fd still owns it) and unlink
-        // the path while it has no other link, before closing releases the
-        // `flock`. Failures are ignored: dropping must not panic.
-        // Portage: locks.py, unlockfile
-        if let Some(lock_path) = &self.unlink_on_drop {
-            // SAFETY: as in `acquire_inner`; the fd is open until the end
-            // of `drop`.
-            let relocked =
-                unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-            if relocked {
-                use std::os::unix::fs::MetadataExt;
-                let single_link = self
-                    ._file
-                    .metadata()
-                    .map(|st| st.nlink() == 1)
-                    .unwrap_or(false);
-                if single_link {
-                    let _ = std::fs::remove_file(lock_path);
-                }
-            }
-        }
+    fn acquire_path(path: &Path, on_release: OnRelease) -> Result<Self, String> {
+        FileLock::acquire(path, on_release)
+            .map(|lock| Self { _lock: lock })
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 
