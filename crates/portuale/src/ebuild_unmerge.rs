@@ -1281,6 +1281,11 @@ pub fn run_unmerge(
             entry_path_for_message(root, &env.category, &env.split.pf).display()
         ));
     }
+    let _unmerge_dir = crate::portage_lock::BuildDirLock::acquire_unmerge(
+        portage_tmpdir,
+        &env.category,
+        &env.split.pf,
+    )?;
     remove_temp_environment(&env.t().join("environment"))?;
     let cpv_slot = crate::ebuild_merge::installed_cpv_slot(root, &env.category, &env.split.pf);
 

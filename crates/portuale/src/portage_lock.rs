@@ -20,6 +20,10 @@ impl PortageLockfile {
     /// is removed on release (`locks.py` forces `unlinkfile=1` for this
     /// shape, and `unlockfile` unlinks it once it holds the only link).
     pub(crate) fn acquire_new_lockfile(mypath: &Path) -> Result<Self, String> {
+        if let Some(free) = Self::try_new_lockfile(mypath)? {
+            return Ok(free);
+        }
+        eprintln!(">>> Waiting for lock on {}", mypath.display());
         Self::acquire_path(&Self::sibling(mypath), OnRelease::Unlink)
     }
 
@@ -51,6 +55,12 @@ impl PortageLockfile {
     /// Portage's plain `lockfile(path)`: the target path itself is opened and
     /// locked, left in place on release.
     pub(crate) fn acquire_plain(mypath: &Path) -> Result<Self, String> {
+        match FileLock::try_acquire(mypath, OnRelease::Keep) {
+            Ok(Some(lock)) => return Ok(Self { _lock: lock }),
+            Ok(None) => eprintln!(">>> Waiting for lock on {}", mypath.display()),
+            // The blocking attempt reports it.
+            Err(_) => {}
+        }
         Self::acquire_path(mypath, OnRelease::Keep)
     }
 
@@ -129,6 +139,30 @@ impl BuildDirLock {
         Self::take(builddir, &mut held, false)
     }
 
+    /// Holds the directory the unmerge hooks of `<category>/<pf>` build in,
+    /// waiting while another process does.
+    ///
+    /// # Errors
+    ///
+    /// The lock file cannot be opened or locked.
+    pub(crate) fn acquire_unmerge(
+        portage_tmpdir: &Path,
+        category: &str,
+        pf: &str,
+    ) -> Result<Self, String> {
+        // `portage/` may not be there yet; the lock needs it.
+        if portage_tmpdir.is_dir() {
+            let portage_dir = portage_tmpdir.join("portage");
+            std::fs::create_dir_all(&portage_dir)
+                .map_err(|e| format!("{}: {e}", portage_dir.display()))?;
+        }
+        Self::acquire(
+            &crate::ebuild_phases::unmerge_build_prefix(portage_tmpdir)
+                .join(category)
+                .join(pf),
+        )
+    }
+
     fn slot(builddir: &Path) -> BuildDirSlot {
         let mut dirs = BUILD_DIRS.lock().unwrap_or_else(PoisonError::into_inner);
         dirs.entry(builddir.to_path_buf()).or_default().clone()
@@ -144,14 +178,14 @@ impl BuildDirLock {
         // Without a `${PORTAGE_TMPDIR}` there is nothing to share, and the
         // phase that follows reports it; do not create it here.
         let lockfile = if portage_dir.parent().is_some_and(Path::is_dir) {
-            Some(match PortageLockfile::try_new_lockfile(builddir)? {
-                Some(lockfile) => lockfile,
-                None if wait => {
-                    eprintln!(">>> Waiting for lock on {}", builddir.display());
-                    PortageLockfile::acquire_new_lockfile(builddir)?
+            if wait {
+                Some(PortageLockfile::acquire_new_lockfile(builddir)?)
+            } else {
+                match PortageLockfile::try_new_lockfile(builddir)? {
+                    Some(lockfile) => Some(lockfile),
+                    None => return Ok(None),
                 }
-                None => return Ok(None),
-            })
+            }
         } else {
             None
         };

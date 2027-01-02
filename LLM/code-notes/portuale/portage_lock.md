@@ -21,4 +21,5 @@ Advisory file lock in the shape of Portage's `lockfile` primitive.
 - Portage: `_emerge/EbuildBuildDir.py`, `EbuildBuildDir` (also removes the emptied category directory on release). Portage also locks the category directory; here a removed directory is handled by recreating it when the lock file open fails with `NotFound`.
 - Lock owners: `ebuild` (`run` in `ebuild.rs`), `merge_one_source_entry`, the scheduler worker (`Built` keeps it until the merge landed), `heal_stale_pins`, `run_staged_pretend`, `merge_binpkg`, `pretend_binary_entry`, `--buildpkgonly`, `--config`.
 - The scheduler only waits for a busy directory when nothing is built or building, so two runs never wait on each other while each holds a directory. Portage has no such rule.
-- Not covered: the `._unmerge_` directories and the shared `_unmerge_src`, `_info_src`, `_info_binpkg` and `_config_src` scratch directories.
+- The `._unmerge_/<category>/<pf>` directory is locked by `acquire_unmerge`, in `unmerge_one_installed` (every `-C`, depclean, replacement and remote unmerge) and `ebuild_unmerge::run_unmerge`. `pkg_info` takes the build directory of the version it runs for.
+- The scratch trees `_unmerge_src`, `_info_src` and `_config_src` are portuale's own and written per `<pf>`, so the lock of that version covers them. `_info_binpkg` is emptied by every run and has its own lock.

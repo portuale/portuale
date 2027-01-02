@@ -329,6 +329,19 @@ pub(crate) fn run_global_updates(args: RunGlobalUpdatesArgs<'_>) -> Result<bool,
     if !args.privileged || args.sandboxed {
         return Ok(false);
     }
+    // With no changed updates file nothing is written: take no lock, so a
+    // `--pretend` does not wait behind a merge.
+    let recorded = crate::mtimedb::read_updates_mtimes(args.root);
+    if !args.repos.iter().any(|repo| {
+        let updpath = repo.location.join("profiles").join("updates");
+        !changed_updates_files(&updpath, &recorded, args.settings.key_root.as_deref()).is_empty()
+    }) {
+        // The run still leaves the vdb directory behind, as the lock did.
+        if let Some(vdb) = portage_vdb::for_root(args.root).vdb_dir() {
+            let _ = std::fs::create_dir_all(vdb);
+        }
+        return Ok(false);
+    }
     // One vdb lock for the whole run; a denied lock refuses everything
     // before the scan prints anything.
     let Some(_lock) = lock_vdb_for_updates(args.root)? else {

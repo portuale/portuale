@@ -782,6 +782,30 @@ pub(crate) fn print_info_packages(args: PrintInfoPackagesArgs<'_>) {
             }
             println!(">>> Attempting to run pkg_info() for '{cpv}'");
             let _ = std::io::Write::flush(&mut std::io::stdout());
+            // The hook builds where a merge of this version would; a binary's
+            // extracted files go to a directory every `--info` run shares.
+            let scratch_binpkg = portage_tmpdir.join("portage").join("_info_binpkg");
+            let lock = match pkg {
+                InfoPkg::Ebuild(c) => crate::portage_lock::BuildDirLock::acquire(
+                    &portage_tmpdir.join("portage").join(&c.cpv),
+                )
+                .map(|lock| (Some(lock), None)),
+                InfoPkg::Installed(i) => crate::portage_lock::BuildDirLock::acquire(
+                    &portage_tmpdir.join("portage").join(&i.cpv),
+                )
+                .map(|lock| (Some(lock), None)),
+                InfoPkg::Binary(_) => {
+                    crate::portage_lock::PortageLockfile::acquire_new_lockfile(&scratch_binpkg)
+                        .map(|lock| (None, Some(lock)))
+                }
+            };
+            let _locks = match lock {
+                Ok(locks) => locks,
+                Err(e) => {
+                    eprintln!("emerge: {e}");
+                    continue;
+                }
+            };
             let phase = match pkg {
                 InfoPkg::Ebuild(c) => {
                     ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
@@ -814,7 +838,7 @@ pub(crate) fn print_info_packages(args: PrintInfoPackagesArgs<'_>) {
                 InfoPkg::Binary(b) => {
                     // The extracted ebuild is laid out as `<cat>/<pn>/<pf>.ebuild`
                     // so the phase driver derives `CATEGORY`/`PN` from the path.
-                    let dest = portage_tmpdir.join("portage").join("_info_binpkg");
+                    let dest = scratch_binpkg.clone();
                     let _ = std::fs::remove_dir_all(&dest);
                     let image = dest.join("image");
                     let build_info = dest.join("build-info");

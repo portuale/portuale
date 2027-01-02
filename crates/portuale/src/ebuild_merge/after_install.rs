@@ -852,6 +852,9 @@ fn unmerge_one_installed_impl(args: UnmergeOneInstalledArgs<'_>) -> Result<(), S
         replacement_needed,
         deferred_delete,
     } = args;
+    // Before the per-root lock below: the unmerge directory comes first.
+    let _unmerge_dir =
+        crate::portage_lock::BuildDirLock::acquire_unmerge(portage_tmpdir, category, pf)?;
     // A database backend defers its preserved-libs/config-memory writes to
     // the retire commit; hold the per-root lock across them so parallel
     // unmerges cannot overwrite each other's registry snapshot.
