@@ -39,7 +39,8 @@ impl FileLock {
     /// The file cannot be created, opened or locked.
     pub fn acquire(path: &Path, on_release: OnRelease) -> io::Result<Self> {
         loop {
-            if let Some(lock) = Self::attempt(path, on_release, libc::F_OFD_SETLKW)? {
+            // A blocking attempt is never `Busy`.
+            if let Attempt::Locked(lock) = Self::attempt(path, on_release, libc::F_OFD_SETLKW)? {
                 return Ok(lock);
             }
         }
@@ -52,37 +53,45 @@ impl FileLock {
     /// The file cannot be created, opened or locked.
     pub fn try_acquire(path: &Path, on_release: OnRelease) -> io::Result<Option<Self>> {
         loop {
-            match Self::attempt(path, on_release, libc::F_OFD_SETLK) {
-                Ok(Some(lock)) => return Ok(Some(lock)),
+            match Self::attempt(path, on_release, libc::F_OFD_SETLK)? {
+                Attempt::Locked(lock) => return Ok(Some(lock)),
                 // The file was replaced under us: try the new one.
-                Ok(None) => {}
-                Err(e) if is_busy(&e) => return Ok(None),
-                Err(e) => return Err(e),
+                Attempt::Replaced => {}
+                Attempt::Busy => return Ok(None),
             }
         }
     }
 
-    /// One lock attempt: `None` when the locked file no longer has the name.
-    fn attempt(
-        path: &Path,
-        on_release: OnRelease,
-        command: libc::c_int,
-    ) -> io::Result<Option<Self>> {
+    /// One lock attempt.
+    fn attempt(path: &Path, on_release: OnRelease, command: libc::c_int) -> io::Result<Attempt> {
         let file = open_lock_file(path)?;
-        set_write_lock(&file, command)?;
+        if !set_write_lock(&file, command)? {
+            return Ok(Attempt::Busy);
+        }
         // A holder that unlinks on release leaves a waiter with a lock on a
         // nameless file, which protects nothing.
         // Portage: lib/portage/locks.py, _lockfile_was_removed
         let held = file.metadata()?;
         match std::fs::metadata(path) {
-            Ok(named) if (held.dev(), held.ino()) == (named.dev(), named.ino()) => Ok(Some(Self {
-                file,
-                path: path.to_path_buf(),
-                on_release,
-            })),
-            _ => Ok(None),
+            Ok(named) if (held.dev(), held.ino()) == (named.dev(), named.ino()) => {
+                Ok(Attempt::Locked(Self {
+                    file,
+                    path: path.to_path_buf(),
+                    on_release,
+                }))
+            }
+            _ => Ok(Attempt::Replaced),
         }
     }
+}
+
+/// What one lock attempt found.
+enum Attempt {
+    Locked(FileLock),
+    /// Another holder has the lock.
+    Busy,
+    /// The locked file no longer has the name.
+    Replaced,
 }
 
 impl Drop for FileLock {
@@ -141,8 +150,8 @@ fn open_lock_file(path: &Path) -> io::Result<File> {
 }
 
 /// Takes a write lock on the whole of `file` with `command`, `F_OFD_SETLK`
-/// or `F_OFD_SETLKW`.
-fn set_write_lock(file: &File, command: libc::c_int) -> io::Result<()> {
+/// or `F_OFD_SETLKW`: `false` when another holder has it.
+fn set_write_lock(file: &File, command: libc::c_int) -> io::Result<bool> {
     // SAFETY: `flock` is plain data and all zeroes is a valid value: the
     // whole file, and the zero `l_pid` that open file description locks need.
     let mut request: libc::flock = unsafe { std::mem::zeroed() };
@@ -151,18 +160,15 @@ fn set_write_lock(file: &File, command: libc::c_int) -> io::Result<()> {
     loop {
         // SAFETY: the fd is open and `request` outlives the call.
         if unsafe { libc::fcntl(file.as_raw_fd(), command, &request) } == 0 {
-            return Ok(());
+            return Ok(true);
         }
         let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::Interrupted {
-            return Err(e);
+        match e.raw_os_error() {
+            Some(libc::EINTR) => {}
+            Some(libc::EAGAIN | libc::EACCES) => return Ok(false),
+            _ => return Err(e),
         }
     }
-}
-
-/// Whether a non-blocking lock failed only because another holder has it.
-fn is_busy(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::EACCES))
 }
 
 #[cfg(test)]
@@ -203,6 +209,26 @@ mod tests {
         assert_eq!(mode & 0o7777, 0o660);
         drop(held);
         assert!(!path.exists());
+    }
+
+    /// A lock file that cannot be created is an error, not a busy lock: a
+    /// caller would announce a wait for nobody.
+    #[test]
+    fn a_denied_lock_file_is_not_reported_busy() {
+        // SAFETY: `geteuid` takes no arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = TempDir::new("portage-util-lock-denied");
+        let closed = dir.path().join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let tried = FileLock::try_acquire(&closed.join("x.lock"), OnRelease::Keep);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            tried.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
     }
 
     /// An existing target keeps its contents.
