@@ -352,6 +352,7 @@
 - [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in structured events on an inherited descriptor: the one line formatter,
 - [crates/portage-util/src/lib.rs](portage-util/lib.md) — Filesystem helpers shared by the portage-* crates.
 - [crates/portage-util/src/lockfile.rs](portage-util/lockfile.md) — The one lock primitive portuale shares with Portage.
+- [crates/portage-util/src/perms.rs](portage-util/perms.md) — Owners, groups and modes of what portuale writes (backlog 1536). The owner approved "adopt the portage user, permissions compatible".
 - [crates/portage-util/src/portage_ids.rs](portage-util/portage_ids.md) — The one lookup of the `portage` user and group.
 - [crates/portage-util/src/profile.rs](portage-util/profile.md) — Context moved out of the code comments.
 - [crates/portage-util/src/temp_dir.rs](portage-util/temp_dir.md) — A scratch directory that removes itself, plus a process-level stale sweep.

@@ -180,25 +180,11 @@ pub fn layout_hashes(repo: &Path) -> Vec<String> {
     v
 }
 
-/// Writes `bytes` to `path` through a temporary file in the same
-/// directory and a rename (mode 0644).
+/// Writes `bytes` to `path` through a temporary file and a rename. A file
+/// that is replaced keeps its owner, group and mode; a new one is 0644.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let dir = path.parent().ok_or("no parent directory")?;
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
-    let result = std::fs::write(&tmp, bytes)
-        .and_then(|()| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", path.display()));
-    }
-    Ok(())
+    portage_util::perms::replace_keeping(path, bytes, Some(0o644))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Writes `text` to `path` through [`write_atomic`]. Returns `false` and

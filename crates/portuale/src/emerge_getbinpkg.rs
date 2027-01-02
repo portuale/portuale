@@ -777,7 +777,7 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
             // Either way the in-memory index above is what the run resolves from.
             let write_error = (|| {
                 if let Some(parent) = cached_file.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    portage_util::perms::create_state_dir(parent).map_err(|e| e.to_string())?;
                 }
                 portage_fetch::manifest_write::write_atomic(&cached_file, staged.as_bytes())
             })();
@@ -1956,7 +1956,7 @@ fn resolve_binpkg(
             let log_ready = log_path
                 .parent()
                 .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-                && std::fs::write(&log_path, block.as_bytes()).is_ok()
+                && write_failure_log(&log_path, &block)
                 && std::fs::metadata(&log_path).is_ok_and(|st| st.len() > 0);
             print!("{block}");
             print!(
@@ -2156,7 +2156,7 @@ fn report_digest_failure(block: &str, ctx: &DigestFailureCtx<'_>) -> String {
         && log_path
             .parent()
             .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-        && std::fs::write(&log_path, block.as_bytes()).is_ok()
+        && write_failure_log(&log_path, block)
         && std::fs::metadata(&log_path).is_ok_and(|st| st.len() > 0);
     print!("{block}");
     print!(
@@ -2555,7 +2555,8 @@ pub(crate) fn fetch_binpkg_bytes(
     } = args;
     let final_dest = dest_dir.join(dest_rel);
     if let Some(parent) = final_dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(dest_dir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let uri = format!("{}/{rel}", sync_uri.trim_end_matches('/'));
     // Downloaded as `<file>.partial`, renamed once verified.
@@ -2635,7 +2636,8 @@ pub(crate) fn download_and_verify(
     // The lock file lives beside the destination, so its directory must
     // exist before the lock is taken.
     if let Some(parent) = final_dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(args.pkgdir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     // Hold the destination lock across fetch, verify and rename so two runs
     // for the same file never read a half-written `.partial` or remove the
@@ -2766,6 +2768,7 @@ fn fetch_verify_and_place(args: FetchPlaceArgs<'_, '_>) -> Result<(), DownloadEr
         return Err(digest_mismatch_error(&dest, &mismatch, &renamed));
     }
     std::fs::rename(&dest, final_dest).map_err(|e| format!("{}: {e}", final_dest.display()))?;
+    portage_util::perms::inherit(final_dest, dl.pkgdir);
     Ok(())
 }
 
@@ -3003,6 +3006,13 @@ pub(crate) fn portage_quiet_enabled(merge_options: &MergeOptions) -> bool {
         || std::env::var("PORTAGE_QUIET").as_deref() == Ok("1")
 }
 
+/// Writes `block` as a package's build log; `false` when it cannot be written.
+fn write_failure_log(log_path: &Path, block: &str) -> bool {
+    let written = std::fs::write(log_path, block.as_bytes()).is_ok();
+    portage_util::perms::set_portage_owned(log_path, 0o660);
+    written
+}
+
 /// Append `text` to a pretend pass staging capture (created by the runner
 /// before the entry runs).
 fn append_pretend_log(log_path: &Path, text: &str) -> Result<(), String> {
@@ -3096,7 +3106,8 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
     // The lock file lives beside the destination, so its directory must
     // exist before the lock is taken.
     if let Some(parent) = target.dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(&target.dest_dir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let success_line = |dest: &Path| -> Result<(), String> {
         if portage_quiet_enabled(merge_options) {
@@ -3199,6 +3210,7 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
     }
     std::fs::rename(&partial, &target.dest)
         .map_err(|e| format!("{}: {e}", target.dest.display()))?;
+    portage_util::perms::inherit(&target.dest, &target.dest_dir);
     record_index(&target.dest)?;
     success_line(&target.dest)?;
     Ok(target.dest)

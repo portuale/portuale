@@ -639,6 +639,7 @@ pub(crate) fn open_log_file(log_file: &Path) -> Result<LogSink, String> {
             .append(true)
             .open(log_file)
             .map_err(|e| format!("{}: {e}", log_file.display()))?;
+        portage_util::perms::set_portage_owned(log_file, 0o660);
         let g = f
             .try_clone()
             .map_err(|e| format!("{}: {e}", log_file.display()))?;
@@ -653,6 +654,7 @@ pub(crate) fn open_log_file(log_file: &Path) -> Result<LogSink, String> {
         .append(true)
         .open(log_file)
         .map_err(|e| format!("{}: {e}", log_file.display()))?;
+    portage_util::perms::set_portage_owned(log_file, 0o660);
     let (out_r, out_w) = cloexec_pipe("build-log stdout")?;
     let (err_r, err_w) = cloexec_pipe("build-log stderr")?;
     let (done_tx, done_rx) = std::sync::mpsc::channel();

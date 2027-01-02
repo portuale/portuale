@@ -394,7 +394,9 @@ fn mirror_url(args: MirrorUrlArgs<'_>) -> String {
             MirrorLayoutConfig::parse(&String::from_utf8_lossy(&text)).ok()
         } else {
             let tmpfile = distdir.join(format!(".layout.conf.{}", url_hostname(mirror)));
-            wget_fetch(&format!("{mirror}/distfiles/layout.conf"), &tmpfile)
+            let fetched = wget_fetch(&format!("{mirror}/distfiles/layout.conf"), &tmpfile);
+            share_distfile(&tmpfile);
+            fetched
                 .ok()
                 .and_then(|()| std::fs::read(&tmpfile).ok())
                 .and_then(|text| MirrorLayoutConfig::parse(&String::from_utf8_lossy(&text)).ok())
@@ -411,13 +413,8 @@ fn mirror_url(args: MirrorUrlArgs<'_>) -> String {
                     structure: config.structure.clone(),
                 },
             );
-            // Write a sibling, then rename over (Portage's `atomic_ofstream`).
-            let tmp = cache_path.with_extension(format!("json.{}", std::process::id()));
-            if std::fs::write(&tmp, serialize_mirror_cache(&cache)).is_ok() {
-                let _ = std::fs::rename(&tmp, cache_path);
-            } else {
-                let _ = std::fs::remove_file(&tmp);
-            }
+            let text = serialize_mirror_cache(&cache);
+            let _ = portage_util::perms::replace_keeping(cache_path, text.as_bytes(), None);
         }
         config
     });
@@ -469,6 +466,7 @@ fn copy_from_fsmirrors(
         });
         match std::fs::copy(&source, dest) {
             Ok(_) => {
+                share_distfile(dest);
                 eprintln!("Local mirror has file: {filename}");
                 return Ok(true);
             }
@@ -513,6 +511,13 @@ fn download_path(dest: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Gives a file in `DISTDIR` to the portage group. A symbolic link is left
+/// alone: it points outside.
+// Portage: lib/portage/package/ebuild/fetch.py, fetch
+fn share_distfile(path: &Path) {
+    portage_util::perms::grant_portage(path, 0o664);
+}
+
 /// Rename target for a bad distfile or partial: the final name with the
 /// partial suffix dropped, then `._checksum_failure_<n>`.
 // Portage: lib/portage/package/ebuild/fetch.py, _checksum_failure_temp_file
@@ -532,6 +537,7 @@ fn set_aside_bad_file(path: &Path) -> std::io::Result<PathBuf> {
         bad = checksum_failure_path(path, index);
     }
     std::fs::rename(path, &bad)?;
+    share_distfile(&bad);
     Ok(bad)
 }
 
@@ -622,7 +628,7 @@ pub fn fetch_src_uri(
         return Ok(Vec::new());
     }
 
-    std::fs::create_dir_all(&options.distdir)
+    portage_util::perms::create_distdir(&options.distdir)
         .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
 
     if !options.verify_digests {
@@ -833,6 +839,7 @@ pub fn fetch_src_uri(
                         )
                     },
                 );
+                share_distfile(&partial);
                 match attempt {
                     Ok(()) => match verify_digests(&partial, &checked) {
                         Ok(()) => {
@@ -874,6 +881,7 @@ pub fn fetch_src_uri(
                 ));
             }
         }
+        share_distfile(&dest);
         print_verified_line(&entry.filename, &checked);
         filenames.push(entry.filename.clone());
     }
@@ -897,7 +905,7 @@ pub fn fetch_unverified(
 ) -> Result<Vec<String>, String> {
     let entries =
         flatten_src_uri(src_uri, |_, _| true).map_err(|e| format!("{}: {e}", pkg_dir.display()))?;
-    std::fs::create_dir_all(&options.distdir)
+    portage_util::perms::create_distdir(&options.distdir)
         .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
     let repo_root = crate::ebuild_phases::repo_root_for(pkg_dir);
     let thirdpartymirrors = repo_root
@@ -922,6 +930,7 @@ pub fn fetch_unverified(
         let name = group[0].filename.clone();
         filenames.push(name.clone());
         if !wanted.contains(&name) {
+            share_distfile(&options.distdir.join(&name));
             continue;
         }
         let dest = options.distdir.join(&name);
@@ -971,6 +980,7 @@ pub fn fetch_unverified(
                     )
                 },
             );
+            share_distfile(&dest);
             match attempt {
                 Ok(()) if is_nonempty_file(&dest) => {
                     fetched = true;

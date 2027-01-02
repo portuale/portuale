@@ -1065,19 +1065,23 @@ where
         distdir: &Path,
         commands: Option<&portage_fetch::FetchCommands>,
     ) -> Result<PathBuf, String> {
-        std::fs::create_dir_all(distdir).map_err(|e| format!("{}: {e}", distdir.display()))?;
+        portage_util::perms::create_distdir(distdir)
+            .map_err(|e| format!("{}: {e}", distdir.display()))?;
         let dest = distdir.join(&entry.filename);
         if dest.is_file() {
+            portage_util::perms::grant_portage(&dest, 0o664);
             return Ok(dest);
         }
-        self.fetcher.fetch(&FetchRequest {
+        let fetched = self.fetcher.fetch(&FetchRequest {
             filename: &entry.filename,
             uri: &entry.uri,
             dest: &dest,
             resume: false,
             commands,
             vars: Default::default(),
-        })?;
+        });
+        portage_util::perms::grant_portage(&dest, 0o664);
+        fetched?;
         Ok(dest)
     }
 }

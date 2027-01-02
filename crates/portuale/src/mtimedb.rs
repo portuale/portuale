@@ -625,7 +625,8 @@ fn parse_binpkg(record: &str) -> Option<ResumeBinpkg> {
 fn write_content(root: &Path, content: &str) -> Result<(), String> {
     let path = mtimedb_path(root);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_state_dir(parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let base = path
         .file_name()

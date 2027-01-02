@@ -708,6 +708,7 @@ fn write_packages_blocks(args: WritePackagesBlocksArgs<'_>) -> Result<(), String
 
     let path = pkgdir.join("Packages");
     std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    portage_util::perms::inherit(&path, pkgdir);
     sync_packages_gz(SyncPackagesGzArgs {
         pkgdir,
         contents: text.as_bytes(),
@@ -1004,8 +1005,13 @@ pub(crate) fn write_packages_gz(
         encoder
             .finish()
             .map_err(|e| format!("{}: {e}", tmp_path.display()))?;
+        if let Ok(old) = std::fs::metadata(&gz_path) {
+            portage_util::perms::keep_from(&tmp_path, &old);
+        }
         std::fs::rename(&tmp_path, &gz_path)
-            .map_err(|e| format!("{} -> {}: {e}", tmp_path.display(), gz_path.display()))
+            .map_err(|e| format!("{} -> {}: {e}", tmp_path.display(), gz_path.display()))?;
+        portage_util::perms::inherit(&gz_path, pkgdir);
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp_path);
@@ -1188,7 +1194,8 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
             .join(format!("{}.{binpkg_extension}", env.split.pf)),
     };
     if let Some(parent) = binpkg_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(&options.pkgdir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
 
     // Temp-file-then-rename: `__dyn_package` writes a same-directory temp file,
@@ -1224,6 +1231,7 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
     }
     std::fs::rename(&tmp_path, &binpkg_path)
         .map_err(|e| format!("{} -> {}: {e}", tmp_path.display(), binpkg_path.display()))?;
+    portage_util::perms::inherit(&binpkg_path, &options.pkgdir);
 
     let cpv = format!("{}/{}", env.category, env.split.pf);
     let metadata = ebuild_phases::repo_root_for(&env.pkg_dir)
@@ -1707,6 +1715,10 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
     if binpkg_path.exists() {
         return Ok(None);
     }
+    if let Some(parent) = binpkg_path.parent() {
+        portage_util::perms::create_dirs_inheriting(&options.pkgdir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
 
     // Error shapes mirror `read_to_string`: io error, ENOENT for missing, UTF-8
     // error text for non-UTF-8 CONTENTS.
@@ -1789,6 +1801,7 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
     }
     std::fs::rename(&tmp_path, &binpkg_path)
         .map_err(|e| format!("{} -> {}: {e}", tmp_path.display(), binpkg_path.display()))?;
+    portage_util::perms::inherit(&binpkg_path, &options.pkgdir);
 
     // `$PKGDIR/Packages` entry from the vdb's own build-info files.
     let bi = |k: &str| {

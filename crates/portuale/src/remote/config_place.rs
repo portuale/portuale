@@ -319,7 +319,7 @@ pub(crate) fn place_client_root(
         None => server_root.join("var/cache/edb"),
     }
     .join("binhost");
-    if std::fs::create_dir_all(&cache).is_ok() {
+    if portage_util::perms::create_state_dir(&cache).is_ok() {
         std::fs::create_dir_all(root.join("var/cache/edb")).map_err(io)?;
         std::os::unix::fs::symlink(&cache, root.join("var/cache/edb/binhost")).map_err(io)?;
     }

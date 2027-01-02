@@ -92,6 +92,18 @@ pub(crate) fn run_depend_phase(
     Ok(portage_repo::parse_aux_entry(&text))
 }
 
+/// Writes one dependency cache entry the portage group can replace. The
+/// cache is an optimisation, so a failure is ignored.
+// Portage: lib/portage/cache/flat_hash.py, _setitem
+fn write_depcache_entry(dir: &Path, pf: &str, body: &str) {
+    let top = portage_repo::depcachedir();
+    if portage_util::perms::create_depcache_dir(&top, dir).is_ok()
+        && crate::regen::write_entry(dir, pf, body).is_ok()
+    {
+        portage_util::perms::set_portage_group(&dir.join(pf), 0o664);
+    }
+}
+
 /// Cache-miss provider: regenerates one ebuild's aux metadata by running its
 /// `depend` phase, in the same `HashMap` shape `read_md5_cache` returns.
 ///
@@ -157,7 +169,7 @@ pub(crate) fn depend_phase_metadata(
     if let Ok(body) = crate::regen::render_entry(&md, &ebuild, repo_location, &masters, true)
         && let Some(dir) = depcache.parent()
     {
-        let _ = crate::regen::write_entry(dir, pf, &body);
+        write_depcache_entry(dir, pf, &body);
     }
     Ok(md)
 }

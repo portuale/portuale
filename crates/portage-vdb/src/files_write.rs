@@ -372,49 +372,18 @@ fn update_snapshot_field(path: &Path, name: &str, data: &[u8]) -> Result<()> {
     fs::write(path, body).map_err(|e| Error::io(path, e))
 }
 
-/// Portage's `write_atomic`: follow symlinks, write a temporary file in
-/// the same directory, copy the mode of the file it replaces, then
-/// `rename` over the target.
+/// Portage's `write_atomic`: follow symlinks and replace the file, keeping
+/// its owner, group and mode.
 // Portage: lib/portage/util/__init__.py, atomic_ofstream
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    use std::io::Write as _;
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     create_parent(&target)?;
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let base = target
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut n = 0u32;
-    let (tmp, mut file) = loop {
-        let tmp = parent.join(format!("{base}.{}.{n}", std::process::id()));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-        {
-            Ok(f) => break (tmp, f),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-            Err(e) => return Err(Error::io(tmp, e)),
-        }
-    };
-    let result = (|| {
-        file.write_all(data)?;
-        if let Ok(st) = fs::metadata(&target) {
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(st.mode() & 0o7777))?;
-        }
-        drop(file);
-        fs::rename(&tmp, &target)
-    })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&tmp);
-        return Err(Error::io(target, e));
-    }
-    Ok(())
+    portage_util::perms::replace_keeping(&target, data, None).map_err(|e| Error::io(target, e))
 }
 
 fn create_parent(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        portage_util::perms::create_state_dir(parent).map_err(|e| Error::io(parent, e))?;
     }
     Ok(())
 }
@@ -635,7 +604,13 @@ impl WriteTxn for FilesTxn<'_> {
         let out = format_preserved_libs(&libs.entries);
         let path = self.db.store_path(PRESERVED_LIBS_PATH)?;
         create_parent(&path)?;
-        fs::write(&path, out).map_err(|e| Error::io(path, e))
+        let new = !path.exists();
+        fs::write(&path, out).map_err(|e| Error::io(&path, e))?;
+        if new {
+            // Portage: lib/portage/util/_dyn_libs/PreservedLibsRegistry.py, store
+            portage_util::perms::set_portage_group(&path, 0o660);
+        }
+        Ok(())
     }
 
     /// `create_dir_all` of the parent, then `"<path> <md5>\n"` per entry

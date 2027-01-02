@@ -34,8 +34,8 @@ impl VdbLock {
     /// # Errors
     ///
     /// The lock file cannot be created or locked.
-    pub fn acquire(vdb: &Path) -> Result<Self> {
-        let vdb = spelled(vdb);
+    pub fn acquire(requested: &Path) -> Result<Self> {
+        let vdb = spelled(requested);
         let slot = slot(&vdb);
         let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(shared) = held.upgrade() {
@@ -47,6 +47,9 @@ impl VdbLock {
             return Ok(Self { _held: None });
         }
         let lock = Arc::new(lock_sibling(&vdb, &vdb)?);
+        if let Some(root) = root_of(requested) {
+            portage_util::perms::ensure_state_dirs(root);
+        }
         *held = Arc::downgrade(&lock);
         Ok(Self { _held: Some(lock) })
     }
@@ -89,6 +92,7 @@ impl WorldLock {
     /// A lock file cannot be created or locked.
     // Portage: lib/portage/_sets/files.py, WorldSelectedSet.lock
     pub fn acquire(root: &Path) -> Result<Self> {
+        portage_util::perms::ensure_state_dirs(root);
         let dir = root.join("var/lib/portage");
         let lock = |name: &str| lock_sibling(&dir.join(name), &dir.join(name));
         Ok(Self {
@@ -96,6 +100,13 @@ impl WorldLock {
             _world_sets: lock("world_sets")?,
         })
     }
+}
+
+/// The root whose installed database `vdb` is, when it is in the usual place.
+fn root_of(vdb: &Path) -> Option<&Path> {
+    vdb.ends_with("var/db/pkg")
+        .then(|| vdb.ancestors().nth(3))
+        .flatten()
 }
 
 /// `vdb` spelled the same whatever spelling of the root the caller has.

@@ -1185,6 +1185,7 @@ fn write_extract_log(log: &Path, facts: &ExtractLogFacts<'_>) -> Result<(), Stri
         .append(true)
         .open(log)
         .map_err(|e| format!("{}: {e}", log.display()))?;
+    portage_util::perms::set_portage_owned(log, 0o660);
     let text = extract_log_text(facts);
     let err = |e: std::io::Error| format!("{}: {e}", log.display());
     if log.extension().is_some_and(|ext| ext == "gz") {

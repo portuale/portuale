@@ -32,11 +32,16 @@ pub(crate) fn append_emerge_log(message: &str) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("emerge.log");
+    let new = !path.exists();
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("emerge.log"))
+        .open(&path)
     {
+        if new {
+            portage_util::perms::set_portage_owned(&path, 0o660);
+        }
         // One write, so that parallel merges do not mix their lines.
         let _ = file.write_all(format!("{secs}: {message}\n").as_bytes());
     }

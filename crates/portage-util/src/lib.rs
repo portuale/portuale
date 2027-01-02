@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 mod event;
 pub mod lockfile;
+pub mod perms;
 mod portage_ids;
 pub mod profile;
 mod temp_dir;

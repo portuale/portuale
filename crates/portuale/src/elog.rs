@@ -395,6 +395,7 @@ pub fn save_process(
         .map_err(|e| format!("{}: {e}", subdir.display()))?;
     let path = subdir.join(filename);
     std::fs::write(&path, fulltext).map_err(|e| format!("{}: {e}", path.display()))?;
+    portage_util::perms::inherit_with_owner(&path, &subdir);
     Ok(path)
 }
 
@@ -419,6 +420,7 @@ pub fn save_summary_process(logdir: &Path, key: &str, fulltext: &str) -> Result<
         utc_stamp(),
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
+    portage_util::perms::inherit_with_owner(&path, &elogdir);
     Ok(path)
 }
 

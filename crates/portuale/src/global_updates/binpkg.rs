@@ -349,6 +349,7 @@ struct MoveSlotArgs<'a> {
 struct WriteMovedArgs<'a> {
     full_path: &'a Path,
     update_path: &'a Path,
+    pkgdir: &'a Path,
     allocated: &'a Path,
     pairs: &'a [(Vec<u8>, Vec<u8>)],
     meta: &'a FileMeta,
@@ -652,6 +653,7 @@ fn move_binpkg(
             WriteMovedArgs {
                 full_path: &full_path,
                 update_path: &update_path,
+                pkgdir: &state.pkgdir,
                 allocated: &allocated,
                 pairs: &pairs,
                 meta: &meta,
@@ -785,13 +787,15 @@ fn write_moved_binpkg(args: WriteMovedArgs<'_>, writer: &WriterConfig<'_>) -> Re
     let WriteMovedArgs {
         full_path,
         update_path,
+        pkgdir,
         allocated,
         pairs,
         meta,
         basename,
     } = args;
     if let Some(parent) = update_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(pkgdir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let _lock = PortageLockfile::acquire_new_lockfile(update_path)?;
     std::fs::copy(full_path, update_path)
@@ -805,10 +809,12 @@ fn write_moved_binpkg(args: WriteMovedArgs<'_>, writer: &WriterConfig<'_>) -> Re
         }
     }
     if let Some(parent) = allocated.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        portage_util::perms::create_dirs_inheriting(pkgdir, parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     std::fs::rename(update_path, allocated)
         .map_err(|e| format!("{} -> {}: {e}", update_path.display(), allocated.display()))?;
+    portage_util::perms::inherit(allocated, pkgdir);
     Ok(())
 }
 
@@ -1232,6 +1238,9 @@ fn rewrite_gpkg_file(
         file.write_all(&[0u8; 1024])
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
         drop(file);
+        if let Ok(old) = std::fs::metadata(path) {
+            portage_util::perms::keep_from(&tmp, &old);
+        }
         std::fs::rename(&tmp, path)
             .map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
     })();
@@ -1528,6 +1537,7 @@ fn write_binpkg_index(
         text.push_str("\n\n");
     }
     std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    portage_util::perms::inherit(&path, pkgdir);
     if writer.compress_index {
         write_packages_gz(pkgdir, text.as_bytes(), writer.now)?;
     } else {
