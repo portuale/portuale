@@ -1,6 +1,8 @@
 //! The host's `portage` user and group, looked up by name.
 
 use std::ffi::CString;
+use std::os::unix::process::CommandExt as _;
+use std::process::Command;
 
 /// A user as a process takes it on: its uid, primary group and the
 /// supplementary groups the group database gives it.
@@ -12,6 +14,35 @@ pub struct PortageUser {
     pub gid: u32,
     /// Portage's `userpriv_groups`: every group of the user.
     pub groups: Vec<u32>,
+}
+
+impl PortageUser {
+    /// Makes `command` run as this user with its supplementary groups and
+    /// umask 002, and `LOGNAME` naming it.
+    // Portage: lib/portage/package/ebuild/fetch.py, _userpriv_spawn_kwargs and _spawn_fetch
+    pub fn run_command_as(&self, command: &mut Command) {
+        let (uid, gid, groups) = (self.uid, self.gid, self.groups.clone());
+        command.env("LOGNAME", user_name());
+        // SAFETY: the closure makes only async-signal-safe calls, on values
+        // built before the fork.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setgid(gid) != 0
+                    || libc::setgroups(groups.len() as _, groups.as_ptr()) != 0
+                    || libc::setuid(uid) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::umask(0o002);
+                Ok(())
+            });
+        }
+    }
+}
+
+/// `PORTAGE_USERNAME`, else `portage`.
+fn user_name() -> String {
+    std::env::var("PORTAGE_USERNAME").unwrap_or_else(|_| "portage".to_string())
 }
 
 /// The id of the host group `PORTAGE_GRPNAME` (default `portage`); `None`
@@ -55,9 +86,7 @@ pub fn group_gid(name: &str) -> Option<u32> {
 // Portage: lib/portage/data.py, portage_uid, _get_global (userpriv_groups)
 #[must_use]
 pub fn portage_user(username: Option<&str>) -> Option<PortageUser> {
-    let name = username.map(str::to_owned).unwrap_or_else(|| {
-        std::env::var("PORTAGE_USERNAME").unwrap_or_else(|_| "portage".to_string())
-    });
+    let name = username.map_or_else(user_name, str::to_owned);
     let name = CString::new(name).ok()?;
     let mut buffer = vec![0u8; 1024];
     let (uid, gid) = loop {

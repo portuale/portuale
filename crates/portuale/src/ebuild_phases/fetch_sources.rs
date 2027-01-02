@@ -239,6 +239,7 @@ pub(crate) fn fetch_options_for(args: FetchOptionsForArgs<'_>) -> FetchOptions {
         portage_ssh_opts: fetch_config
             .as_ref()
             .and_then(fetch::portage_ssh_opts_from_config),
+        userfetch: fetch::userfetch_user(features),
         ro_distdirs: resolved_ro_distdirs(env, config_root, root),
         mirror_cache_now: None,
         // Same env-var shortcut as `distlocks`.

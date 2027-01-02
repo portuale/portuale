@@ -397,6 +397,9 @@ pub struct FetchCommandVars<'a> {
     /// Portage `mysettings.get("PORTAGE_SSH_OPTS")` (used by the shipped
     /// `FETCHCOMMAND_SSH`/`_SFTP` templates as `"${PORTAGE_SSH_OPTS}"`).
     pub portage_ssh_opts: Option<&'a str>,
+    /// The user the fetch command runs as (`FEATURES=userfetch`), in the
+    /// distfiles directory; `None` runs it as the caller.
+    pub run_as: Option<&'a portage_util::PortageUser>,
 }
 
 /// The `DIGESTS` fetch-command variable for one Manifest entry (Portage
@@ -706,6 +709,22 @@ fn plan_fetch_command(args: PlanFetchCommandArgs<'_>) -> Result<PlannedFetch, St
     })
 }
 
+/// The child process of one planned fetch.
+fn fetch_process(
+    planned: &PlannedFetch,
+    distdir: &Path,
+    run_as: Option<&portage_util::PortageUser>,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(&planned.prog);
+    command.args(&planned.args);
+    if let Some(user) = run_as {
+        // The caller's working directory may be closed to that user.
+        command.current_dir(distdir);
+        user.run_command_as(&mut command);
+    }
+    command
+}
+
 /// How often a running download's destination is measured.
 const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -786,14 +805,13 @@ pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), 
         vars,
         commands,
     })?;
-    if let Some(warning) = planned.file_param_warning {
+    if let Some(warning) = &planned.file_param_warning {
         // Names match: Portage still prints the warning before running
         // the command; there is no `Err` to carry it here, so it goes to
         // stderr.
         eprint!("{warning}");
     }
-    let mut child = std::process::Command::new(&planned.prog)
-        .args(&planned.args)
+    let mut child = fetch_process(&planned, distdir, vars.run_as)
         .spawn()
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     let status = wait_reporting(&mut child, dest, progress)
@@ -832,7 +850,7 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
         vars,
         commands,
     })?;
-    if let Some(warning) = planned.file_param_warning {
+    if let Some(warning) = &planned.file_param_warning {
         eprint!("{warning}");
     }
     let _ = std::io::stdout().flush();
@@ -840,8 +858,7 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
         .as_fd()
         .try_clone_to_owned()
         .map_err(|e| format!("stdout: {e}"))?;
-    let mut child = std::process::Command::new(&planned.prog)
-        .args(&planned.args)
+    let mut child = fetch_process(&planned, distdir, vars.run_as)
         .stderr(std::process::Stdio::from(out))
         .spawn()
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
@@ -913,8 +930,7 @@ pub fn download_with_commands_quiet(
         summary,
         stderr: String::new(),
     })?;
-    let output = std::process::Command::new(&planned.prog)
-        .args(&planned.args)
+    let output = fetch_process(&planned, distdir, vars.run_as)
         .args(extra_args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -960,13 +976,29 @@ pub fn download_via_wget_with_progress(
     resume: bool,
     progress: Option<FetchProgress<'_>>,
 ) -> Result<(), String> {
+    download_via_wget_vars(uri, dest, resume, FetchCommandVars::default(), progress)
+}
+
+/// [`download_via_wget_with_progress`] with the variables and the user of the
+/// fetch given.
+///
+/// # Errors
+///
+/// The command cannot be run or fails.
+pub fn download_via_wget_vars(
+    uri: &str,
+    dest: &Path,
+    resume: bool,
+    vars: FetchCommandVars<'_>,
+    progress: Option<FetchProgress<'_>>,
+) -> Result<(), String> {
     let distdir = dest.parent().unwrap_or_else(|| Path::new("."));
     download_with_commands(DownloadWithCommandsArgs {
         uri,
         dest,
         resume,
         distdir,
-        vars: FetchCommandVars::default(),
+        vars,
         commands: &FetchCommands::default(),
         progress,
     })

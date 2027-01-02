@@ -2599,6 +2599,8 @@ pub(crate) fn fetch_binpkg_bytes(
                 vars: portage_fetch::FetchCommandVars {
                     digests: None,
                     portage_ssh_opts: ssh_opts.as_deref(),
+                    // Portage downloads binary packages as the caller.
+                    run_as: None,
                 },
                 commands: &commands,
                 progress: emit.then_some(&report as &(dyn Fn(u64) + Sync)),

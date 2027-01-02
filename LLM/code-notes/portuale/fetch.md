@@ -150,3 +150,11 @@ Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, dig
 
 ## fn fetch_all: complete leftover partial
 A `.__download__` that already verifies (run killed before the rename) is renamed into place before `discard_bad_distfile_state` can move it aside as a full wrong one. Extends #1381.
+
+## fn userfetch_user
+Backlog 1537. Portage drops to the portage user for distfiles only: `EbuildFetcher` and `doebuild` drop the whole fetch process (`fetch.py` `_drop_privs_userfetch`), `_spawn_fetch` the fetch command. `_emerge/BinpkgFetcher.py` never drops, so binary packages and the binhost index are downloaded as the caller here too.
+- portuale keeps the process root and drops only the fetch command. What Portage would also write as that user is handed over afterwards (`share_distfile`, `set_portage_owned` on a local-mirror copy).
+- `mrg-director`'s own fetch path passes no user.
+
+## fn ensure_distdir
+Portage `_ensure_distdir` asks whether the fetch user can create a file by running a shell as that user, so ACLs and mount options count. Only a directory that already existed is fixed recursively.

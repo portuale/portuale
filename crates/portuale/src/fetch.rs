@@ -84,6 +84,8 @@ pub struct FetchOptions {
     /// The resolved `FETCHCOMMAND`/`RESUMECOMMAND` family; `None` keeps the
     /// `make.globals` defaults. Built via [`fetch_commands_from_config`].
     pub fetch_commands: Option<portage_fetch::FetchCommands>,
+    /// The user fetch commands run as; see [`userfetch_user`].
+    pub userfetch: Option<portage_util::PortageUser>,
     /// The package this fetch runs for, `category/package-version`, when it is
     /// part of an emerge run. It keys the `fetch` events; `None` elsewhere.
     pub cpv: Option<String>,
@@ -113,6 +115,7 @@ impl Default for FetchOptions {
             checksum_failure_max_tries: 5,
             checksum_filter: None,
             fetch_commands: None,
+            userfetch: None,
             cpv: None,
             ro_distdirs: Vec::new(),
             portage_ssh_opts: None,
@@ -125,8 +128,16 @@ impl Default for FetchOptions {
 /// the non-resume `FETCHCOMMAND` for index/`layout.conf` fetches, while
 /// `fetch_src_uri` dispatches fresh-vs-resume through the `Fetcher` seam.
 // Portage: cnf/make.globals, FETCHCOMMAND
-pub(crate) fn wget_fetch(uri: &str, dest: &Path) -> Result<(), String> {
-    portage_fetch::download_via_wget(uri, dest, false)
+pub(crate) fn wget_fetch(
+    uri: &str,
+    dest: &Path,
+    run_as: Option<&portage_util::PortageUser>,
+) -> Result<(), String> {
+    let vars = portage_fetch::FetchCommandVars {
+        run_as,
+        ..Default::default()
+    };
+    portage_fetch::download_via_wget_vars(uri, dest, false, vars, None)
 }
 
 /// Output-captured sibling of [`wget_fetch`] for the binhost index refresh,
@@ -355,6 +366,8 @@ struct MirrorUrlArgs<'a> {
     distdir: &'a Path,
     cache_path: Option<&'a Path>,
     now: f64,
+    /// The user a `layout.conf` download runs as.
+    run_as: Option<&'a portage_util::PortageUser>,
 }
 
 /// The URL (or local path, for a `/`-rooted mirror) of `filename` under
@@ -370,6 +383,7 @@ fn mirror_url(args: MirrorUrlArgs<'_>) -> String {
         distdir,
         cache_path,
         now,
+        run_as,
     } = args;
     use portage_fetch::layout::MirrorLayoutConfig;
     use portage_fetch::mirror_cache::{
@@ -394,7 +408,7 @@ fn mirror_url(args: MirrorUrlArgs<'_>) -> String {
             MirrorLayoutConfig::parse(&String::from_utf8_lossy(&text)).ok()
         } else {
             let tmpfile = distdir.join(format!(".layout.conf.{}", url_hostname(mirror)));
-            let fetched = wget_fetch(&format!("{mirror}/distfiles/layout.conf"), &tmpfile);
+            let fetched = wget_fetch(&format!("{mirror}/distfiles/layout.conf"), &tmpfile, run_as);
             share_distfile(&tmpfile);
             fetched
                 .ok()
@@ -463,10 +477,16 @@ fn copy_from_fsmirrors(
             distdir: &options.distdir,
             cache_path: None,
             now: 0.0,
+            run_as: None,
         });
         match std::fs::copy(&source, dest) {
             Ok(_) => {
-                share_distfile(dest);
+                // Portage copies as the user it fetches as.
+                if options.userfetch.is_some() {
+                    portage_util::perms::set_portage_owned(dest, 0o664);
+                } else {
+                    share_distfile(dest);
+                }
                 eprintln!("Local mirror has file: {filename}");
                 return Ok(true);
             }
@@ -516,6 +536,65 @@ fn download_path(dest: &Path) -> PathBuf {
 // Portage: lib/portage/package/ebuild/fetch.py, fetch
 fn share_distfile(path: &Path) {
     portage_util::perms::grant_portage(path, 0o664);
+}
+
+/// The user distfiles are fetched as: the portage user, when `features` has
+/// `userfetch` and the caller is root.
+// Portage: lib/portage/package/ebuild/fetch.py, _want_userfetch
+pub(crate) fn userfetch_user(features: &str) -> Option<portage_util::PortageUser> {
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
+    let root = unsafe { libc::geteuid() } == 0;
+    (root
+        && features
+            .split_whitespace()
+            .any(|token| token == "userfetch"))
+    .then(|| portage_util::portage_user(None))
+    .flatten()
+    .filter(|user| user.uid != 0 && user.gid != 0)
+}
+
+/// Creates the distfiles directory. One that `user` cannot write is opened to
+/// the portage group, together with what it holds.
+// Portage: lib/portage/package/ebuild/fetch.py, _ensure_distdir
+fn ensure_distdir(dir: &Path, user: Option<&portage_util::PortageUser>) -> Result<(), String> {
+    let existed = dir.is_dir();
+    portage_util::perms::create_distdir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let Some(user) = user else {
+        return Ok(());
+    };
+    if existed && !can_write(dir, user) {
+        println!("Adjusting permissions recursively: '{}'", dir.display());
+        share_tree(dir);
+    }
+    if !can_write(dir, user) {
+        eprintln!("!!! No write access to '{}'", dir.display());
+    }
+    Ok(())
+}
+
+/// Whether `user` can create a file in `dir`, tried by a process of that user.
+// Portage: lib/portage/package/ebuild/fetch.py, _userpriv_test_write_file
+fn can_write(dir: &Path, user: &portage_util::PortageUser) -> bool {
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg(": 2>/dev/null >>\"$0\"; rval=$?; rm -f \"$0\"; exit $rval")
+        .arg(dir.join(".__portage_test_write__"));
+    user.run_command_as(&mut command);
+    command.status().is_ok_and(|status| status.success())
+}
+
+/// Opens `dir` and everything below it to the portage group. Links are not
+/// followed.
+fn share_tree(dir: &Path) {
+    portage_util::perms::grant_portage(dir, 0o070);
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => share_tree(&entry.path()),
+            Ok(kind) if kind.is_file() => portage_util::perms::grant_portage(&entry.path(), 0o060),
+            _ => {}
+        }
+    }
 }
 
 /// Rename target for a bad distfile or partial: the final name with the
@@ -628,8 +707,7 @@ pub fn fetch_src_uri(
         return Ok(Vec::new());
     }
 
-    portage_util::perms::create_distdir(&options.distdir)
-        .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
+    ensure_distdir(&options.distdir, options.userfetch.as_ref())?;
 
     if !options.verify_digests {
         let wanted = entries
@@ -713,6 +791,7 @@ pub fn fetch_src_uri(
                     distdir: &options.distdir,
                     cache_path: None,
                     now: 0.0,
+                    run_as: None,
                 });
                 let source = std::path::PathBuf::from(source);
                 if verify_digests(&source, &checked).is_ok() {
@@ -804,6 +883,7 @@ pub fn fetch_src_uri(
                         distdir: &options.distdir,
                         cache_path: cache_path.as_deref(),
                         now,
+                        run_as: options.userfetch.as_ref(),
                     }),
                 };
                 if !tried.insert(candidate.clone()) {
@@ -814,6 +894,7 @@ pub fn fetch_src_uri(
                 println!(">>> Downloading '{candidate}'");
                 // A non-empty partial on disk switches from `FETCHCOMMAND` to
                 // `RESUMECOMMAND` (`wget -c` continues it).
+                share_distfile(&partial);
                 let has_partial = std::fs::metadata(&partial)
                     .map(|m| m.len() > 0)
                     .unwrap_or(false);
@@ -833,6 +914,7 @@ pub fn fetch_src_uri(
                                 vars: portage_fetch::FetchCommandVars {
                                     digests: Some(&digests_var),
                                     portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                                    run_as: options.userfetch.as_ref(),
                                 },
                             },
                             progress,
@@ -905,8 +987,7 @@ pub fn fetch_unverified(
 ) -> Result<Vec<String>, String> {
     let entries =
         flatten_src_uri(src_uri, |_, _| true).map_err(|e| format!("{}: {e}", pkg_dir.display()))?;
-    portage_util::perms::create_distdir(&options.distdir)
-        .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
+    ensure_distdir(&options.distdir, options.userfetch.as_ref())?;
     let repo_root = crate::ebuild_phases::repo_root_for(pkg_dir);
     let thirdpartymirrors = repo_root
         .map(|root| parse_thirdpartymirrors(&root.join("profiles/thirdpartymirrors")))
@@ -954,9 +1035,11 @@ pub fn fetch_unverified(
                     distdir: &options.distdir,
                     cache_path: cache_path.as_deref(),
                     now,
+                    run_as: options.userfetch.as_ref(),
                 }),
             };
             println!(">>> Downloading '{uri}'");
+            share_distfile(&dest);
             let resume = std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0);
             let attempt = with_fetch_events(
                 options.cpv.as_deref(),
@@ -974,6 +1057,7 @@ pub fn fetch_unverified(
                             vars: portage_fetch::FetchCommandVars {
                                 digests: None,
                                 portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                                run_as: options.userfetch.as_ref(),
                             },
                         },
                         progress,
@@ -1087,6 +1171,7 @@ pub fn list_src_uri(
                     distdir: &options.distdir,
                     cache_path: cache_path.as_deref(),
                     now,
+                    run_as: options.userfetch.as_ref(),
                 }),
             };
             if seen.insert(uri.clone()) {
