@@ -1713,3 +1713,5 @@ A command that unmerges more than it must is worse than no command (2026-12-31, 
 
 
 **#1530 (2027-01-02).** `test_1530_build_directory_lock.py`: a merge, serial or with two jobs, waits for a held build directory, keeps the files in it and then installs. The glibc and bash test merge and L0 passed. It does not show that a portuale and a Portage run exclude each other (#1531).
+
+**#1528 (2027-01-02).** `test_1528_installed_dependency_without_asked_flag.py`: an installed package built without the asked USE flag does not meet a build dependency, and its rebuild is merged before the consumer, with both solvers. With the check removed no plan is found.
